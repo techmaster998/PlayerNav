@@ -12,18 +12,18 @@ param(
 )
 $ErrorActionPreference='Stop'
 $repo='techmaster998/PlayerNav'
-function Gh([string[]]$Arguments) {
- $output = & gh @Arguments
+function Invoke-GitHubCli([string[]]$Arguments) {
+ $output = & gh.exe @Arguments
  if ($LASTEXITCODE -ne 0) { throw "GitHub CLI failed ($LASTEXITCODE)." }
  return $output
 }
 function LatestTag {
- $tag=Gh @('api',"repos/$repo/releases/latest",'--jq','.tag_name')
+ $tag=Invoke-GitHubCli @('api',"repos/$repo/releases/latest",'--jq','.tag_name')
  if (!$tag) { throw 'No stable release published.' }
  return [string]$tag
 }
 if ($List) {
- Gh @('api','--paginate',"repos/$repo/tags",'--jq','.[].name')
+ Invoke-GitHubCli @('api','--paginate',"repos/$repo/tags",'--jq','.[].name')
  return
 }
 if (!$AddonPath) { throw 'Specify -AddonPath pointing to the Windower addons\PlayerNav directory.' }
@@ -66,16 +66,16 @@ try {
   elseif ($Version) { $ref=$Version; $kind='tags' }
   else { $ref=$Branch; $kind='heads' }
   $encoded=[uri]::EscapeDataString($ref)
-  $sha=Gh @('api',"repos/$repo/commits/$kind/$encoded",'--jq','.sha')
+  $sha=Invoke-GitHubCli @('api',"repos/$repo/commits/$kind/$encoded",'--jq','.sha')
   if ($sha -notmatch '^[0-9a-f]{40}$') { throw 'Invalid commit SHA.' }
-  $tree=Gh @('api',"repos/$repo/git/trees/$($sha)?recursive=1") | Out-String | ConvertFrom-Json
+  $tree=Invoke-GitHubCli @('api',"repos/$repo/git/trees/$($sha)?recursive=1") | Out-String | ConvertFrom-Json
   if ($tree.truncated) { throw 'Repository tree truncated.' }
   New-Item -ItemType Directory -Path $stage | Out-Null
   $files=@($tree.tree | Where-Object { $_.type -eq 'blob' -and ($_.path -match '^(PlayerNav\.lua|geometry\.lua|INSTALL\.txt|README\.md|ARCHITECTURE\.md|modules/[a-zA-Z0-9_/-]+\.lua|data/(geometry190|tomb_entry)\.txt)$') })
   foreach ($file in $files) {
    $target=Join-Path $stage $file.path
    New-Item -ItemType Directory -Force -Path (Split-Path $target -Parent) | Out-Null
-   $blob=Gh @('api',"repos/$repo/git/blobs/$($file.sha)") | Out-String | ConvertFrom-Json
+   $blob=Invoke-GitHubCli @('api',"repos/$repo/git/blobs/$($file.sha)") | Out-String | ConvertFrom-Json
    $bytes=[Convert]::FromBase64String($blob.content)
    $header=[Text.Encoding]::ASCII.GetBytes("blob $($bytes.Length)"+[char]0)
    $hash=[BitConverter]::ToString([Security.Cryptography.SHA1]::Create().ComputeHash([byte[]]($header+$bytes))).Replace('-','').ToLowerInvariant()
