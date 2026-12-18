@@ -47,7 +47,6 @@ local function mouse(kind,mx,my,delta,blocked)
   if rel<125 then controller.action('Install '..controller.state().selected) elseif rel<255 then controller.action('Rollback') else controller.action('Refresh') end
   refresh()
   return true
-  refresh()
  end
 end
 return {toggle=toggle,refresh=refresh,mouse=mouse,destroy=function() for _,r in ipairs(rows) do r.t:destroy() end end}
