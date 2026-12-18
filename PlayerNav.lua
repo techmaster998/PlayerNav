@@ -1,0 +1,1498 @@
+_addon.name = 'PlayerNav'
+_addon.author = 'PlayerNav'
+_addon.version = '0.7.6'
+_addon.commands = {'pn','playernav'}
+local res = require('resources')
+local clock = require('socket').gettime
+local S, running, last = nil, false, 0
+local function say(t) windower.add_to_chat(207,'[PN] '..t) end
+-- Persist only a successfully located character name, never chat or coordinates.
+local target_path=windower.addon_path..'data/last_player.txt'
+local last_player
+local function valid_name(name) return type(name)=='string' and name:match('^%a+$') end
+local function load_target()
+    local f=io.open(target_path,'r')
+    if f then local name=f:read('*l'); f:close(); if valid_name(name) then last_player=name end end
+end
+local function save_target(name)
+    if not valid_name(name) or last_player==name then return end
+    last_player=name
+    local f=io.open(target_path,'w')
+    if not f then return say('Could not save last player; target retained for this session.') end
+    local ok=f:write(name..'\n'); local closed=f:close()
+    if not ok or not closed then say('Could not finish saving last player.') end
+end
+load_target()
+local function zone() local i=windower.ffxi.get_info(); return i and i.zone end
+local function stopmove() if running then windower.ffxi.run(false); running=false end end
+local checkpoint
+local last_seen
+local function finish(t)
+    if S and S.map and S.phase=='search' and not S.map.direct and zone()==S.zone then
+        checkpoint={name=S.name,zone=S.zone,goal=S.map.goal,from=S.map.from,visited=S.map.visited,plan=S.map.plan}
+    end
+    stopmove(); S=nil; if t then say(t) end end
+local function aa(t) windower.send_command('lua c autoattack '..t) end
+-- Read-only status duration tracking, using the same clock as AutoAttack.
+local protection_end = {}
+windower.register_event('incoming chunk', function(id, data)
+    if id ~= 0x063 or not data or #data < 0xC8 or data:byte(5) ~= 9 then return end
+    local now, ends, period = os.time(), {}, 0x100000000 / 60
+    for i=1,32 do
+        local b=data:byte(i*2+7)+data:byte(i*2+8)*256
+        if b==69 or b==71 then
+            local o=i*4+0x45
+            local raw=data:byte(o)+data:byte(o+1)*256+data:byte(o+2)*65536+data:byte(o+3)*16777216
+            local base=1009810800+raw/60
+            local remaining=base+math.ceil((now-base)/period)*period-now
+            if remaining>0 and remaining<86400 then ends[b]=now+remaining end
+        end
+    end
+    protection_end=ends
+end)
+local function protection_left(id)
+    return math.max(0,(protection_end[id] or 0)-os.time())
+end
+local function mob(name)
+    local m=windower.ffxi.get_mob_by_name(name)
+    if m and m.name and m.name:lower()==name:lower() and not m.is_npc and m.id and m.id<0x1000000 and m.valid_target and type(m.x)=='number' and type(m.y)=='number' then return m end
+end
+local function distance(x,y,a,b) return math.sqrt((x-a)^2+(y-b)^2) end
+-- Explicit farming handoff; AutoAttack owns invitation, sync and combat.
+local function farm(name)
+    name=name or last_player
+    if not valid_name(name) then return say('Use //pn farm <player> or locate a player first.') end
+    local p=windower.ffxi.get_player()
+    if not p or not valid_name(p.name) or p.status~=0 then return say('Farm requires normal movement state.') end
+    if name:lower()==p.name:lower() then return say('Cannot farm with yourself.') end
+    if S and (S.phase=='travel' or S.phase=='query') then return say('Finish travel before farming.') end
+    local t=mob(name)
+    local m=windower.ffxi.get_mob_by_target('me')
+    if not t or not m or not m.x or not m.y or not m.z or not t.z or math.abs(m.z-t.z)>=2 or distance(m.x,m.y,t.x,t.y)>6 then
+        return say('Reach '..name..' before starting farm (within 6 yalms).')
+    end
+    name=t.name
+    local party=windower.ffxi.get_party() or {}
+    local leader, others, joined=nil,0,false
+    for j=0,5 do
+        local v=party['p'..j]
+        if v and v.name then
+            if v.name:lower()==name:lower() then joined=true end
+            if party.party1_leader and (v.id or (v.mob and v.mob.id))==party.party1_leader then leader=v.name end
+            if j>0 and not (v.mob and (v.mob.is_npc or (v.mob.id or 0)>=0x1000000)) then others=others+1 end
+        end
+    end
+    if others>0 and not leader and party.p0 and party.p0.is_leader then leader=p.name end
+    if others>0 and not leader then return say('Cannot determine party leader; no farm command sent.') end
+    if others>0 and (not joined or leader:lower()~=name:lower()) then
+        return say('Leave your current player party or contact its leader before handoff.')
+    end
+    finish(); say('Requesting invitation from '..name..' via AutoAttack tell.')
+    windower.send_command('input /tell '..name..' aa invite me sync '..p.name..' leader '..name..' fight')
+end
+local tomb_nodes={
+    {x=-81.500,y=-127.920,adj={}},
+    {x=-81.891,y=-132.608,adj={}},
+    {x=-82.281,y=-137.295,adj={}},
+    {x=-85.927,y=-138.959,adj={}},
+    {x=-89.573,y=-140.512,adj={}},
+    {x=-93.219,y=-142.064,adj={}},
+    {x=-98.883,y=-140.834,adj={}},
+    {x=-104.547,y=-139.605,adj={}},
+    {x=-110.211,y=-138.556,adj={}},
+    {x=-115.875,y=-140.000,adj={}},
+    {x=-121.500,y=-141.000,adj={}},
+    {x=-128.000,y=-143.000,adj={}},
+    {x=-137.313,y=-153.975,adj={}},
+    {x=-139.000,y=-158.500,adj={}},
+    {x=-139.489,y=-163.450,adj={}},
+    {x=-138.500,y=-169.500,adj={}},
+    {x=-134.000,y=-176.000,adj={}},
+    {x=-125.250,y=-179.000,adj={}},
+    {x=-119.781,y=-177.500,adj={}},
+    {x=-114.312,y=-174.535,adj={}},
+    {x=-108.844,y=-175.576,adj={}},
+    {x=-102.906,y=-174.951,adj={}},
+    {x=-96.969,y=-174.326,adj={}},
+    {x=-91.031,y=-173.701,adj={}},
+    {x=-85.094,y=-173.076,adj={}},
+    {x=-79.156,y=-172.451,adj={}},
+    {x=-75.250,y=-174.274,adj={}},
+    {x=-71.344,y=-176.097,adj={}},
+    {x=-67.438,y=-177.920,adj={}},
+    {x=-64.834,y=-182.086,adj={}},
+    {x=-62.229,y=-186.254,adj={}},
+    {x=-59.625,y=-190.420,adj={}},
+    {x=-59.104,y=-195.368,adj={}},
+    {x=-58.584,y=-200.316,adj={}},
+    {x=-58.062,y=-205.264,adj={}},
+    {x=-60.406,y=-209.170,adj={}},
+    {x=-62.750,y=-213.076,adj={}},
+    {x=-65.094,y=-216.983,adj={}},
+    {x=-60.797,y=-220.108,adj={}},
+    {x=-56.500,y=-223.233,adj={}},
+    {x=-50.771,y=-223.233,adj={}},
+    {x=-45.041,y=-223.233,adj={}},
+    {x=-39.312,y=-223.233,adj={}},
+    {x=-34.625,y=-219.326,adj={}},
+    {x=-29.938,y=-215.420,adj={}},
+    {x=-25.250,y=-211.514,adj={}},
+    {x=-22.646,y=-206.045,adj={}},
+    {x=-20.041,y=-200.576,adj={}},
+    {x=-17.438,y=-195.108,adj={}},
+    {x=-13.271,y=-191.983,adj={}},
+    {x=-9.104,y=-188.858,adj={}},
+    {x=-4.938,y=-185.733,adj={}},
+    {x=0.010,y=-185.733,adj={}},
+    {x=4.959,y=-185.733,adj={}},
+    {x=9.906,y=-185.733,adj={}},
+    {x=14.203,y=-190.029,adj={}},
+    {x=18.500,y=-194.326,adj={}},
+    {x=-68.219,y=-221.410,adj={}},
+    {x=-71.344,y=-225.836,adj={}},
+    {x=-74.469,y=-230.264,adj={}},
+    {x=-70.562,y=-234.561,adj={}},
+    {x=-66.656,y=-238.858,adj={}},
+    {x=-69.000,y=-243.545,adj={}},
+    {x=-71.344,y=-248.233,adj={}},
+    {x=-76.812,y=-250.967,adj={}},
+    {x=-82.281,y=-253.701,adj={}},
+    {x=-86.448,y=-251.879,adj={}},
+    {x=-90.615,y=-250.055,adj={}},
+    {x=-94.781,y=-248.233,adj={}},
+    {x=-99.078,y=-251.358,adj={}},
+    {x=-103.375,y=-254.483,adj={}},
+    {x=-105.979,y=-257.868,adj={}},
+    {x=-108.584,y=-261.254,adj={}},
+    {x=-111.188,y=-264.639,adj={}},
+    {x=-115.875,y=-266.787,adj={}},
+    {x=-120.562,y=-268.936,adj={}},
+    {x=-125.250,y=-271.084,adj={}},
+    {x=-129.938,y=-273.233,adj={}},
+    {x=-135.406,y=-272.764,adj={}},
+    {x=-140.875,y=-272.295,adj={}},
+    {x=-146.344,y=-271.826,adj={}},
+    {x=-151.812,y=-271.358,adj={}},
+    {x=-157.281,y=-270.889,adj={}},
+    {x=-162.750,y=-271.279,adj={}},
+    {x=-168.219,y=-271.670,adj={}},
+    {x=-173.688,y=-272.061,adj={}},
+    {x=-179.156,y=-272.451,adj={}},
+    {x=-181.500,y=-266.722,adj={}},
+    {x=-183.844,y=-260.993,adj={}},
+    {x=-186.188,y=-255.264,adj={}},
+    {x=-186.448,y=-249.535,adj={}},
+    {x=-186.709,y=-243.805,adj={}},
+    {x=-186.969,y=-238.076,adj={}},
+    {x=-190.875,y=-234.430,adj={}},
+    {x=-194.781,y=-230.785,adj={}},
+    {x=-198.688,y=-227.139,adj={}},
+    {x=-203.180,y=-225.772,adj={}},
+    {x=-207.672,y=-224.404,adj={}},
+    {x=-212.164,y=-223.037,adj={}},
+    {x=-216.656,y=-221.670,adj={}},
+    {x=-221.930,y=-222.451,adj={}},
+    {x=-227.203,y=-223.233,adj={}},
+    {x=-232.477,y=-224.014,adj={}},
+    {x=-237.750,y=-224.795,adj={}},
+    {x=-242.633,y=-226.358,adj={}},
+    {x=-247.516,y=-227.920,adj={}},
+    {x=-252.398,y=-229.483,adj={}},
+    {x=-257.281,y=-231.045,adj={}},
+    {x=-259.885,y=-235.993,adj={}},
+    {x=-262.490,y=-240.941,adj={}},
+    {x=-265.094,y=-245.889,adj={}},
+    {x=-264.938,y=-251.045,adj={}},
+    {x=-264.781,y=-256.201,adj={}},
+    {x=-264.625,y=-261.358,adj={}},
+    {x=-264.469,y=-266.514,adj={}},
+    {x=-264.312,y=-271.670,adj={}},
+    {x=-261.773,y=-276.943,adj={}},
+    {x=-259.234,y=-282.217,adj={}},
+    {x=-256.695,y=-287.490,adj={}},
+    {x=-254.156,y=-292.764,adj={}},
+    {x=-249.469,y=-294.912,adj={}},
+    {x=-244.781,y=-297.061,adj={}},
+    {x=-240.094,y=-299.209,adj={}},
+    {x=-235.406,y=-301.358,adj={}},
+    {x=-230.523,y=-301.162,adj={}},
+    {x=-225.641,y=-300.967,adj={}},
+    {x=-220.758,y=-300.772,adj={}},
+    {x=-215.875,y=-300.576,adj={}},
+    {x=-211.188,y=-298.428,adj={}},
+    {x=-206.500,y=-296.279,adj={}},
+    {x=-201.812,y=-294.131,adj={}},
+    {x=-197.125,y=-291.983,adj={}},
+    {x=-193.740,y=-287.035,adj={}},
+    {x=-190.354,y=-282.086,adj={}},
+    {x=-186.969,y=-277.139,adj={}},
+    {x=-183.062,y=-274.795,adj={}},
+    {x=-259.234,y=-226.748,adj={}},
+    {x=-261.188,y=-222.451,adj={}},
+    {x=-263.141,y=-218.154,adj={}},
+    {x=-265.094,y=-213.858,adj={}},
+    {x=-265.094,y=-207.608,adj={}},
+    {x=-265.094,y=-201.358,adj={}},
+    {x=-265.094,y=-195.108,adj={}},
+    {x=-265.094,y=-188.858,adj={}},
+    {x=-264.508,y=-182.998,adj={}},
+    {x=-263.922,y=-177.139,adj={}},
+    {x=-263.336,y=-171.279,adj={}},
+    {x=-262.750,y=-165.420,adj={}},
+    {x=-262.750,y=-160.993,adj={}},
+    {x=-262.750,y=-156.566,adj={}},
+    {x=-262.750,y=-152.139,adj={}},
+    {x=-262.750,y=-145.889,adj={}},
+    {x=-262.750,y=-139.639,adj={}},
+    {x=-108.844,y=-270.368,adj={}},
+    {x=-106.500,y=-276.097,adj={}},
+    {x=-104.156,y=-281.826,adj={}},
+    {x=-100.445,y=-285.928,adj={}},
+    {x=-96.734,y=-290.029,adj={}},
+    {x=-93.023,y=-294.131,adj={}},
+    {x=-89.312,y=-298.233,adj={}},
+    {x=-83.531,y=-298.389,adj={}},
+    {x=-77.750,y=-298.545,adj={}},
+    {x=-71.969,y=-298.701,adj={}},
+    {x=-66.187,y=-298.857,adj={}},
+    {x=-60.406,y=-299.014,adj={}},
+    {x=-55.250,y=-299.014,adj={}},
+    {x=-50.094,y=-299.014,adj={}},
+    {x=-44.938,y=-299.014,adj={}},
+    {x=-39.781,y=-299.014,adj={}},
+    {x=-34.625,y=-299.014,adj={}},
+    {x=-29.547,y=-299.014,adj={}},
+    {x=-24.469,y=-299.014,adj={}},
+    {x=-19.391,y=-299.014,adj={}},
+    {x=-14.312,y=-299.014,adj={}},
+    {x=-104.938,y=-287.686,adj={}},
+    {x=-105.719,y=-293.545,adj={}},
+    {x=-106.500,y=-299.404,adj={}},
+    {x=-107.281,y=-305.264,adj={}},
+    {x=-107.594,y=-310.576,adj={}},
+    {x=-107.906,y=-315.889,adj={}},
+    {x=-108.219,y=-321.201,adj={}},
+    {x=-108.531,y=-326.514,adj={}},
+    {x=-108.844,y=-331.826,adj={}},
+    {x=-111.448,y=-337.295,adj={}},
+    {x=-114.052,y=-342.764,adj={}},
+    {x=-116.656,y=-348.233,adj={}},
+    {x=-119.260,y=-352.920,adj={}},
+    {x=-121.865,y=-357.608,adj={}},
+    {x=-124.469,y=-362.295,adj={}},
+    {x=21.885,y=-190.941,adj={}},
+    {x=25.271,y=-187.555,adj={}},
+    {x=28.656,y=-184.170,adj={}},
+    {x=33.344,y=-184.430,adj={}},
+    {x=38.031,y=-184.691,adj={}},
+    {x=42.719,y=-184.951,adj={}},
+    {x=46.365,y=-187.816,adj={}},
+    {x=50.010,y=-190.680,adj={}},
+    {x=53.656,y=-193.545,adj={}},
+    {x=55.479,y=-198.493,adj={}},
+    {x=57.302,y=-203.441,adj={}},
+    {x=59.125,y=-208.389,adj={}},
+    {x=58.539,y=-214.053,adj={}},
+    {x=57.953,y=-219.717,adj={}},
+    {x=57.367,y=-225.381,adj={}},
+    {x=56.781,y=-231.045,adj={}},
+    {x=57.172,y=-236.514,adj={}},
+    {x=57.562,y=-241.983,adj={}},
+    {x=57.953,y=-247.451,adj={}},
+    {x=58.344,y=-252.920,adj={}},
+    {x=58.604,y=-258.649,adj={}},
+    {x=58.865,y=-264.379,adj={}},
+    {x=59.125,y=-270.108,adj={}},
+    {x=63.812,y=-268.805,adj={}},
+    {x=68.500,y=-267.504,adj={}},
+    {x=73.188,y=-266.201,adj={}},
+    {x=77.680,y=-263.662,adj={}},
+    {x=82.172,y=-261.123,adj={}},
+    {x=86.664,y=-258.584,adj={}},
+    {x=91.156,y=-256.045,adj={}},
+    {x=93.891,y=-251.553,adj={}},
+    {x=96.625,y=-247.061,adj={}},
+    {x=99.359,y=-242.568,adj={}},
+    {x=102.094,y=-238.076,adj={}},
+    {x=105.609,y=-232.998,adj={}},
+    {x=109.125,y=-227.920,adj={}},
+    {x=113.031,y=-226.358,adj={}},
+    {x=116.938,y=-224.795,adj={}},
+    {x=120.844,y=-223.233,adj={}},
+    {x=126.312,y=-225.576,adj={}},
+    {x=131.781,y=-227.920,adj={}},
+    {x=135.297,y=-231.826,adj={}},
+    {x=138.812,y=-235.733,adj={}},
+    {x=139.203,y=-240.420,adj={}},
+    {x=139.594,y=-245.108,adj={}},
+    {x=139.984,y=-249.795,adj={}},
+    {x=140.375,y=-254.483,adj={}},
+    {x=140.961,y=-259.561,adj={}},
+    {x=141.547,y=-264.639,adj={}},
+    {x=142.133,y=-269.717,adj={}},
+    {x=142.719,y=-274.795,adj={}},
+    {x=144.477,y=-279.873,adj={}},
+    {x=146.234,y=-284.951,adj={}},
+    {x=147.992,y=-290.029,adj={}},
+    {x=149.750,y=-295.108,adj={}},
+    {x=154.959,y=-296.670,adj={}},
+    {x=160.166,y=-298.233,adj={}},
+    {x=165.375,y=-299.795,adj={}},
+    {x=170.062,y=-299.795,adj={}},
+    {x=174.750,y=-299.795,adj={}},
+    {x=58.813,y=-275.733,adj={}},
+    {x=58.500,y=-281.357,adj={}},
+    {x=58.187,y=-286.983,adj={}},
+    {x=57.875,y=-292.607,adj={}},
+    {x=57.562,y=-298.233,adj={}},
+    {x=56.977,y=-303.311,adj={}},
+    {x=56.391,y=-308.389,adj={}},
+    {x=55.805,y=-313.467,adj={}},
+    {x=55.219,y=-318.545,adj={}},
+    {x=52.094,y=-323.493,adj={}},
+    {x=48.969,y=-328.441,adj={}},
+    {x=45.844,y=-333.389,adj={}},
+    {x=40.896,y=-334.430,adj={}},
+    {x=35.948,y=-335.472,adj={}},
+    {x=31.000,y=-336.514,adj={}},
+    {x=25.531,y=-336.514,adj={}},
+    {x=20.062,y=-336.514,adj={}},
+    {x=14.594,y=-336.514,adj={}},
+    {x=9.125,y=-336.514,adj={}},
+    {x=4.438,y=-334.691,adj={}},
+    {x=-0.250,y=-332.868,adj={}},
+    {x=-4.938,y=-331.045,adj={}},
+    {x=-8.062,y=-326.358,adj={}},
+    {x=-11.188,y=-321.670,adj={}},
+    {x=-14.312,y=-316.983,adj={}},
+    {x=-14.312,y=-310.993,adj={}},
+    {x=-14.312,y=-305.004,adj={}},
+}
+local tomb_edges={
+    {1,2},
+    {2,3},
+    {3,4},
+    {4,5},
+    {5,6},
+    {6,7},
+    {7,8},
+    {8,9},
+    {9,10},
+    {10,11},
+    {11,12},
+    {12,13},
+    {13,14},
+    {14,15},
+    {15,16},
+    {16,17},
+    {17,18},
+    {18,19},
+    {19,20},
+    {20,21},
+    {21,22},
+    {22,23},
+    {23,24},
+    {24,25},
+    {25,26},
+    {26,27},
+    {27,28},
+    {28,29},
+    {29,30},
+    {30,31},
+    {31,32},
+    {32,33},
+    {33,34},
+    {34,35},
+    {35,36},
+    {36,37},
+    {37,38},
+    {38,39},
+    {38,58},
+    {39,40},
+    {40,41},
+    {41,42},
+    {42,43},
+    {43,44},
+    {44,45},
+    {45,46},
+    {46,47},
+    {47,48},
+    {48,49},
+    {49,50},
+    {50,51},
+    {51,52},
+    {52,53},
+    {53,54},
+    {54,55},
+    {55,56},
+    {56,57},
+    {57,190},
+    {58,59},
+    {59,60},
+    {60,61},
+    {61,62},
+    {62,63},
+    {63,64},
+    {64,65},
+    {65,66},
+    {66,67},
+    {67,68},
+    {68,69},
+    {69,70},
+    {70,71},
+    {71,72},
+    {72,73},
+    {73,74},
+    {74,75},
+    {74,154},
+    {75,76},
+    {76,77},
+    {77,78},
+    {78,79},
+    {79,80},
+    {80,81},
+    {81,82},
+    {82,83},
+    {83,84},
+    {84,85},
+    {85,86},
+    {86,87},
+    {87,88},
+    {87,136},
+    {88,89},
+    {89,90},
+    {90,91},
+    {91,92},
+    {92,93},
+    {93,94},
+    {94,95},
+    {95,96},
+    {96,97},
+    {97,98},
+    {98,99},
+    {99,100},
+    {100,101},
+    {101,102},
+    {102,103},
+    {103,104},
+    {104,105},
+    {105,106},
+    {106,107},
+    {107,108},
+    {108,109},
+    {108,137},
+    {109,110},
+    {110,111},
+    {111,112},
+    {112,113},
+    {113,114},
+    {114,115},
+    {115,116},
+    {116,117},
+    {117,118},
+    {118,119},
+    {119,120},
+    {120,121},
+    {121,122},
+    {122,123},
+    {123,124},
+    {124,125},
+    {125,126},
+    {126,127},
+    {127,128},
+    {128,129},
+    {129,130},
+    {130,131},
+    {131,132},
+    {132,133},
+    {133,134},
+    {134,135},
+    {135,136},
+    {137,138},
+    {138,139},
+    {139,140},
+    {140,141},
+    {141,142},
+    {142,143},
+    {143,144},
+    {144,145},
+    {145,146},
+    {146,147},
+    {147,148},
+    {148,149},
+    {149,150},
+    {150,151},
+    {151,152},
+    {152,153},
+    {154,155},
+    {155,156},
+    {156,157},
+    {156,175},
+    {157,158},
+    {158,159},
+    {159,160},
+    {160,161},
+    {161,162},
+    {162,163},
+    {163,164},
+    {164,165},
+    {165,166},
+    {166,167},
+    {167,168},
+    {168,169},
+    {169,170},
+    {170,171},
+    {171,172},
+    {172,173},
+    {173,174},
+    {174,276},
+    {175,176},
+    {176,177},
+    {177,178},
+    {178,179},
+    {179,180},
+    {180,181},
+    {181,182},
+    {182,183},
+    {183,184},
+    {184,185},
+    {185,186},
+    {186,187},
+    {187,188},
+    {188,189},
+    {190,191},
+    {191,192},
+    {192,193},
+    {193,194},
+    {194,195},
+    {195,196},
+    {196,197},
+    {197,198},
+    {198,199},
+    {199,200},
+    {200,201},
+    {201,202},
+    {202,203},
+    {203,204},
+    {204,205},
+    {205,206},
+    {206,207},
+    {207,208},
+    {208,209},
+    {209,210},
+    {210,211},
+    {211,212},
+    {212,213},
+    {212,250},
+    {213,214},
+    {214,215},
+    {215,216},
+    {216,217},
+    {217,218},
+    {218,219},
+    {219,220},
+    {220,221},
+    {221,222},
+    {222,223},
+    {223,224},
+    {224,225},
+    {225,226},
+    {226,227},
+    {227,228},
+    {228,229},
+    {229,230},
+    {230,231},
+    {231,232},
+    {232,233},
+    {233,234},
+    {234,235},
+    {235,236},
+    {236,237},
+    {237,238},
+    {238,239},
+    {239,240},
+    {240,241},
+    {241,242},
+    {242,243},
+    {243,244},
+    {244,245},
+    {245,246},
+    {246,247},
+    {247,248},
+    {248,249},
+    {250,251},
+    {251,252},
+    {252,253},
+    {253,254},
+    {254,255},
+    {255,256},
+    {256,257},
+    {257,258},
+    {258,259},
+    {259,260},
+    {260,261},
+    {261,262},
+    {262,263},
+    {263,264},
+    {264,265},
+    {265,266},
+    {266,267},
+    {267,268},
+    {268,269},
+    {269,270},
+    {270,271},
+    {271,272},
+    {272,273},
+    {273,274},
+    {274,275},
+    {275,276},
+}
+-- Keep steering targets close together, especially at corners.
+local dense={}
+for _,e in ipairs(tomb_edges) do
+    local a,b=tomb_nodes[e[1]],tomb_nodes[e[2]]
+    local count=math.ceil(distance(a.x,a.y,b.x,b.y)/1.5)
+    local prev=e[1]
+    for j=1,count-1 do
+        local f=j/count
+        tomb_nodes[#tomb_nodes+1]={x=a.x+(b.x-a.x)*f,y=a.y+(b.y-a.y)*f,adj={}}
+        dense[#dense+1]={prev,#tomb_nodes}; prev=#tomb_nodes
+    end
+    dense[#dense+1]={prev,e[2]}
+end
+tomb_edges=dense
+for _,e in ipairs(tomb_edges) do table.insert(tomb_nodes[e[1]].adj,e[2]); table.insert(tomb_nodes[e[2]].adj,e[1]) end
+local function tomb_nearest(x,y)
+    local best,d
+    for i,n in ipairs(tomb_nodes) do local v=distance(x,y,n.x,n.y); if not d or v<d then best,d=i,v end end
+    return best,d
+end
+-- Match projected position on a segment, preferring the last directed edge
+-- and its immediate continuation when the geometry is ambiguous.
+local function match_segment(m,cp,dx,dy)
+    local best,score,dist
+    for _,e in ipairs(tomb_edges) do
+        for k=1,2 do
+            local a,b=e[k],e[3-k]
+            local u,v=tomb_nodes[a],tomb_nodes[b]
+            local vx,vy=v.x-u.x,v.y-u.y
+            local len=math.sqrt(vx*vx+vy*vy)
+            if len>0.001 then
+                local f=math.max(0,math.min(1,((m.x-u.x)*vx+(m.y-u.y)*vy)/(len*len)))
+                local d=distance(m.x,m.y,u.x+f*vx,u.y+f*vy)
+                local rank=d
+                if dx then rank=rank-0.20*(dx*vx+dy*vy)/len end
+                if not cp and not dx and k==1 then rank=rank-0.05 end
+                if cp then
+                    if a==cp.from and b==cp.goal then rank=rank-1.2
+                    elseif a==cp.goal and b~=cp.from then rank=rank-0.9
+                    elseif cp.plan then
+                        local prev=cp.goal
+                        for _,next_id in ipairs(cp.plan) do
+                            if a==prev and b==next_id then rank=rank-0.85; break end
+                            prev=next_id
+                        end
+                    elseif cp.visited[a] and not cp.visited[b] then rank=rank-0.25 end
+                end
+                if d<=2.5 and (not score or rank<score) then
+                    best,score,dist={from=a,goal=b,f=f},rank,d
+                end
+            end
+        end
+    end
+    return best,dist
+end
+local recent, motion
+-- Successful detours are retained for this addon session only.
+local detours={}
+local function recovery_leg(r,x,y,now)
+    r.x,r.y,r.time=x,y,now
+    r.progress=nil
+end
+-- Entity positions are a collision hint, not a collision mesh. Never steer
+-- off the route to avoid an entity; wait and retry the same direction.
+local function blocking_entity(m,x,y,t)
+    local dx,dy=x-m.x,y-m.y
+    local len=math.sqrt(dx*dx+dy*dy)
+    if len<0.1 or not windower.ffxi.get_mob_array then return nil end
+    dx,dy=dx/len,dy/len
+    local best,bd
+    for _,e in pairs(windower.ffxi.get_mob_array() or {}) do
+        if e.id and e.id~=m.id and (not t or e.id~=t.id) and e.valid_target
+            and type(e.x)=='number' and type(e.y)=='number' and type(e.z)=='number'
+            and math.abs(e.z-(m.z or 0))<1.5 and (not e.hpp or e.hpp>0) then
+            local ex,ey=e.x-m.x,e.y-m.y
+            local along=ex*dx+ey*dy
+            local lateral=math.abs(ex*dy-ey*dx)
+            local d=math.sqrt(ex*ex+ey*ey)
+            if along>=-0.25 and along<=math.min(len+0.5,2.5) and lateral<=1.1 and d<=2.5
+                and (not bd or d<bd) then best,bd=e,d end
+        end
+    end
+    return best
+end
+-- Called before wall recovery on stalled movement, and while a wait is active.
+-- Returns true when this tick is handled. A bounded retry avoids endless waiting.
+local function entity_wait(q,m,x,y,t,now,stalled)
+    local w=q.entity_wait
+    if w and (distance(m.x,m.y,w.x,w.y)>0.7 or distance(x,y,w.gx,w.gy)>0.7) then
+        q.entity_wait=nil; w=nil
+    end
+    if not w and not stalled then return false end
+    local e=blocking_entity(m,x,y,t)
+    if not e then q.entity_wait=nil; return false end
+    if not w then
+        w={x=m.x,y=m.y,gx=x,gy=y,start=now,until_time=now+0.8}
+        q.entity_wait=w
+        say('Possible entity obstruction: '..(e.name or '?')..'; waiting before retrying route.')
+    end
+    if now-w.start>=8 then finish('Entity still obstructing route; stopped without steering into walls. Retry search when clear.'); return true end
+    q.progress={x=m.x,y=m.y,time=now}; q.since=now; q.retry=nil
+    if q.goal and type(q.goal)=='table' then q.goal.time=now end
+    if q.fail then q.fail=0 end
+    if now<w.until_time then stopmove()
+    else
+        windower.ffxi.run(x-m.x,y-m.y); running=true
+        if now>=w.until_time+1.4 then w.until_time=now+0.8 end
+    end
+    return true
+end
+local function tomb_tick(m,t,now)
+    if not S.map then
+        local cp=checkpoint and checkpoint.zone==S.zone and checkpoint.name:lower()==S.name:lower() and checkpoint or nil
+        local dx,dy
+        if motion and motion.zone==S.zone and now-motion.time<8 then dx,dy=motion.dx,motion.dy end
+        local edge,d=match_segment(m,cp,dx,dy)
+        if not edge or math.abs((m.z or 999)-7.5)>3 then return finish('No reliable nearby Tomb segment; move to corridor center or use //pn search free.') end
+        local visited=cp and cp.visited or {}
+        visited[edge.from]=true
+        S.map={goal=edge.goal,from=edge.from,origin={x=m.x,y=m.y},visited=visited,since=now,progress={x=m.x,y=m.y,time=now}}
+        say(string.format('%s Tomb route at segment %d -> %d (%.1f yalms from centerline).',cp and 'Resuming' or 'Joining',edge.from,edge.goal,d))
+    end
+    local q=S.map
+    if not t then q.target_planned=nil end
+    if math.abs((m.z or 999)-7.5)>3 then return finish('Left calibrated elevation; stopped.') end
+    local n=tomb_nodes[q.goal]
+    -- Directed edge, not the vector back to a missed waypoint.
+    local function heading()
+        local origin=q.from and tomb_nodes[q.from] or q.origin
+        local dx,dy=n.x-origin.x,n.y-origin.y
+        local len=math.sqrt(dx*dx+dy*dy)
+        if len<0.001 then return 0,0 end
+        return dx/len,dy/len
+    end
+    local function passed()
+        local dx,dy=heading()
+        local x,y=m.x-n.x,m.y-n.y
+        return (dx~=0 or dy~=0) and x*dx+y*dy>=0 and math.abs(x*dy-y*dx)<=2.5
+    end
+    if not q.direct and entity_wait(q,m,n.x,n.y,t,now,q.retry or now-q.progress.time>=2.5 and distance(m.x,m.y,q.progress.x,q.progress.y)<0.35) then
+        q.recovery=nil; return
+    end
+    if q.recovery then
+        local r=q.recovery
+        local dx,dy=r.dx,r.dy
+        local remaining=(r.x-m.x)*dx+(r.y-m.y)*dy
+        local reached=distance(m.x,m.y,r.x,r.y)<0.55 or (r.stage~='retreat' and remaining<=0)
+        if not r.progress then r.progress={x=m.x,y=m.y,time=now} end
+        if distance(m.x,m.y,r.progress.x,r.progress.y)>=0.35 then r.progress={x=m.x,y=m.y,time=now} end
+        if entity_wait(q,m,n.x,n.y,t,now,now-r.progress.time>=2.5) then q.recovery=nil; return end
+        if passed() and r.stage~='retreat' and reached then
+            q.recovery=nil; q.retry=nil; q.progress={x=m.x,y=m.y,time=now}
+        elseif not reached and now-r.progress.time<2.5 and now-r.time<8 then
+            if r.stage=='retreat' then windower.ffxi.run(r.x-m.x,r.y-m.y)
+            else windower.ffxi.run(dx,dy) end
+            running=true; return
+        else
+            stopmove(); q.recovery=nil
+            q.retry=not reached
+            q.progress={x=m.x,y=m.y,time=now}; q.since=now
+            if reached then
+                if r.side then q.preferred_side=r.side end
+                say('Recovery probe complete; advancing along route.')
+            end
+        end
+    end
+    if q.direct then
+        if not t then return finish('Target lost during final approach; retry search.') end
+        n=t
+        if entity_wait(q,m,n.x,n.y,t,now,now-q.progress.time>=2.5 and distance(m.x,m.y,q.progress.x,q.progress.y)<0.35) then return end
+    end
+    if not q.direct and (distance(m.x,m.y,n.x,n.y)<0.55 or passed()) then
+        stopmove(); q.visited[q.goal]=true
+        local start=q.goal
+        local target,td
+        if t and math.abs((t.z or 999)-(m.z or 0))<2 then target,td=tomb_nearest(t.x,t.y) end
+        if target and td<=3 and distance(m.x,m.y,t.x,t.y)<=5 then
+            q.direct=true; n=t
+        else
+            -- A newly detected target is an explicit reason to plan once again.
+            if target and td<=5 and not q.target_planned then q.plan=nil; q.target_planned=true end
+            if not q.plan or #q.plan==0 then
+                local queue={start}; local seen={[start]=true}; local parent={}; local idx=1
+                local chosen
+                -- Continue forward along a corridor before considering a reversal.
+                if not (target and td<=5) then
+                    local prev,cur=q.from,start
+                    local plan={}; local used={[start]=true}
+                    while true do
+                        local next_id,count=nil,0
+                        for _,v in ipairs(tomb_nodes[cur].adj) do
+                            if v~=prev and not used[v] and not q.visited[v] then next_id=v; count=count+1 end
+                        end
+                        if count~=1 then break end
+                        plan[#plan+1]=next_id; used[next_id]=true; prev,cur=cur,next_id
+                    end
+                    if #plan>0 then q.plan=plan end
+                end
+                if not q.plan or #q.plan==0 then
+                    while idx<=#queue do
+                        local a=queue[idx]; idx=idx+1
+                        if a~=start and ((target and td<=5 and a==target) or (not (target and td<=5) and not q.visited[a])) then chosen=a; break end
+                        for _,v in ipairs(tomb_nodes[a].adj) do
+                            if not seen[v] then seen[v]=true; parent[v]=a; queue[#queue+1]=v end
+                        end
+                    end
+                    if not chosen then return finish('Mapped corridors searched; target not reached. Move manually or use //pn search free.') end
+                    q.plan={}; local a=chosen
+                    while a~=start do table.insert(q.plan,1,a); a=parent[a] end
+                end
+            end
+            q.from=start; q.goal=table.remove(q.plan,1); n=tomb_nodes[q.goal]
+        end
+        q.attempts=0; q.retry=nil; q.since=now; q.progress={x=m.x,y=m.y,time=now}
+    end
+    if q.retry or now-q.progress.time>=2.5 then
+        local moved=distance(m.x,m.y,q.progress.x,q.progress.y)
+        local gained=distance(q.progress.x,q.progress.y,n.x,n.y)-distance(m.x,m.y,n.x,n.y)
+        if q.retry or moved<0.35 or now-q.since>20 then
+            q.retry=nil
+            stopmove(); q.attempts=(q.attempts or 0)+1
+            if q.direct or q.attempts>8 then return finish(string.format('Mapped path blocked; goal %s (%.3f, %.3f), current (%.3f, %.3f, %.3f).', tostring(q.goal), n.x,n.y,m.x,m.y,m.z or 0)) end
+            if q.from then detours[q.from..':'..q.goal]=nil end
+            local dx,dy=heading()
+            if dx==0 and dy==0 then return finish('No reliable forward heading; stopped.') end
+            local side=q.preferred_side or 1
+            local angles={60*side,-60*side,75*side,-75*side,45*side,-45*side,0,0}
+            local angle=angles[q.attempts]*math.pi/180
+            local stage=q.attempts>=7 and 'retreat' or 'angled'
+            local length=stage=='retreat' and -0.8 or 1.2
+            local ux,uy=dx*math.cos(angle)-dy*math.sin(angle),dy*math.cos(angle)+dx*math.sin(angle)
+            q.recovery={stage=stage,side=stage=='angled' and (angle>0 and 1 or -1) or nil,dx=ux,dy=uy,x=m.x+ux*length,y=m.y+uy*length,time=now}
+            q.since=now
+            say(string.format('Recovery %d/8: %s, angle %d, route vector %.2f %.2f',q.attempts,stage,angles[q.attempts],dx,dy))
+            return
+        end
+        q.progress={x=m.x,y=m.y,time=now}
+    end
+    if not q.direct then
+        local dx,dy=heading()
+        if (n.x-m.x)*dx+(n.y-m.y)*dy<0 then
+            q.retry=true; stopmove(); return
+        end
+    end
+    windower.ffxi.run(n.x-m.x,n.y-m.y); running=true
+end
+
+-- Geometry-derived floor grid; no blind wall recovery in this mode.
+local geometry, geo_checkpoint
+local function geo_tick(m,t,now)
+    if not geometry then
+        local ok,g=pcall(dofile,windower.addon_path..'geometry.lua')
+        if not ok then return finish('Geometry module unavailable; use //pn search legacy.') end
+        geometry=g.load(windower.addon_path..'data/geometry190.txt')
+        if not geometry then return finish('Geometry data unavailable; use //pn search legacy.') end
+    end
+    local G=geometry
+    if not S.geo then
+        local c=G.near(m,1.5)
+        if not c or not G.motion(m,c) then return finish('Outside validated floor grid; move to corridor center and retry.') end
+        local old=geo_checkpoint
+        S.geo={visited=old and old.name==S.name and old.visited or {},blocked={},edges={},trail={},escape_used={},progress={x=m.x,y=m.y,time=now}}
+        geo_checkpoint={name=S.name,visited=S.geo.visited}
+        say('Geometry search: matched walkable floor; planning connected route.')
+    end
+    local q=S.geo
+    local c=G.near(m,1.5)
+    if not c then return finish('Left validated floor grid; stopped.') end
+    local remembered=last_seen and last_seen.name==S.name:lower() and last_seen.zone==S.zone and now-last_seen.time<=120 and last_seen or nil
+    local mode=t and 'live' or remembered and 'last known' or 'exploration'
+    if mode=='last known' and distance(m.x,m.y,remembered.x,remembered.y)<=2 and math.abs(m.z-remembered.z)<2 then
+        last_seen=nil; remembered=nil; q.local_search={x=m.x,y=m.y,z=m.z,time=now}; mode='local search'
+    elseif mode=='exploration' and q.local_search and now-q.local_search.time<20 then mode='local search' end
+    if t then q.local_search=nil end
+    if q.mode~=mode then
+        stopmove(); q.path=nil; q.target=nil; q.retreat=nil; q.mode=mode; q.heading=nil
+        q.retry_at=nil; q.target_retries=0
+        say('Navigation mode: '..mode..'.')
+    end
+    -- Retreat only along a previously traversed, still validated leg.
+    if q.retreat then
+        local r=q.retreat
+        if distance(m.x,m.y,r.x,r.y)<.65 then
+            stopmove(); q.retreat=nil; q.path=nil; q.progress={x=m.x,y=m.y,time=now}; q.retry_at=now+0.5; return
+        end
+        if now-r.time>8 or not G.motion(m,r) or not G.exit_leg(m,r) then
+            return finish('Recovery could not reach validated floor; move manually and retry.')
+        end
+        windower.ffxi.run(r.x-m.x,r.y-m.y); running=true; return
+    end
+    local focused=mode=='live' or mode=='last known'
+    local destination=t or remembered
+    local target=focused and G.near(destination,3) or nil
+    if target and G.exit_depth(target)>0 then target=nil end
+    if focused and not target then
+        stopmove(); q.path=nil
+        if not q.retry_at or now>=q.retry_at then say('Target detected or remembered, but no safe floor match; waiting.'); q.retry_at=now+3 end
+        return
+    end
+    if target and (not q.target or distance(target.x,target.y,q.target.x,q.target.y)>1.5) then
+        q.path=nil; q.target=target; q.retry_at=nil; q.target_retries=0
+    end
+    if not focused then q.target=nil end
+    if not q.path then
+        if q.retry_at and now<q.retry_at then return end
+        if not G.motion(m,c) then return finish('Cannot safely join floor grid; move toward corridor center.') end
+        G.mark(q.visited,c)
+        q.path=G.plan(c,q.target,q.visited,q.blocked,focused and nil or q.heading,q.edges,mode=='local search' and q.local_search or nil)
+        if not q.path then
+            if focused then
+                stopmove(); q.target_retries=(q.target_retries or 0)+1
+                if q.target_retries>=4 then return finish('Target route unavailable after retries; stopped rather than exploring away.') end
+                q.retry_at=now+2; say('Target route unavailable; retrying without exploration fallback.'); return
+            end
+            if mode=='local search' then q.local_search=nil; return end
+            return finish('No connected unexplored geometry route found.')
+        end
+        q.index=distance(m.x,m.y,c.x,c.y)>.85 and G.exit_leg(m,c) and 1 or 2; q.progress={x=m.x,y=m.y,time=now}; q.entity_wait=nil
+    end
+    local n=q.path[q.index]
+    while n and distance(m.x,m.y,n.x,n.y)<.85 and not G.denied(c,n,q.blocked,q.edges) do
+        G.mark(q.visited,n); q.index=q.index+1; n=q.path[q.index]
+    end
+    if not n then
+        stopmove(); q.path=nil
+        if focused then
+            if mode=='last known' then last_seen=nil; q.local_search={x=m.x,y=m.y,z=m.z,time=now}
+            else q.retry_at=now+1 end
+        end
+        return
+    end
+    -- Prefer forward progress; never chase a passed waypoint if a later leg is safe.
+    for j=math.min(#q.path,q.index+2),q.index+1,-1 do
+        local v=q.path[j]
+        if distance(m.x,m.y,v.x,v.y)<=2 and G.exit_leg(m,v) and G.motion(m,v) and G.shortcut(c,v,q.blocked,q.edges) then
+            q.index=j; n=v; break
+        end
+    end
+    if not G.exit_leg(m,n) or not G.motion(m,n) or not G.shortcut(c,n,q.blocked,q.edges) then
+        stopmove(); q.failures=(q.failures or 0)+1
+        say(string.format('Unsafe leg: %.3f %.3f %.3f -> %.3f %.3f %.3f; replan %d/8',m.x,m.y,m.z,n.x,n.y,n.z,q.failures))
+        G.block_leg(c,n,q.edges)
+        local alternative
+        for i=#q.trail,1,-1 do
+            local r=q.trail[i]; local d=distance(m.x,m.y,r.x,r.y)
+            local v=G.near(r,.8)
+            if v and d>=2.5 and d<=6 and not q.escape_used[G.key(v.i,v.j)] and G.motion(m,r) and G.exit_leg(m,r) then alternative=r; break end
+        end
+        alternative=alternative or G.escape(m,c,q.blocked,q.edges,q.escape_used)
+        if alternative then
+            local v=G.near(alternative,.8)
+            if v then q.escape_used[G.key(v.i,v.j)]=true end
+            q.retreat={x=alternative.x,y=alternative.y,z=alternative.z,time=now}
+            q.heading=nil
+            say('Recovering toward a new validated floor position.')
+        end
+        if q.failures>=8 then return finish('Repeated unsafe geometry legs; stopped safely.') end
+        if not alternative then return finish('No distinct validated recovery position; move manually and retry.') end
+        q.path=nil; return
+    end
+    local stalled=now-q.progress.time>=2.5 and distance(m.x,m.y,q.progress.x,q.progress.y)<.35
+    if entity_wait(q,m,n.x,n.y,t,now,stalled) then return end
+    if stalled then
+        stopmove(); G.block_leg(c,n,q.edges); q.path=nil
+        q.failures=(q.failures or 0)+1
+        q.obstructions=(q.obstructions or 0)+1
+        say(string.format('Obstruction at %.3f %.3f %.3f; recovery %d/8',m.x,m.y,m.z,q.failures))
+        if q.failures>=8 or q.obstructions>=24 then return finish('Geometry recovery limit reached; stopped safely.') end
+        if q.failures>=1 then
+            for i=#q.trail,1,-1 do
+                local r=q.trail[i]; local d=distance(m.x,m.y,r.x,r.y)
+                local v=G.near(r,.8)
+                if v and not q.escape_used[G.key(v.i,v.j)] and d>=2.5 and d<=6 and G.motion(m,r) and G.exit_leg(m,r) then
+                    q.escape_used[G.key(v.i,v.j)]=true
+                    q.retreat={x=r.x,y=r.y,z=r.z,time=now}; q.heading=nil
+                    say('Returning to last traversed floor before replanning.'); break
+                end
+            end
+        end
+        return
+    end
+    if distance(m.x,m.y,q.progress.x,q.progress.y)>=.35 then
+        q.progress={x=m.x,y=m.y,time=now}
+        local last=q.trail[#q.trail]
+        if not last or distance(m.x,m.y,last.x,last.y)>=.7 then
+            q.trail[#q.trail+1]={x=m.x,y=m.y,z=m.z}
+            if #q.trail>16 then table.remove(q.trail,1) end
+        end
+        if not q.anchor then q.anchor={x=m.x,y=m.y} end
+        if distance(m.x,m.y,q.anchor.x,q.anchor.y)>=5 then q.failures=0; q.escape_used={}; q.anchor={x=m.x,y=m.y} end
+    end
+    local dx,dy=n.x-m.x,n.y-m.y
+    local len=math.sqrt(dx*dx+dy*dy)
+    if len>.1 then q.heading={x=dx/len,y=dy/len} end
+    windower.ffxi.run(dx,dy); running=true
+end
+-- Entrance-only route owned by PlayerNav. Reference: AutoAttack nav.lua / aa_routes.lua.
+local entry_points={}
+local ef=io.open(windower.addon_path..'data/tomb_entry.txt','r')
+if ef then
+    for line in ef:lines() do
+        local x,y=line:match('^([%d%.%-]+),([%d%.%-]+)$')
+        if x and y then entry_points[#entry_points+1]={x=tonumber(x),y=tonumber(y)} end
+    end
+    ef:close()
+end
+local function entrance_arrived(m)
+    return m and m.z and math.abs(m.z-7.297)<0.8 and distance(m.x,m.y,-81.5,-127.92)<3
+end
+local function entry_tick(m)
+    local e=S.entry; local now=clock()
+    if not m or not m.x or not m.y then stopmove(); return end
+    if e.stage~='walk' and entrance_arrived(m) then
+        S.approach_done=true; S.phase='ready'; S.settle=os.time()+3
+        S.protect_at=nil; S.protect_sent=nil; S.protect_confirm=nil; S.protect_stage=nil; S.protect_clear=nil
+        say('Deep entrance confirmed; preparing protection before player search.'); return
+    end
+    if e.stage=='walk' then
+        local p=windower.ffxi.get_player()
+        if not p or p.status~=0 then stopmove(); return end
+        local n=entry_points[e.i]
+        while n and distance(m.x,m.y,n.x,n.y)<1.5 do
+            e.i=e.i+1; n=entry_points[e.i]
+        end
+        if not n then
+            stopmove(); e.stage='target'; e.at=now; e.tries=0; return
+        end
+        if not e.progress or distance(m.x,m.y,e.progress.x,e.progress.y)>.5 then e.progress={x=m.x,y=m.y,t=now} end
+        if now-e.progress.t>8 then return finish(string.format('Entrance approach blocked at point %d (%.2f, %.2f); stopped.',e.i,m.x,m.y)) end
+        windower.ffxi.run(n.x-m.x,n.y-m.y); running=true
+    elseif e.stage=='target' and now>=e.at then
+        local npc=windower.ffxi.get_mob_by_index(548)
+        if not npc or npc.name~='???' or not npc.valid_target or not npc.x or distance(m.x,m.y,npc.x,npc.y)>6 then return finish('Correct entrance NPC not in reach; stopped.') end
+        local t=windower.ffxi.get_mob_by_target('t')
+        if t and t.id==npc.id then
+            windower.send_command('setkey enter down; wait 0.1; setkey enter up')
+            e.stage='menu'; e.at=now+1.5; e.timeout=now+12
+            say('Entrance activated; waiting for event state.'); return
+        end
+        if e.tries>=4 then return finish('Could not target correct entrance ???; target it manually and retry.') end
+        e.tries=e.tries+1; e.at=now+.8
+        windower.ffxi.turn(-math.atan2(npc.y-m.y,npc.x-m.x))
+        windower.send_command(e.tries%2==1 and 'input /target "???"' or 'input /targetnpc')
+    elseif e.stage=='menu' and now>=e.at then
+        local p=windower.ffxi.get_player()
+        if p and p.status==4 then
+            if not e.menu_ready then e.menu_ready=now+0.5; return end
+            if now<e.menu_ready then return end
+            windower.send_command('setkey up down; wait 0.1; setkey up up; wait 0.3; setkey enter down; wait 0.1; setkey enter up')
+            e.stage='verify'; e.at=now+30
+        else
+            e.menu_ready=nil
+            if now>=e.timeout then return finish('Entrance event not confirmed; select Yes manually and retry.') end
+        end
+    elseif e.stage=='verify' and now>=e.at then
+        return finish('Entrance landing not confirmed; complete the menu manually and retry.')
+    end
+end
+local function route(z)
+    if not S or not res.zones[z] then return finish('Invalid or unknown zone.') end
+    save_target(S.name)
+    S.zone=z; S.deadline=os.time()+900
+    if z==zone() then S.phase='ready'; if not S.auto_farm then say('Target zone reached. Use //pn search to start local movement, or //pn follow '..S.name..' if nearby.') end
+    else S.phase='travel'; say('Delegating travel to AutoAttack: '..res.zones[z].en); aa('nav #z'..z) end
+end
+local function locate(name, auto_farm)
+    if not name or not name:match('^%a+$') then return say('Enter a character name.') end
+    if S then return say('Stop the current task first with //pn stop.') end
+    S={name=name,auto_farm=auto_farm,phase='query',deadline=os.time()+20,nonce=tostring(math.random(100000,999999))}
+    if mob(name) then return route(zone()) end
+    for _,p in pairs(windower.ffxi.get_party() or {}) do
+        if type(p)=='table' and p.name and p.name:lower()==name:lower() and tonumber(p.zone) and tonumber(p.zone)>0 then return route(tonumber(p.zone)) end
+    end
+    say('Requesting zone only via existing AutoAttack friend protocol.')
+    windower.send_command('input /tell '..name..' aa~q '..S.nonce)
+end
+local function startsearch(follow,free)
+    if not S or S.phase~='ready' then return say('Use //pn find <name> first, and finish AutoAttack travel.') end
+    if zone()~=S.zone then return finish('Zone changed; locate again.') end
+    aa('stop'); S.phase=follow and 'follow' or 'search'; S.deadline=os.time()+300
+    S.map=nil; S.free=free; S.begin=os.time()+2; S.visited={}; S.heading=0; S.steps=0; S.fail=0; S.progress=nil; S.goal=nil; S.nodes={}; S.node=nil; S.back=false; S.lastpos=nil; S.blocked=0
+    say('Local movement starts in two seconds. //pn stop cancels. Search is bounded and experimental.')
+end
+windower.register_event('chat message',function(message,sender,mode)
+    if not S or S.phase~='query' or mode~=3 or not sender or sender:lower()~=S.name:lower() then return end
+    local n,z=(message or ''):match('^[Aa][Aa]~[Rr]%s+(%d+)%s+z(%d+)%s')
+    if n==S.nonce then route(tonumber(z)) end
+end)
+-- Optional display-only filter. Never modify game chat settings or packets.
+local quiet, hidden = false, 0
+local debug_until, debug_rows, debug_seen = 0, {}, {}
+local sample_modes = {[101]=true,[110]=true,[207]=true,[161]=true}
+local function debug_sample(t)
+    t=(t or ''):gsub('[\30\31].',''):gsub('%c',' ')
+    -- Avoid recognizable conversation formats and addon control messages.
+    local lower=t:lower()
+    if lower:find('>>',1,true) or lower:find(' tells ',1,true)
+        or lower:find(' says',1,true) or lower:find(' shouts',1,true)
+        or lower:find(' yells',1,true) or lower:find('aa~',1,true)
+        or lower:match('^%s*[%w%-]+%s*[:>]') then return nil end
+    return t:sub(1,240)
+end
+local function debug_report()
+    debug_until=0
+    local path=windower.addon_path..'data/chat_debug.txt'
+    local f,err=io.open(path,'w')
+    if not f then return say('Could not save chat diagnostic: '..tostring(err)) end
+    f:write('PlayerNav chat diagnostic\nOriginal/modified/previously blocked | count | filtered by PN | sample\n')
+    for _,r in ipairs(debug_rows) do
+        f:write(string.format('%s | %d | %d | %s\n',r.key,r.count,r.filtered,r.sample))
+        for _,sample in ipairs(r.samples) do f:write('    '..sample..'\n') end
+    end
+    f:close()
+    say('Chat diagnostic saved: '..path)
+end
+local function quiet_command(arg)
+    arg=(arg or 'toggle'):lower()
+    if arg=='debug' then
+        if debug_until>0 then return debug_report() end
+        debug_rows, debug_seen = {}, {}
+        debug_until=os.time()+20
+        return say('Recording chat categories and targeted samples for 20 seconds; //pn quiet debug ends early.')
+    elseif arg=='on' then quiet=true
+    elseif arg=='off' then quiet=false
+    elseif arg=='toggle' then quiet=not quiet
+    elseif arg~='status' then return say('Usage: //pn quiet [on|off|status|debug]') end
+    say('Battle spam filter: '..(quiet and 'ON' or 'OFF')..' | Hidden this session: '..hidden)
+end
+local combat_patterns={
+    ' hits? .+ for %d+ points? of damage',
+    ' takes %d+ points? of damage',
+    ' misses .+', ' attacks%.', ' scores a critical hit',
+    ' parries ', ' evades ', ' dodges ',
+    ' uses .+', ' casts .+',
+    '%d+ critical hit%f[%W]', '%d+ hit%f[%W]',
+    ' missed%f[%W]', ' parried%f[%W]',
+    ' %d+ hp drain%f[%W]',
+    ' defeats the ', ' defeats %a', ' %d+ hp ',
+    '^%s*%b[]%s*.-→%s*%S',
+    '^%s*%b[]%s*%b[]%s*.-→%s*%S',
+    '^%s*[%a][%w%- ]+%s+.-→%s*%S',
+    ' %d+ critical hit', ' %d+ hit',
+    ' readies .+', ' starts casting ', ' begins casting ',
+    ' recovers %d+', ' restores %d+', ' gains the effect of ',
+    ' loses the effect of ', ' is afflicted with ', ' is no longer ',
+    ' receives the effect of ', ' absorbs %d+', ' drains %d+',
+    ' takes %d+ damage', ' deals %d+ damage', ' %d+ damage',
+    ' resists the effects of ', ' has no effect on ', ' falls to the ground',
+}
+windower.register_event('incoming text',function(original,modified,mode,modified_mode,blocked)
+    local diagnostic
+    if debug_until>0 and type(mode)=='number' then
+        local key=tostring(mode)..'/'..tostring(modified_mode)..'/'..tostring(blocked)
+        diagnostic=debug_seen[key]
+        if not diagnostic and #debug_rows<256 then
+            -- No raw text: category IDs and counts cannot expose conversations.
+            diagnostic={key=key,count=0,filtered=0,sample='[text omitted outside targeted categories]',samples={},sample_seen={}}
+            debug_seen[key]=diagnostic
+            debug_rows[#debug_rows+1]=diagnostic
+        end
+        if diagnostic then
+            diagnostic.count=diagnostic.count+1
+            if sample_modes[mode] and not blocked and #diagnostic.samples<5 then
+                local a,b=debug_sample(original),debug_sample(modified or original)
+                if a and b then
+                    local sample='original: '..a
+                    if b~=a then sample=sample..' | modified: '..b end
+                    if not diagnostic.sample_seen[sample] then
+                        diagnostic.sample_seen[sample]=true
+                        diagnostic.samples[#diagnostic.samples+1]=sample
+                    end
+                end
+            end
+        end
+    end
+    if not quiet or blocked or type(mode)~='number' then return end
+    -- Restrict to battle-like channels; explicitly exclude public chat channels.
+    local observed_modes = {[101]=true,[110]=true,[212]=true}
+    local function battle_mode(m)
+        return type(m)=='number' and ((m>=20 and m<=79 and m~=26 and m~=27) or observed_modes[m])
+    end
+    -- Check both channels because BattleMod may recolor incoming text.
+    -- Never suppress ordinary player chat, even if another addon recolors it.
+    -- Unity chat uses mode 33; do not record its text.
+    if mode==33 then
+        hidden=hidden+1; if diagnostic then diagnostic.filtered=diagnostic.filtered+1 end; return true
+    end
+    local function npc_unity(t)
+        t=(t or ''):gsub('[\30\31].',''):lower()
+        return t:find('{apururu}',1,true) and t:find('a group of monsters has appeared',1,true) and t:find('in advance of',1,true)
+    end
+    if npc_unity(original) or npc_unity(modified) then
+        hidden=hidden+1; if diagnostic then diagnostic.filtered=diagnostic.filtered+1 end; return true
+    end
+    if mode<=8 or mode==26 or mode==27 or mode==34 or mode==35 then return end
+    local player=windower.ffxi.get_player()
+    if not player or not player.name then return end
+    local function clean(t)
+        return (t or ''):gsub('[\30\31].',''):lower()
+    end
+    local a=clean(original); local b=clean(modified or original)
+    if a:find(player.name:lower(),1,true) or b:find(player.name:lower(),1,true) then return end
+    if a:find('[pn]',1,true) or b:find('[pn]',1,true) or a:find('[aa]',1,true) or b:find('[aa]',1,true) then return end
+    if a:match('^you%f[%W]') or b:match('^you%f[%W]') then return end
+    local function interrupted(t)
+        return t:match("^%s*[%a][%w%- ]*'s casting is interrupted%.%s*$")
+    end
+    if interrupted(a) or interrupted(b) then
+        hidden=hidden+1; if diagnostic then diagnostic.filtered=diagnostic.filtered+1 end; return true
+    end
+    local function conquest(t)
+        return t:find('conquest update',1,true) or t:find('conquest results',1,true)
+            or t:find('conquest standings',1,true) or t:find('conquest tally',1,true)
+            or t:find('conquest ranking',1,true)
+    end
+    if conquest(a) or conquest(b) then
+        hidden=hidden+1; if diagnostic then diagnostic.filtered=diagnostic.filtered+1 end; return true
+    end
+    local function formatted_attack(t)
+        return t:match('^%s*%b[]%s*%d+%s+hit%f[%W]')
+            or t:match('^%s*%b[]%s*%b[]%s*%d+%s+hit%f[%W]')
+            or t:match('^%s*%b[]%s*evaded by%f[%W]')
+            or t:match('^%s*%b[]%s*%b[]%s*evaded by%f[%W]')
+    end
+    if formatted_attack(a) or formatted_attack(b) then
+        hidden=hidden+1; if diagnostic then diagnostic.filtered=diagnostic.filtered+1 end; return true
+    end
+    if not battle_mode(mode) and not battle_mode(modified_mode) then return end
+    -- Category 110 contains BattleMod action messages; preserve own actions above.
+    if (mode==110 or mode==101) and (a:match('^%s*%b[]%s*%S') or b:match('^%s*%b[]%s*%S')) then
+        hidden=hidden+1; if diagnostic then diagnostic.filtered=diagnostic.filtered+1 end; return true
+    end
+    -- These observed battle-like categories are suppressed without requiring a text match.
+    -- Ambiguous high categories still require a combat pattern.
+    local direct = {[20]=true,[21]=true,[22]=true,[29]=true,[50]=true,[56]=true,[57]=true}
+    if direct[mode] then
+        hidden=hidden+1; if diagnostic then diagnostic.filtered=diagnostic.filtered+1 end; return true
+    end
+    for _,pat in ipairs(combat_patterns) do
+        if a:find(pat) or b:find(pat) then hidden=hidden+1; if diagnostic then diagnostic.filtered=diagnostic.filtered+1 end; return true end
+    end
+end)
+
+windower.register_event('addon command',function(cmd,name)
+    cmd=(cmd or 'help'):lower()
+    if cmd=='quiet' then quiet_command(name)
+    elseif cmd=='pos' then
+        local m=windower.ffxi.get_mob_by_target('me')
+        if not m or not m.x or not m.y or not m.z then return say('Position unavailable.') end
+        say(string.format('Zone %s | X: %.3f | Y: %.3f | Z: %.3f', tostring(zone()), m.x, m.y, m.z))
+    elseif cmd=='farm' then
+        name=name or last_player
+        if not valid_name(name) then return say('Use //pn farm <player>.') end
+        if S then return say('Stop the current task first with //pn stop.') end
+        local p=windower.ffxi.get_player()
+        if not p or not valid_name(p.name) or p.status~=0 then return say('Farm requires normal movement state.') end
+        if name:lower()==p.name:lower() then return say('Cannot farm with yourself.') end
+        quiet_command('on'); locate(name,true)
+    elseif cmd=='handoff' then farm(name)
+    elseif cmd=='find' then locate(name)
+    elseif cmd=='search' then
+        if name and name:lower()=='quiet' then quiet_command('on'); name=nil end
+        if name=='fresh' then checkpoint=nil; geo_checkpoint=nil; last_seen=nil end
+        if not S and checkpoint and checkpoint.zone==zone() and name~='free' and (not last_player or checkpoint.name:lower()==last_player:lower()) then S={name=checkpoint.name,zone=checkpoint.zone,phase='ready'} end
+        if not S and last_player and zone() then
+            S={name=last_player,zone=zone(),phase='ready'}
+            say('Searching current zone for saved player '..last_player..'. Use //pn find '..last_player..' to check their zone.')
+        end
+        startsearch(false,name=='free'); if S then S.legacy=name=='legacy' end
+    elseif cmd=='follow' then
+        if not name or not mob(name) then return say('Player must be detectable for follow.') end
+        if S then return say('Stop the current task first.') end
+        save_target(name); S={name=name,zone=zone(),phase='ready'}; startsearch(true)
+    elseif cmd=='stop' then if S and (S.phase=='travel') then aa('nav cancel') end; finish('Stopped.')
+    elseif cmd=='status' then say(S and (S.name..': '..S.phase..' (zone '..tostring(S.zone or '?')..')') or ('Idle. Saved player: '..(last_player or 'none')))
+    else say('//pn find <name> | search [free|fresh|quiet|legacy] | follow <name> | farm [name] | handoff [name] | stop | status | pos | quiet [on|off|status|debug]') end
+end)
+windower.register_event('prerender',function()
+    if debug_until>0 and os.time()>=debug_until then debug_report() end
+    if clock()-last<0.2 then return end; last=clock()
+    local here=windower.ffxi.get_mob_by_target('me')
+    local z=zone()
+    if checkpoint and z and checkpoint.zone~=z then checkpoint=nil end
+    if here and here.x and here.y then
+        if recent and recent.zone==z then
+            local dx,dy=here.x-recent.x,here.y-recent.y
+            local len=math.sqrt(dx*dx+dy*dy)
+            if len>=0.3 then motion={dx=dx/len,dy=dy/len,time=last,zone=z}; recent={x=here.x,y=here.y,zone=z} end
+        else recent={x=here.x,y=here.y,zone=z}; motion=nil end
+    end
+    if not S then return end
+    if S.phase=='ready' then
+        if S.auto_farm then
+            if zone()~=S.zone then return finish('Zone changed before farm search.') end
+            if S.settle and os.time()<S.settle then return end
+            local p=windower.ffxi.get_player()
+            if not p or p.status~=0 then
+                if os.time()>=S.deadline then return finish('Timed out waiting for normal movement state.') end
+                return
+            end
+            local t,m=mob(S.name),windower.ffxi.get_mob_by_target('me')
+            if t and m and m.x and m.y and m.z and t.z and math.abs(m.z-t.z)<2 and distance(m.x,m.y,t.x,t.y)<=2 then
+                local name=S.name; finish(); return farm(name)
+            end
+            if S.zone==190 and not S.approach_done and m and m.z and math.abs(m.z)<2 and distance(m.x,m.y,-120,248.5)<35 then
+                if #entry_points~=123 then return finish('Entrance route missing or incomplete.') end
+                aa('nav cancel'); stopmove()
+                S.entry={i=1,stage='walk'}; S.phase='approach'; S.deadline=os.time()+900
+                say('Following PlayerNav entrance-only route.')
+                return
+            end
+            if S.zone==190 and not S.approach_done then
+                if entrance_arrived(m) then S.approach_done=true
+                elseif m and m.z then
+                    local closest=math.huge; local idx
+                    for i,v in ipairs(entry_points) do local d=distance(m.x,m.y,v.x,v.y); if d<closest then closest=d; idx=i end end
+                    if closest<8 and idx then
+                        S.entry={i=idx,stage='walk'}; S.phase='approach'; S.deadline=os.time()+900
+                        say('Resuming entrance approach before protection.'); return
+                    end
+                    if not geometry then local ok,g=pcall(dofile,windower.addon_path..'geometry.lua'); if ok then geometry=g.load(windower.addon_path..'data/geometry190.txt') end end
+                    if not geometry or not geometry.near(m,1.5) or m.y>-130 then return finish('Cannot confirm deep dungeon entry; move to entrance route or complete entrance manually.') end
+                    S.approach_done=true
+                else return finish('Cannot confirm dungeon position.') end
+            end
+            -- Protect local farming travel in the target zone, including unmapped zones.
+            local sneak,invis=false,false
+            for _,id in pairs(p.buffs or {}) do
+                if id==71 then sneak=true elseif id==69 then invis=true end
+            end
+            if not S.protect_at then
+                aa('stop'); stopmove(); S.protect_at=os.time()+2
+                say('Preparing Sneak and Invisible before local travel.')
+                return
+            end
+            if os.time()<S.protect_at then return end
+            if not S.protect_stage then
+                if sneak and invis and protection_left(71)>300 and protection_left(69)>300 then
+                    say('Both protections have more than five minutes remaining; skipping refresh.')
+                    return startsearch(false,false)
+                end
+                S.protect_stage='clear'; S.protect_clear=os.time()
+                say('Refreshing protection together: Sneak first, then Invisible.')
+                if invis then windower.send_command('lua c cancel 69') end
+                if sneak then windower.send_command('lua c cancel 71') end
+                return
+            end
+            if S.protect_stage=='clear' then
+                if sneak or invis then
+                    if os.time()-S.protect_clear>=12 then
+                        return finish('Old protection still active; load Cancel (//lua load cancel) or remove buffs manually, then retry.')
+                    end
+                    return
+                end
+                protection_end={}
+                S.protect_stage='apply'; S.protect_sent=os.time()
+                aa('sneak invis')
+                say('Waiting for AutoAttack to apply Sneak then Invisible.')
+                return
+            end
+            if not sneak or not invis then
+                S.protect_confirm=nil
+                if os.time()-S.protect_sent>=40 then
+                    return finish('Sneak or Invisible unavailable; farming search cancelled for safety.')
+                end
+                return
+            end
+            if not S.protect_confirm then S.protect_confirm=os.time()+3; return end
+            if os.time()<S.protect_confirm then return end
+            say('Sneak and Invisible confirmed; starting protected search.')
+            return startsearch(false,false)
+        end
+        return
+    end
+    if os.time()>=S.deadline then if S.phase=='travel' then aa('nav cancel') end; return finish('Timed out; locate again or search manually.') end
+    if S.phase=='query' then return end
+    if S.phase=='travel' then if zone()==S.zone then S.phase='ready'; if S.auto_farm then S.settle=os.time()+10; say('Arrived; waiting for travel to settle before automatic search.') else say('Arrived in target zone. Wait for AA travel to finish, then //pn search.') end end; return end
+    if zone()~=S.zone then return finish('Zone changed; stopped.') end
+    if S.phase=='approach' then return entry_tick(here) end
+    if os.time()<S.begin then return end
+    local p=windower.ffxi.get_player(); local m=windower.ffxi.get_mob_by_target('me')
+    if not p or p.status~=0 or not m or not m.x or not m.y then return finish('Not in normal movement state; stopped.') end
+    local t=mob(S.name); local now=clock()
+    if t and type(t.z)=='number' then last_seen={name=S.name:lower(),zone=S.zone,x=t.x,y=t.y,z=t.z,time=now} end
+    if t and math.abs((m.z or 0)-(t.z or 0))<2 and distance(m.x,m.y,t.x,t.y)<=2 then local name,auto=S.name,S.auto_farm; finish('Reached '..name..'.'); if auto then return farm(name) end; return end
+    if S.zone==190 and not S.free and S.phase=='search' then if S.legacy then return tomb_tick(m,t,now) else return geo_tick(m,t,now) end end
+    if not t and S.phase=='follow' then return finish('Player no longer detectable.') end
+    if S.goal and entity_wait(S,m,S.goal.x,S.goal.y,t,now,S.progress and now-S.progress.time>=1.5 and distance(m.x,m.y,S.progress.x,S.progress.y)<0.8) then return end
+    if S.progress and now-S.progress.time>=1.5 then
+        if distance(m.x,m.y,S.progress.x,S.progress.y)<0.8 then S.fail=S.fail+1; stopmove() else S.fail=0 end
+        S.progress=nil
+    end
+    if S.fail>=8 then return finish('Blocked repeatedly; move manually and retry.') end
+    if not S.progress then S.progress={x=m.x,y=m.y,time=now} end
+    local dx,dy
+    -- Explore a small graph of actual positions, not imaginary waypoints.
+    local function node_at(x,y)
+        for i,n in ipairs(S.nodes) do if distance(x,y,n.x,n.y)<3 then return i end end
+    end
+    local function add_node(x,y,parent)
+        local i=#S.nodes+1; S.nodes[i]={x=x,y=y,parent=parent,tried={}}; return i
+    end
+    if not S.node then S.node=add_node(m.x,m.y,nil) end
+    local n=S.nodes[S.node]
+    if S.goal then
+        local d=distance(m.x,m.y,S.goal.x,S.goal.y)
+        if d<1.8 then
+            local old=S.node
+            S.node=S.goal.back or node_at(m.x,m.y) or add_node(m.x,m.y,old)
+            S.goal=nil; S.fail=0; S.progress=nil; stopmove()
+        elseif S.fail>0 or now-S.goal.time>5 then
+            if S.goal.recover or S.goal.back then return finish('Known return path blocked; move manually and retry.') end
+            S.blocked=S.blocked+1; S.goal=nil; S.fail=0; S.progress=nil; stopmove()
+            -- Return to the last confirmed position before trying another branch.
+            if distance(m.x,m.y,n.x,n.y)>2 then
+                S.goal={x=n.x,y=n.y,time=now,back=S.node,recover=true}
+            end
+        end
+    end
+    n=S.nodes[S.node]
+    if not S.goal then
+        if S.steps>=100 or S.blocked>=35 then return finish('Search budget reached; player not detected or route blocked.') end
+        local best,score
+        for i=0,7 do
+            if not n.tried[i] then
+                local a=i*math.pi/4; local x,y=n.x+6*math.cos(a),n.y+6*math.sin(a)
+                local v=20; for _,q in ipairs(S.nodes) do v=math.min(v,distance(x,y,q.x,q.y)) end
+                if t then v=v-0.7*distance(x,y,t.x,t.y) end
+                if not score or v>score then best={x=x,y=y,time=now,dir=i}; score=v end
+            end
+        end
+        if t and distance(m.x,m.y,t.x,t.y)<6 and not n.direct then
+            n.direct=true; best={x=t.x,y=t.y,time=now,direct=true}
+        end
+        if best then
+            if best.dir then n.tried[best.dir]=true end
+            S.goal=best; S.steps=S.steps+1
+        elseif n.parent then
+            local q=S.nodes[n.parent]; S.goal={x=q.x,y=q.y,time=now,back=n.parent}
+        else return finish('Nearby routes exhausted; move manually and retry.') end
+        S.progress={x=m.x,y=m.y,time=now}
+    end
+    if S.goal.direct and t then S.goal.x=t.x; S.goal.y=t.y end
+    dx,dy=S.goal.x-m.x,S.goal.y-m.y
+    windower.ffxi.run(dx,dy); running=true
+end)
+windower.register_event('zone change',function() geo_checkpoint=nil; last_seen=nil; stopmove(); if S and S.phase~='travel' and S.phase~='query' then finish('Zone changed; stopped.') end end)
+windower.register_event('logout',function() protection_end={}; finish() end)
+windower.register_event('unload',function() stopmove() end)
