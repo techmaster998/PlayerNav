@@ -8,22 +8,19 @@ param(
  [Parameter(ParameterSetName='Status')][switch]$Status,
  [Parameter(Mandatory=$true,ParameterSetName='Rollback')][switch]$Rollback,
  [Parameter(Mandatory=$true,ParameterSetName='Check')][switch]$Check,
+ [ValidateSet('Public','Development')][string]$Transport='Public',
  [string]$AddonPath
 )
 $ErrorActionPreference='Stop'
 $repo='techmaster998/PlayerNav'
-function Invoke-GitHubCli([string[]]$Arguments) {
- $output = & gh.exe @Arguments
- if ($LASTEXITCODE -ne 0) { throw "GitHub CLI failed ($LASTEXITCODE)." }
- return $output
-}
+. (Join-Path $PSScriptRoot 'GitHubTransport.ps1')
 function LatestTag {
- $tag=Invoke-GitHubCli @('api',"repos/$repo/releases/latest",'--jq','.tag_name')
- if (!$tag) { throw 'No stable release published.' }
- return [string]$tag
+ $release=Get-PlayerNavGitHub "repos/$repo/releases/latest"
+ if (!$release.tag_name) { throw 'No stable release published.' }
+ return [string]$release.tag_name
 }
 if ($List) {
- Invoke-GitHubCli @('api','--paginate',"repos/$repo/tags",'--jq','.[].name')
+ Get-PlayerNavTags
  return
 }
 if (!$AddonPath) { throw 'Specify -AddonPath pointing to the Windower addons\PlayerNav directory.' }
@@ -87,16 +84,16 @@ try {
   elseif ($Version) { $ref=$Version; $kind='tags' }
   else { $ref=$Branch; $kind='heads' }
   $encoded=[uri]::EscapeDataString($ref)
-  $sha=Invoke-GitHubCli @('api',"repos/$repo/commits/$kind/$encoded",'--jq','.sha')
+  $sha=(Get-PlayerNavGitHub "repos/$repo/commits/$kind/$encoded").sha
   if ($sha -notmatch '^[0-9a-f]{40}$') { throw 'Invalid commit SHA.' }
-  $tree=Invoke-GitHubCli @('api',"repos/$repo/git/trees/$($sha)?recursive=1") | Out-String | ConvertFrom-Json
+  $tree=Get-PlayerNavGitHub "repos/$repo/git/trees/$($sha)?recursive=1"
   if ($tree.truncated) { throw 'Repository tree truncated.' }
   New-Item -ItemType Directory -Path $stage | Out-Null
   $files=@($tree.tree | Where-Object { $_.type -eq 'blob' -and ($_.path -match '^(PlayerNav\.lua|geometry\.lua|INSTALL\.txt|README\.md|ARCHITECTURE\.md|modules/[a-zA-Z0-9_/-]+\.lua|data/(geometry190|tomb_entry)\.txt)$') })
   foreach ($file in $files) {
    $target=Join-Path $stage $file.path
    New-Item -ItemType Directory -Force -Path (Split-Path $target -Parent) | Out-Null
-   $blob=Invoke-GitHubCli @('api',"repos/$repo/git/blobs/$($file.sha)") | Out-String | ConvertFrom-Json
+   $blob=Get-PlayerNavGitHub "repos/$repo/git/blobs/$($file.sha)"
    $bytes=[Convert]::FromBase64String($blob.content)
    $header=[Text.Encoding]::ASCII.GetBytes("blob $($bytes.Length)"+[char]0)
    $hash=[BitConverter]::ToString([Security.Cryptography.SHA1]::Create().ComputeHash([byte[]]($header+$bytes))).Replace('-','').ToLowerInvariant()
