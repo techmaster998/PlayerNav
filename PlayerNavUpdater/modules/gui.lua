@@ -13,17 +13,20 @@ local function make(label, offset, color)
 end
 local header=make(' PlayerNav Updater                 [X] ',0,{150,200,255})
 local info=make(' Installed: not verified               ',25,{230,230,230})
-local stable=make(' [ ] Stable release v0.7.6             ',50,{180,230,190})
+local stable=make(' [ ] Stable releases                   ',50,{180,230,190})
 local experimental=make(' [ ] Feature-Testing                   ',75,{240,200,130})
 local actions=make(' [Install]     [Rollback]    [Refresh] ',100,{150,200,255})
 local footer=make(' Preview only - no files changed       ',125,{230,230,230})
 local function refresh()
+ local i=controller.state().installation
+ info:text(' Installed: '..controller.summary():sub(1,48)..' ')
  stable:text((controller.state().selected=='Stable' and ' [*]' or ' [ ]')..' Stable release v0.7.6             ')
  experimental:text((controller.state().selected=='Feature-Testing' and ' [*]' or ' [ ]')..' Feature-Testing                   ')
- footer:text(' '..controller.state().status..' ')
+ footer:text(' '..controller.state().status..' | Rollback: '..(i.rollback and 'yes' or 'no')..' ')
 end
 local function toggle()
  visible=not visible
+ controller.refresh()
  dragging=false
  refresh()
  for _,r in ipairs(rows) do if visible then r.t:show() else r.t:hide() end end
