@@ -1,14 +1,36 @@
 # Testing a local navigation mesh
 
+## In-game panel
+
+Click the compact `[PN]` button or use `//pn gui` to open PlayerNav's
+panel. Drag the title bar to move it. Click the title to minimize it, or
+use `//pn gui hide` to hide it entirely and `//pn gui show` to reopen it.
+The last dragged position is stored in `data/gui-position.tsv`.
+
+- Marks: browse named destinations, select one to see its coordinates,
+  preview its route or visit it. The current session mark is shown separately
+  when available. Existing `//pn mark <name>`, `//pn rename` and `//pn unmark`
+  commands remain the way to manage saved marks.
+- Travel: current zone, mesh status and the existing walking travel commands.
+- Journey: navigation status, planning stage, remaining route points when
+  available, stop button and latest journey log path in chat.
+- Settings: enable or disable journey logging while idle, or hide the panel.
+
+The panel can be opened while walking. Starting another route or changing
+logging from the panel requires the current task to finish or be stopped.
+No mesh rebake or AutoAttack changes are required.
+
 ## Locations and travel
 
-A mark lasts until logout, addon reload or replacement. Check `//pn status`
+A session mark lasts until logout, addon reload or replacement. Named marks
+created with `//pn mark <name>` persist in `data/destinations.tsv`. Check `//pn status`
 for zone, coordinates and map ID when available. Zoning clears the trail.
 Within a zone, `//pn return` can cross connected map boundaries.
 
 ### Native travel
 
-Run `//pn route 231` to preview a zone sequence, then `//pn travel 231`
+Run `//pn route 231` to preview a zone sequence and validate its first exit,
+then `//pn travel 231`
 to walk there and stop on arrival. Exact English zone names also work.
 To reach a saved position, use `//pn mark`, leave the zone, then
 `//pn route` and `//pn return`. The alias `//pn return travel` also uses

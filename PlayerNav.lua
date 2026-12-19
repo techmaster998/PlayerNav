@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.6-test.6'
+_addon.version = '0.8.7-test.1'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -1564,8 +1564,17 @@ local function waypoint(cmd,option)
     end
 end
 
-windower.register_event('addon command',function(cmd,name,y,alt,extra,...)
+local gui
+local function command(cmd,name,y,alt,extra,...)
     cmd=(cmd or 'help'):lower()
+    if cmd=='gui' then
+        if not gui then return say('PlayerNav GUI is unavailable. Chat commands still work.') end
+        if not name or name=='toggle' then gui.toggle()
+        elseif name=='show' then gui.open()
+        elseif name=='hide' then gui.hide()
+        else say('Use //pn gui [show|hide|toggle].') end
+        return
+    end
     if cmd=='log' then return say(journey.command(name)) end
     if S and (S.phase=='pnav' or S.trip or S.phase=='learn' or S.returnMark) and cmd~='status' and cmd~='stop' and cmd~='pos' then
         return say('PNAV active. Use //pn stop first.')
@@ -1684,7 +1693,46 @@ windower.register_event('addon command',function(cmd,name,y,alt,extra,...)
     elseif cmd=='status' then say(S and (S.name..': '..S.phase..' (zone '..tostring(S.zone or '?')..')') or ('Idle. Saved player: '..(last_player or 'none')))
         waypoint('status')
         if cache.status() then say(cache.status()) end
-    else say('//pn npc [name] | snapshot | mesh | maps | mark | route [zone] | travel <zone> | learn | return [travel|aa] | retrace | goto X Y Z | find <name> | search [free|fresh|quiet|legacy] | follow <name> | farm [name] | handoff [name] | stop | status | pos | quiet [on|off|status|debug]') end
+    else say('//pn gui | marks | mark <name> | visit <name> | npc [name] | snapshot | mesh | maps | mark | route [zone] | travel <zone> | learn | return [travel|aa] | retrace | goto X Y Z | find <name> | search [free|fresh|quiet|legacy] | follow <name> | farm [name] | handoff [name] | stop | status | pos | quiet [on|off|status|debug]') end
+end
+local function zoneName(id)
+    local entry=id and res.zones and res.zones[id]
+    return entry and entry.en or (id and ('Zone '..id) or 'Unknown zone')
+end
+local function guiFailed(err)
+    if gui then pcall(gui.destroy);gui=nil end
+    say('PlayerNav GUI unavailable: '..tostring(err))
+end
+do
+    local ok,result=pcall(function()
+        local factory=assert(loadfile(windower.addon_path..'modules/gui.lua'))()
+        return factory({
+            version=_addon.version,command=command,marks=destinations.list,zoneName=zoneName,
+            state=function()
+                return {zone=zone(),busy=S~=nil,status=S and S.name or nil,
+                    stage=S and (S.task and S.stage or S.phase) or nil,
+                    remaining=S and S.route and #S.route or nil,
+                    cache=cache.status(),mark=mark,logging=journey.enabled()}
+            end
+        },clock,windower.addon_path..'data/gui-position.tsv')
+    end)
+    if ok then gui=result
+    -- Some minimal Windower test harnesses and installations have no texts
+    -- library. The GUI is optional; never prevent navigation from loading.
+    elseif windower.text then guiFailed(result) end
+end
+windower.register_event('addon command',command)
+windower.register_event('mouse',function(...)
+    if not gui then return end
+    local ok,result=pcall(gui.mouse,...)
+    if not ok then guiFailed(result);return end
+    return result
+end)
+windower.register_event('prerender',function()
+    if gui then
+        local ok,err=pcall(gui.tick)
+        if not ok then guiFailed(err) end
+    end
 end)
 windower.register_event('prerender',function()
     quiet.tick()
@@ -1921,4 +1969,7 @@ windower.register_event('zone change',function(newZone)
     elseif S.phase~='travel' and S.phase~='query' then finish('Zone changed; stopped.') end
 end)
 windower.register_event('logout',function() cache.reset(); mark=nil; protection_end={}; finish() end)
-windower.register_event('unload',function() stopmove(); journey.finish('Addon unloaded') end)
+windower.register_event('unload',function()
+    if gui then pcall(gui.destroy);gui=nil end
+    stopmove();journey.finish('Addon unloaded')
+end)

@@ -83,6 +83,7 @@ function M.open(dir,clock)
         if file then file:close();file=nil end
         started=nil
     end
+    function J.enabled() return enabled end
     function J.command(option)
         if option=='off' then J.finish('Logging disabled');enabled=false;return 'Journey logging off.' end
         if option=='on' then enabled=true;return 'Journey logging on (next journey).' end
