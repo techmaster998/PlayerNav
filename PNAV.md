@@ -1,12 +1,17 @@
 # Testing a local navigation mesh
 
 Use PlayerNavManager to export a PNAV v1 mesh to the live PlayerNav data folder.
-Name the file by numeric FFXI zone ID, e.g. 231.pnav for Northern San d'Oria or
-190.pnav for King Ranperre's Tomb. Check the zone with `//pn pos`. PNAV v1 has
-no embedded zone ID, so the filename must match. Maps stay local.
+The addon preloads the current zone while idle after loading or zoning.
+It prefers the English Windower name followed by a space, hyphen, space and ID
+(e.g. `Northern San d'Oria - 231.pnav`), then tries `231.pnav`. Check
+`//pn status` for the selected file. No rename is needed for existing meshes.
 
-* Stand on open ground and run `//pn mesh` to load or refresh the current file
-  and check the player floor. The cache clears on zoning, logout or reload.
+* Use `//pn mesh` only for diagnostics or to refresh after replacing a file
+  while still in the zone.
+* Optional `//pn maps` asks Windower for the internal map ID at each polygon
+  center. Remain in the zone until it finishes. Reopen the PNAV in Manager
+  to see the map list. Keep the small .pnav.maps index alongside it. Reindex
+  after rebaking. Navigation always retains the full graph across maps.
 * Use `//pn mark`, walk away, and stand still for `//pn route` to preview A*
   without moving. A missing floor match or disconnected mesh stops the attempt.
 * Use `//pn return` to walk the route. With no file at mark time or return,
@@ -38,10 +43,10 @@ Optional third test argument is the Northern San d'Oria 13,459 polygon bake.
 ### Corner starts and destinations
 
 When there is no polygon at the starting XY, the addon can enter a single
-nearby boundary polygon within 0.55 horizontal and 0.45 vertical yalms.
+nearby boundary polygon within 0.70 horizontal and 0.45 vertical yalms.
 It first plans the full route. Preview never runs, and a blocked entry stops
 after one second. For return, route and goto, a destination just beyond the
-edge uses the same horizontal and vertical limits. The endpoint is slightly
+edge allows 0.55 horizontal and 0.45 vertical yalms. The endpoint is slightly
 inside the single eligible polygon. The original mark is preserved. Arrival
 reports horizontal distance to the requested point. This cannot prove
 that the small gap is free of live obstacles. Use //pn stop to cancel.

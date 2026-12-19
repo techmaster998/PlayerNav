@@ -107,7 +107,7 @@ end
 local function boundary(g,m,pause,goal)
     local hit=M.probe(g,m,pause)
     if hit.nearest then return hit end
-    local limit=.55
+    local limit=goal and .55 or .70
     local best=limit*limit
     local id,x,y,z
     for i=0,g.count-1 do
@@ -135,7 +135,7 @@ local function boundary(g,m,pause,goal)
     end
     if not id then return hit end
     local dx,dy=g.cx[id]-x,g.cy[id]-y
-    local t=math.min(1,(goal and .025 or .5)/math.max(.001,sqrt(dx*dx+dy*dy)))
+    local t=math.min(1,(goal and .025 or (best>.3025 and 1.1 or .5))/math.max(.001,sqrt(dx*dx+dy*dy)))
     local ex,ey=x+t*dx,y+t*dy
     local h=height(g,id,ex,ey)
     if not h or abs(h-m.z)>.6 then return hit end

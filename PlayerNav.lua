@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.7.8-test.4'
+_addon.version = '0.7.9-test.1'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -1151,29 +1151,21 @@ local function describe(m)
     return string.format('Zone %d | X %.2f Y %.2f Z %.2f',zone(),m.x,m.y,m.z)
 end
 local nav=assert(loadfile(windower.addon_path..'modules/pnav.lua'))()
-local mesh,meshZone
-local function mesh_path(z) return windower.addon_path..'data/'..z..'.pnav' end
-local function has_mesh(z)
-    if mesh and meshZone==z then return true end
-    local f=io.open(mesh_path(z),'rb')
-    if not f then return false end
-    f:close()
-    return true
-end
+local cache=assert(loadfile(windower.addon_path..'modules/zone_mesh.lua'))()(nav,res,clock)
+local function has_mesh(z) return cache.file(z)~=nil end
 local function begin_mesh(z,m,dest,mode)
     local origin={x=m.x,y=m.y,z=m.z}
     local job={zone=z,phase='pnav',name='PNAV '..mode,start=clock()}
     S=job
-    if mode=='mesh' or meshZone~=z then mesh=nil;meshZone=nil end
+    local file=cache.file(z,mode=='mesh' or mode=='maps')
     job.task=coroutine.create(function()
         local function pause()
             if clock()>=job.slice then coroutine.yield() end
         end
-        if not mesh then
-            mesh=nav.load(mesh_path(z),pause)
-            if not mesh then return 'Missing data/'..z..'.pnav. Export from PlayerNavManager.' end
-            meshZone=z
-        end
+        local mesh=cache.get(z,file,pause,mode=='mesh' or mode=='maps')
+        if not mesh then return 'Missing PNAV for zone '..z..'. Export from PlayerNavManager.' end
+        if mode=='maps' then return cache.index(mesh,file,pause) end
+        job.mesh=mesh
         local a=nav.start(mesh,origin,pause)
         if a.entry then say(('PNAV: %.2f yalms outside mesh. Short entry available.'):format(a.entry.gap)) end
         if mode=='mesh' then
@@ -1212,7 +1204,7 @@ local function begin_mesh(z,m,dest,mode)
         job.start=clock()
         say(info..' | //pn stop cancels.')
     end)
-    say('PNAV '..mode..' | data/'..z..'.pnav')
+    say('PNAV '..mode..' | '..(file and file:sub(#windower.addon_path+1) or 'zone '..z))
 end
 local function mesh_tick(now)
     local j=S
@@ -1220,7 +1212,7 @@ local function mesh_tick(now)
     local m=position()
     if not m then return finish('PNAV: normal movement state required.') end
     if j.task then
-        if now-j.start>15 then return finish('PNAV planning timed out.') end
+        if now-j.start>(j.name=='PNAV maps' and 180 or 15) then return finish('PNAV planning timed out.') end
         j.slice=now+.002
         local ok,result=coroutine.resume(j.task)
         if not ok then return finish('PNAV: '..tostring(result)) end
@@ -1231,6 +1223,7 @@ local function mesh_tick(now)
     if j.next and now<j.next then return end
     j.next=now+.055
     if now-j.start>120 then return finish('PNAV: route timed out.') end
+    local mesh=j.mesh
     local e=j.entry
     if e then
         if nav.inside(mesh,e.poly,m) then
@@ -1370,11 +1363,11 @@ windower.register_event('addon command',function(cmd,name,y,alt,extra)
     if S and S.phase=='pnav' and cmd~='status' and cmd~='stop' and cmd~='pos' then
         return say('PNAV active. Use //pn stop first.')
     end
-    if cmd=='mesh' or cmd=='goto' then
+    if cmd=='mesh' or cmd=='maps' or cmd=='goto' then
         if S then return say('Use //pn stop first.') end
         local m,z=position(),zone()
         if not m or not z or z==0 then return say('Wait for normal movement and a valid zone.') end
-        if cmd=='mesh' then return begin_mesh(z,m,nil,cmd) end
+        if cmd=='mesh' or cmd=='maps' then return begin_mesh(z,m,nil,cmd) end
         local x,b,c=tonumber(name),tonumber(y),tonumber(alt)
         if extra or not x or not b or not c or not (math.abs(x)<100000 and math.abs(b)<100000 and math.abs(c)<100000) then
             return say('Use //pn goto X Y Z (FFXI coordinates).')
@@ -1416,13 +1409,18 @@ windower.register_event('addon command',function(cmd,name,y,alt,extra)
     elseif cmd=='stop' then if S and (S.phase=='travel') then aa('nav cancel') end; finish('Stopped.')
     elseif cmd=='status' then say(S and (S.name..': '..S.phase..' (zone '..tostring(S.zone or '?')..')') or ('Idle. Saved player: '..(last_player or 'none')))
         waypoint('status')
-    else say('//pn mesh | mark | route | return | retrace | goto X Y Z | find <name> | search [free|fresh|quiet|legacy] | follow <name> | farm [name] | handoff [name] | stop | status | pos | quiet [on|off|status|debug]') end
+        if cache.status() then say(cache.status()) end
+    else say('//pn mesh | maps | mark | route | return | retrace | goto X Y Z | find <name> | search [free|fresh|quiet|legacy] | follow <name> | farm [name] | handoff [name] | stop | status | pos | quiet [on|off|status|debug]') end
 end)
 windower.register_event('prerender',function()
     quiet.tick()
     -- Sample only local waypoint tests at higher frequency. Preserve the
     -- existing 200 ms player search and Tomb planner cadence.
     local now=clock()
+    if not S then
+        local err=cache.tick(now)
+        if err then say(err) end
+    end
     if S and S.phase=='pnav' then
         if mark and mark.zone~=190 and now-trailClock>=.055 then
             trailClock=now
@@ -1613,6 +1611,6 @@ windower.register_event('prerender',function()
     dx,dy=S.goal.x-m.x,S.goal.y-m.y
     windower.ffxi.run(dx,dy); running=true
 end)
-windower.register_event('zone change',function() mesh=nil; meshZone=nil; mark=nil; geo_checkpoint=nil; last_seen=nil; stopmove(); if S and S.phase~='travel' and S.phase~='query' then finish('Zone changed; stopped.') end end)
-windower.register_event('logout',function() mesh=nil; meshZone=nil; mark=nil; protection_end={}; finish() end)
+windower.register_event('zone change',function() cache.reset(); mark=nil; geo_checkpoint=nil; last_seen=nil; stopmove(); if S and S.phase~='travel' and S.phase~='query' then finish('Zone changed; stopped.') end end)
+windower.register_event('logout',function() cache.reset(); mark=nil; protection_end={}; finish() end)
 windower.register_event('unload',function() stopmove() end)

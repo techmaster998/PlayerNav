@@ -151,6 +151,22 @@ if arg[4] then
         assert(not r and msg:find('reached edge') and nav.inside(city,2010,m))
         assert((m.x-101.9)^2+(m.y+4.11)^2<1)
     end
+    m.x,m.y,m.z=109.80,-14.43,-.2
+    cmd('mark')
+    for _,step in ipairs({.3,.4,.5,.6}) do
+        m.x,m.y,m.z=50.24,6.21,-.20
+        local hit=nav.start(city,m,pause)
+        assert(hit.id==1826 and hit.entry.gap>.60 and hit.entry.gap<.61)
+        assert(not nav.goal(city,m,pause).id)
+        cmd('return');tick()
+        for j=1,500 do
+            if not r then break end
+            local d=math.sqrt(r[1]^2+r[2]^2)
+            m.x=m.x+step*r[1]/d;m.y=m.y+step*r[2]/d
+            tick()
+        end
+        assert(not r and msg:find('reached edge'))
+    end
 end
 io.open=open
 if arg[2] then
