@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.3-test.2'
+_addon.version = '0.8.4-test.1'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -1228,6 +1228,7 @@ local function begin_mesh(z,m,dest,mode,tracking)
     end)
     say('PNAV '..mode..' | '..(file and file:sub(#windower.addon_path+1) or 'zone '..z))
 end
+local readiness=assert(loadfile(windower.addon_path..'modules/zone_readiness.lua'))()
 local function next_leg(trip,m)
     local edge=trip[1]
     if not edge then
@@ -1256,13 +1257,23 @@ local function travel_tick(now)
     if s.phase=='settle' then
         if z~=s.zone or not position() then s.ready=nil;return end
         s.ready=s.ready or now+3
-        if now>=s.ready then return next_leg(s.trip,position()) end
+        if now>=s.ready then
+            next_leg(s.trip,position())
+            if S and S.phase=='pnav' then S.readiness=readiness.new(s.untilTime); say('Verifying movement after zoning.') end
+            return
+        end
         return
     end
     if s.waiting then return end
     local m=position()
     local dx,dy,progress
     if m and z==s.zone then dx,dy,progress=exits.steer(s.trip[1],m) end
+    if s.readiness and dx then
+        local action=readiness.step(s.readiness,m,dx,dy,now)
+        if action=='timeout' then return finish('PNAV: movement not confirmed at zone exit.') end
+        if action=='ready' then s.readiness=nil; s.walkUntil=now+6; say('Movement confirmed.')
+        else if action=='run' then running=true; windower.ffxi.run(dx,dy) end; return end
+    end
     if not dx or now>s.walkUntil or (s.progress and now-s.progressAt>1.5) then
         stopmove()
         s.waiting=true
@@ -1274,11 +1285,27 @@ local function travel_tick(now)
     windower.ffxi.run(dx,dy)
 end
 
+local function verify_move(j,m,dx,dy,now)
+    if not j.readiness then return false end
+    local action=readiness.step(j.readiness,m,dx,dy,now)
+    if action=='timeout' then finish('PNAV: movement not confirmed after zoning; entrance may be blocked.'); return true end
+    if action=='ready' then
+        j.readiness=nil; j.best=nil; j.at=now; j.start=now
+        say('Movement confirmed. Resuming navigation.')
+        return false
+    end
+    if action=='run' then running=true; windower.ffxi.run(dx,dy) end
+    return true
+end
+
 local function mesh_tick(now)
     local j=S
     if zone()~=j.zone then return finish('Zone changed; stopped.') end
     local m=position()
-    if not m then return finish('PNAV: normal movement state required.') end
+    if not m then
+        if j.readiness and now<j.readiness.deadline then stopmove(); readiness.reset(j.readiness); return end
+        return finish('PNAV: normal movement state required.')
+    end
     local track=j.tracking
     if track and ((j.route and #j.route==1) or not j.check or now>=j.check) then
         j.check=now+.25
@@ -1323,11 +1350,12 @@ local function mesh_tick(now)
             j.entry=nil
         else
             local d=distance(m.x,m.y,e.x,e.y)
-            if now-j.start>1 or math.abs(m.z-e.origin.z)>.45 or d<.01 or
+            if (not j.readiness and now-j.start>1) or math.abs(m.z-e.origin.z)>.45 or d<.01 or
                 distance(m.x,m.y,e.origin.x,e.origin.y)>(e.started and 1.1 or .12) then
                 return finish('PNAV: could not enter mesh. Stopped.')
             end
             e.started=true
+            if verify_move(j,m,e.x-m.x,e.y-m.y,now) then return end
             running=true
             windower.ffxi.run(e.x-m.x,e.y-m.y)
             return
@@ -1364,7 +1392,7 @@ local function mesh_tick(now)
             return finish('Cannot reach the recorded exit safely. Retrain it farther inside the mesh.')
         end
         stopmove()
-        S={phase='cross',name='Walking exit',zone=j.zone,trip=j.trip,untilTime=now+50,walkUntil=now+6}
+        S={phase='cross',name='Walking exit',zone=j.zone,trip=j.trip,untilTime=now+50,walkUntil=now+6,readiness=j.readiness}
         say('Walking to zone '..j.trip[1].to..'. //pn stop cancels.')
         return travel_tick(now)
     end
@@ -1381,6 +1409,7 @@ local function mesh_tick(now)
         if not j.off then j.off=now end
         if (not running and not onCurrent) or now-j.off>.25 then return finish('PNAV stopped: left route or wrong floor.') end
     else j.off=nil end
+    if verify_move(j,m,v.x-m.x,v.y-m.y,now) then return end
     if not j.best or d<j.best-.12 then j.best=d;j.at=now end
     if d<.001 or now-j.at>2 then return finish('PNAV blocked. Stopped at polygon '..v.poly..'.') end
     running=true
