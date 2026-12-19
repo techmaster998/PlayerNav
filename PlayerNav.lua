@@ -1555,7 +1555,7 @@ local function go_zone(z,m,goal,dest,preview)
             journey.event(kind,msg)
             say(msg)
         end
-        local planner=worldPlanner(exits,nav,has_mesh,load,notice,pause)
+        local planner=worldPlanner(exits,nav,has_mesh,load,notice,pause,function(id) return cache.file(id) end)
         local trip,detail=planner.plan(z,goal,origin,dest)
         if not trip then return detail end
         job.tripReady,job.routeName=trip,detail
