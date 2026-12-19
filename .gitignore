@@ -1,0 +1,13 @@
+# Locally generated navigation data
+*.[pP][nN][aA][vV]
+*.[pP][nN][aA][vV].*
+*.points.tsv
+/data/destinations.tsv
+/data/crossings.tsv
+/data/last_player.txt
+/data/chat_debug.txt
+/data/settings.xml
+
+# Local collision geometry and preview caches
+*.[oO][bB][jJ]
+PreviewCache/
