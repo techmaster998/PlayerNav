@@ -11,3 +11,6 @@
 # Local collision geometry and preview caches
 *.[oO][bB][jJ]
 PreviewCache/
+
+/data/journey-*.tsv
+/data/journey-index.txt

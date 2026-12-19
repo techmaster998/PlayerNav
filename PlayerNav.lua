@@ -1,11 +1,12 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.5-test.1'
+_addon.version = '0.8.6-test.1'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
 local S, running, last = nil, false, 0
-local function say(t) windower.add_to_chat(207,'[PN] '..t) end
+local journey=assert(loadfile(windower.addon_path..'modules/journey_log.lua'))().open(windower.addon_path..'data/',clock)
+local function say(t) journey.event('CHAT',t); windower.add_to_chat(207,'[PN] '..t) end
 -- The saved player file contains only the successfully located character name.
 local target_path=windower.addon_path..'data/last_player.txt'
 local last_player
@@ -31,7 +32,7 @@ local function finish(t)
     if S and S.map and S.phase=='search' and not S.map.direct and zone()==S.zone then
         checkpoint={name=S.name,zone=S.zone,goal=S.map.goal,from=S.map.from,visited=S.map.visited,plan=S.map.plan}
     end
-    stopmove(); S=nil; if t then say(t) end end
+    stopmove(); S=nil; if t then say(t) end; journey.finish(t or 'Task ended') end
 local function aa(t) windower.send_command('lua c autoattack '..t) end
 -- Read-only status duration tracking, using the same clock as AutoAttack.
 local protection_end = {}
@@ -1163,6 +1164,10 @@ local function begin_mesh(z,m,dest,mode,tracking)
     local origin={x=m.x,y=m.y,z=m.z}
     local job={tracking=tracking,dest=dest,zone=z,phase='pnav',name='PNAV '..mode,start=clock()}
     S=job
+    if mode~='mesh' and mode~='maps' then
+        journey.start(z,origin,dest,mode)
+        journey.event('LEG',('zone=%d mode=%s'):format(z,mode))
+    end
     local file=cache.file(z,mode=='mesh' or mode=='maps')
     job.task=coroutine.create(function()
         local function pause()
@@ -1172,7 +1177,9 @@ local function begin_mesh(z,m,dest,mode,tracking)
         if not mesh then return 'Missing PNAV for zone '..z..'. Export from PlayerNavManager.' end
         if mode=='maps' then return cache.index(mesh,file,pause) end
         job.mesh=mesh
+        journey.event('MESH',('zone=%d version=%d polygons=%d bytes=%d load_elapsed=%.2f'):format(z,mesh.version,mesh.count,#mesh.data,clock()-job.start))
         local a=nav.start(mesh,origin,pause)
+        journey.event('FLOOR',('start_poly=%s mesh_z=%s delta=%s'):format(tostring(a.id),tostring(a.z),tostring(a.delta)))
         if a.entry then say(('PNAV: %.2f yalms outside mesh. Short entry available.'):format(a.entry.gap)) end
         if mode=='mesh' then
             say(nav.report(mesh,'Here',origin,a,pause))
@@ -1219,6 +1226,7 @@ local function begin_mesh(z,m,dest,mode,tracking)
             total=total+distance(v.x,v.y,prev.x,prev.y)
             prev=v
         end
+        journey.route(z,route,total,clock()-job.start,pause)
         local info=('PNAV A* | %d crossings | %.1f horizontal yalms'):format(#route-1,total)
         if mode=='route' then return info..' | preview only.' end
         job.entry=a.entry
@@ -1242,6 +1250,7 @@ end
 
 local function travel_tick(now)
     local s=S
+    journey.sample(now,s,position(),nil,nil)
     if now>s.untilTime then return finish('Walking exit timed out. Stopped.') end
     local z=zone()
     if s.phase=='learn' then
@@ -1381,6 +1390,7 @@ local function mesh_tick(now)
         v={x=v.x+scale*dx,y=v.y+scale*dy,z=v.z,poly=v.poly}
         d=distance(m.x,m.y,v.x,v.y)
     end
+    journey.sample(now,j,m,v,d)
     if n==1 and track and d<=1.65 and math.abs(m.z-v.z)<1.25 then
         stopmove();j.check=nil
         if not j.nearAt then j.nearAt=now end
@@ -1482,6 +1492,7 @@ local function go_zone(z,m,goal,dest,preview)
     trip.dest=dest
     local names={tostring(z)}
     for _,e in ipairs(trip) do names[#names+1]=tostring(e.to) end
+    if not preview then journey.start(z,m,dest or {zone=goal},'travel') end
     say('Walking route: '..table.concat(names,' -> '))
     if preview then return end
     return next_leg(trip,m)
@@ -1532,6 +1543,7 @@ end
 
 windower.register_event('addon command',function(cmd,name,y,alt,extra,...)
     cmd=(cmd or 'help'):lower()
+    if cmd=='log' then return say(journey.command(name)) end
     if S and (S.phase=='pnav' or S.trip or S.phase=='learn' or S.returnMark) and cmd~='status' and cmd~='stop' and cmd~='pos' then
         return say('PNAV active. Use //pn stop first.')
     end
@@ -1886,4 +1898,4 @@ windower.register_event('zone change',function(newZone)
     elseif S.phase~='travel' and S.phase~='query' then finish('Zone changed; stopped.') end
 end)
 windower.register_event('logout',function() cache.reset(); mark=nil; protection_end={}; finish() end)
-windower.register_event('unload',function() stopmove() end)
+windower.register_event('unload',function() stopmove(); journey.finish('Addon unloaded') end)
