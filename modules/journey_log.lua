@@ -4,6 +4,7 @@ function M.open(dir,clock)
     local J={}
     local file,path,last,started,nextSample,bytes
     local enabled=true
+    local previous,metrics,leg
     local limit=4*1024*1024
     local function clean(s) return tostring(s or ''):gsub('[\r\n\t]',' ') end
     local function write(kind,msg)
@@ -22,6 +23,7 @@ function M.open(dir,clock)
     function J.start(z,m,dest,mode)
         if not enabled or started then return end
         started=clock();nextSample=0;bytes=0
+        previous=nil;leg=nil;metrics={distance=0,seconds=0,stationary=0}
         -- Flat data directory already exists; no shell or platform dependency.
         -- Rotate eight slots to bound disk use, preserving recent journeys.
         local index=0
@@ -36,8 +38,15 @@ function M.open(dir,clock)
         if f then f:write(index);f:close() end
         write('START',('zone=%s mode=%s origin=%s destination_zone=%s destination=%s'):format(z,mode,xyz(m),tostring(dest and dest.zone or z),xyz(dest)))
     end
+    local function summary(kind,m)
+        if not m then return end
+        write(kind,('sampled_distance=%.2f observed_seconds=%.2f mean_speed=%.3f stationary_seconds=%.2f planned_distance=%s distance_ratio=%s'):format(m.distance,m.seconds,m.distance/math.max(.001,m.seconds),m.stationary,tostring(m.planned),m.planned and m.planned>0 and ('%.3f'):format(m.distance/m.planned) or 'n/a'))
+    end
     function J.route(z,route,total,elapsed,pause)
         if not file then return end
+        summary('LEG_METRICS',leg)
+        leg={distance=0,seconds=0,stationary=0,planned=total}
+        previous=nil;nextSample=0
         write('PLAN',('zone=%d points=%d distance=%.2f elapsed=%.2f'):format(z,#route,total,elapsed))
         for i=#route,1,-1 do
             local p=route[i]
@@ -46,12 +55,31 @@ function M.open(dir,clock)
         end
     end
     function J.sample(now,j,m,v,d)
-        if not file or now<nextSample then return end
+        if not file then return end
+        local speed
+        if m and previous and previous.zone==j.zone and previous.phase==j.phase then
+            local dt=now-previous.time
+            if dt>0 and dt<=1 then
+                local dx,dy=m.x-previous.x,m.y-previous.y
+                local dist=math.sqrt(dx*dx+dy*dy)
+                speed=dist/dt
+                for _,a in ipairs({metrics,leg}) do
+                    a.distance=a.distance+dist;a.seconds=a.seconds+dt
+                    if speed<.1 then a.stationary=a.stationary+dt end
+                end
+            end
+        end
+        previous=m and {x=m.x,y=m.y,time=now,zone=j.zone,phase=j.phase} or nil
+        if now<nextSample then return end
         nextSample=now+5
+        write('SPEED',('instant=%s mean=%.3f sampled_distance=%.2f stationary_seconds=%.2f'):format(speed and ('%.3f'):format(speed) or 'n/a',metrics.distance/math.max(.001,metrics.seconds),metrics.distance,metrics.stationary))
         write('SAMPLE',('zone=%s phase=%s xyz=%s target=%s poly=%s remaining=%s distance=%s best=%s readiness=%s'):format(tostring(j.zone),j.phase,xyz(m),xyz(v),tostring(v and v.poly),tostring(j.route and #j.route),tostring(d),tostring(j.best),tostring(j.readiness~=nil)))
     end
     function J.finish(reason)
+        summary('LEG_METRICS',leg)
+        summary('JOURNEY_METRICS',metrics)
         write('END',reason)
+        previous=nil;leg=nil;metrics=nil
         if file then file:close();file=nil end
         started=nil
     end
