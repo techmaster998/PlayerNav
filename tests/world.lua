@@ -43,6 +43,7 @@ end
 cmd('mark')
 z=230;m={x=0,y=47,z=-2};ev['zone change'](230)
 cmd('route');assert(msg:find('230 %-> 231') and not move,msg)
+tick();assert(msg:find('preview only') and not move,msg)
 cmd('travel','Northern','San',"d'Oria");tick();assert(move,msg)
 cmd('stop');assert(not move)
 cmd('return')

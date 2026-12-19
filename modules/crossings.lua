@@ -127,17 +127,31 @@ end
 -- landing box, then sample actual PNAV heights out to the crossing.
 function C.bind(nav,g,start,e,pause)
     local a=nav.probe(g,e.a,pause)
-    if not nav.pair(g,start,a,pause) then return false end
+    local function reject(stage,p,hit,reason)
+        reason=reason or (not hit.nearest and 'no mesh coverage' or
+            not hit.id and 'height mismatch' or 'separate regions')
+        return false,('Exit %d -> %d %s: %s'):format(e.from,e.to,stage,reason),
+            nav.report(g,'Probe',p,hit,pause)
+    end
+    if not start.id then return false,'No matching player floor.' end
+    if not nav.pair(g,start,a,pause) then return reject('approach',e.a,a) end
     local n=math.ceil(dist(e.a,e.b)/.6)
     local h=a.z
     for i=1,n do
         local t=i/n
         local p={x=e.a.x+(e.b.x-e.a.x)*t,y=e.a.y+(e.b.y-e.a.y)*t,z=h}
         local hit=nav.probe(g,p,pause)
-        if not nav.pair(g,a,hit,pause) or math.abs(hit.z-h)>.75 then return false end
+        if not nav.pair(g,a,hit,pause) then
+            return reject(('sample %d/%d'):format(i,n),p,hit)
+        end
+        if math.abs(hit.z-h)>.75 then
+            return reject(('sample %d/%d'):format(i,n),p,hit,'step exceeds 0.75y')
+        end
+        if i==n and math.abs(a.z-hit.z)>2 then
+            return reject('trigger',p,hit,'total height change exceeds 2y')
+        end
         h=hit.z
     end
-    if math.abs(a.z-h)>2 then return false end
     e.a.z=a.z;e.b.z=h
     return true
 end

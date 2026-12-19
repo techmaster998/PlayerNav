@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.6-test.3'
+_addon.version = '0.8.6-test.4'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -1188,14 +1188,22 @@ local function begin_mesh(z,m,dest,mode,tracking)
         end
         if job.trip and job.trip[1].auto then
             local edge=job.trip[1]
-            if not exits.bind(nav,mesh,a,edge,pause) then
+            local function check(candidate)
+                local ok,reason,detail=exits.bind(nav,mesh,a,candidate,pause)
+                if not ok then
+                    say(reason or 'Exit validation failed.')
+                    if detail then say(detail) end
+                end
+                return ok
+            end
+            if not check(edge) then
                 local fallback
                 for _,other in ipairs(edge.alternatives or {}) do
-                    if exits.bind(nav,mesh,a,other,pause) then fallback=other;break end
+                    if check(other) then fallback=other;break end
                 end
                 if not fallback then
                     say(nav.report(mesh,'Here',origin,a,pause))
-                    return ('Exit %d -> %d near %.1f %.1f has no connected floor. Stopped.'):format(z,edge.to,edge.a.x,edge.a.y)
+                    return 'No validated exit. No movement.'
                 end
                 edge=fallback;job.trip[1]=edge
             end
@@ -1495,7 +1503,11 @@ local function go_zone(z,m,goal,dest,preview)
     local names={tostring(z)}
     for _,e in ipairs(trip) do names[#names+1]=tostring(e.to) end
     if not preview then journey.start(z,m,dest or {zone=goal},'travel') end
-    say('Walking route: '..table.concat(names,' -> '))
+    if preview then
+        begin_mesh(z,m,trip[1].a,'route')
+        S.trip=trip
+    end
+    say('Walking route: '..table.concat(names,' -> ')..(preview and ' | Checking first exit only.' or ''))
     if preview then return end
     return next_leg(trip,m)
 end
