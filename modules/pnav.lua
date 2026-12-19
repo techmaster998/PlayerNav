@@ -102,6 +102,46 @@ function M.probe(g,m,pause)
     if hit.delta<1.25 then hit.id=hit.nearest end
     return hit
 end
+-- Start only. Clearance erosion can leave a standing player just outside a
+-- corner. Require a unique nearby boundary and a small vertical difference.
+function M.start(g,m,pause)
+    local hit=M.probe(g,m,pause)
+    if hit.nearest then return hit end
+    local limit=.55
+    local best=limit*limit
+    local id,x,y,z
+    for i=0,g.count-1 do
+        if m.x>=g.xmin[i]-limit and m.x<=g.xmax[i]+limit and
+           m.y>=g.ymin[i]-limit and m.y<=g.ymax[i]+limit then
+            local n=byte(g.data,g.offset[i])
+            for k=0,n-1 do
+                if link(g,i,k)==65535 then
+                    local a,b=corner(g,i,k),corner(g,i,(k+1)%n)
+                    local u,v=g.x[b]-g.x[a],g.y[b]-g.y[a]
+                    local len=u*u+v*v
+                    if len>1e-8 then
+                        local t=math.max(0,math.min(1,((m.x-g.x[a])*u+(m.y-g.y[a])*v)/len))
+                        local px,py,pz=g.x[a]+t*u,g.y[a]+t*v,g.z[a]+t*(g.z[b]-g.z[a])
+                        local d=(px-m.x)^2+(py-m.y)^2
+                        if d<=limit*limit and abs(pz-m.z)<=.45 then
+                            if id and id~=i then return hit end
+                            if d<=best then best,id,x,y,z=d,i,px,py,pz end
+                        end
+                    end
+                end
+            end
+        end
+        if i%256==0 then pause() end
+    end
+    if not id then return hit end
+    local dx,dy=g.cx[id]-x,g.cy[id]-y
+    local t=math.min(1,.5/math.max(.001,sqrt(dx*dx+dy*dy)))
+    local ex,ey=x+t*dx,y+t*dy
+    local h=height(g,id,ex,ey)
+    if not h or abs(h-m.z)>.6 then return hit end
+    return {id=id,nearest=id,z=z,delta=abs(z-m.z),options={[id]=z},
+        entry={x=ex,y=ey,poly=id,gap=sqrt(best),origin=m}}
+end
 function M.locate(g,m,pause)
     return M.probe(g,m,pause).id
 end

@@ -101,6 +101,35 @@ if arg[3] then
     end
     assert(not r and msg:find('arrived'))
 end
+if arg[4] then
+    active=arg[4]
+    local city=assert(nav.load(active,pause))
+    assert(city.count==2180)
+    assert(not nav.start(city,{x=60.42,y=10.896,z=3},pause).id)
+    assert(not nav.start(city,{x=60.95,y=10.896,z=-.2},pause).id)
+    m.x,m.y,m.z=130.64,-5.92,-.2
+    cmd('mesh');tick()
+    cmd('mark')
+    for _,pos in ipairs({{60.42,10.896},{60.36,10.90}}) do
+        for _,step in ipairs({.3,.4,.5,.6}) do
+            m.x,m.y,m.z=pos[1],pos[2],-.199
+            assert(not nav.probe(city,m,pause).id)
+            local hit=nav.start(city,m,pause)
+            assert(hit.id==1696 and hit.entry.gap<.27)
+            cmd('route');tick();assert(not r and msg:find('preview only'))
+            cmd('return');tick();assert(r)
+            tick(1.1);assert(not r and msg:find('could not enter'))
+            cmd('return');tick()
+            for j=1,500 do
+                if not r then break end
+                local d=math.sqrt(r[1]^2+r[2]^2)
+                m.x=m.x+step*r[1]/d;m.y=m.y+step*r[2]/d
+                tick()
+            end
+            assert(not r and msg:find('arrived'))
+        end
+    end
+end
 io.open=open
 if arg[2] then
     local mesh=assert(nav.load(arg[2],pause))

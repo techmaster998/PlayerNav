@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.7.8-test.2'
+_addon.version = '0.7.8-test.3'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -1174,11 +1174,12 @@ local function begin_mesh(z,m,dest,mode)
             if not mesh then return 'Missing data/'..z..'.pnav. Export from PlayerNavManager.' end
             meshZone=z
         end
-        local a=nav.probe(mesh,origin,pause)
+        local a=nav.start(mesh,origin,pause)
+        if a.entry then say(('PNAV: %.2f yalms outside mesh. Short entry available.'):format(a.entry.gap)) end
         if mode=='mesh' then
             say(nav.report(mesh,'Here',origin,a,pause))
             return ('PNAV zone %d | %d polygons | '):format(z,mesh.count)..
-                (a.id and 'floor matched' or 'no floor match')
+                (a.entry and 'near edge' or a.id and 'floor matched' or 'no floor match')
         end
         local b=nav.probe(mesh,dest,pause)
         local first,goal=nav.pair(mesh,a,b,pause)
@@ -1201,6 +1202,7 @@ local function begin_mesh(z,m,dest,mode)
         end
         local info=('PNAV A* | %d crossings | %.1f horizontal yalms'):format(#route-1,total)
         if mode=='route' then return info..' | preview only.' end
+        job.entry=a.entry
         job.route=route
         job.start=clock()
         say(info..' | //pn stop cancels.')
@@ -1224,6 +1226,22 @@ local function mesh_tick(now)
     if j.next and now<j.next then return end
     j.next=now+.055
     if now-j.start>120 then return finish('PNAV: route timed out.') end
+    local e=j.entry
+    if e then
+        if nav.inside(mesh,e.poly,m) then
+            j.entry=nil
+        else
+            local d=distance(m.x,m.y,e.x,e.y)
+            if now-j.start>1 or math.abs(m.z-e.origin.z)>.45 or d<.01 or
+                distance(m.x,m.y,e.origin.x,e.origin.y)>(e.started and 1.1 or .12) then
+                return finish('PNAV: could not enter mesh. Stopped.')
+            end
+            e.started=true
+            running=true
+            windower.ffxi.run(e.x-m.x,e.y-m.y)
+            return
+        end
+    end
     local route=j.route
     local n=#route
     -- Advance only when actually across a portal or within a small step of it.
