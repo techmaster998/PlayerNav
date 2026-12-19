@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.2-test.1'
+_addon.version = '0.8.3-test.1'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -1143,6 +1143,7 @@ windower.register_event('incoming text',quiet.incoming_text)
 
 -- A session-only coordinate never becomes a player name, checkpoint, or farm target.
 local mark
+local destinations=assert(loadfile(windower.addon_path..'modules/destinations.lua'))().open(windower.addon_path..'data/destinations.tsv')
 local locations=assert(loadfile(windower.addon_path..'modules/locations.lua'))()
 local function position()
     local m=windower.ffxi.get_mob_by_target('me')
@@ -1504,6 +1505,358 @@ windower.register_event('addon command',function(cmd,name,y,alt,extra,...)
     cmd=(cmd or 'help'):lower()
     if S and (S.phase=='pnav' or S.trip or S.phase=='learn' or S.returnMark) and cmd~='status' and cmd~='stop' and cmd~='pos' then
         return say('PNAV active. Use //pn stop first.')
+    end
+    local namedQuery=table.concat({name,y,alt,extra,...},' ')
+    if cmd=='marks' then
+        local saved=destinations.list()
+        if #saved==0 then return say('No named destinations. Use //pn mark <name>.') end
+        for _,v in ipairs(saved) do say(v.name..' | '..describe(v)) end
+        return
+    end
+    if cmd=='unmark' or cmd=='rename' or (cmd=='mark' and name) then
+        if S then return say('Use //pn stop first.') end
+        local ok,why
+        if cmd=='unmark' then ok,why=destinations.remove(namedQuery)
+        elseif cmd=='rename' then
+            local old,new=namedQuery:match('^(.-)%s+=>%s+(.+)
+        if S then return say('Use //pn stop first.') end
+        local m,z=position(),zone()
+        if not m or not z or z==0 then return say('Wait for normal movement.') end
+        local query=table.concat({name,y,alt,extra,...},' '):lower()
+        local goal=tonumber(query)
+        if not goal then
+            for id,r in pairs(res.zones or {}) do
+                if type(r)=='table' and r.en and r.en:lower()==query then
+                    if goal then return say('Multiple zones match. Use the numeric zone ID.') end
+                    goal=id
+                end
+            end
+        end
+        if not goal or goal<=0 or not res.zones[goal] then return say('Use //pn travel <zone ID or exact name>.') end
+        return go_zone(z,m,goal,nil,cmd=='route')
+    end
+    if cmd=='learn' then
+        if S then return say('Use //pn stop first.') end
+        local m,z=position(),zone()
+        if not m or not z or z==0 then return say('Wait for normal movement.') end
+        S=exits.new(z,m,clock())
+        return say('Learning one walking exit. Walk straight across now, no warps. //pn stop cancels.')
+    end
+    if cmd=='npc' or cmd=='snapshot' then
+        if S then return say('Use //pn stop first.') end
+        local m,z=position(),zone()
+        if not m or not z or z==0 then return say('Wait for a valid position.') end
+        if cmd=='snapshot' then return say(locations.snapshot(z,m,mark)) end
+        if not has_mesh(z) then return say('Missing PNAV for NPC approach.') end
+        local t,why=locations.find(table.concat({name,y,alt,extra,...},' '))
+        if not t then return say(why) end
+        return begin_mesh(z,m,{x=t.x,y=t.y,z=t.z},'npc',{npc=true,id=t.id,name=t.name,untilTime=clock()+120})
+    end
+    if cmd=='mesh' or cmd=='maps' or cmd=='goto' then
+        if S then return say('Use //pn stop first.') end
+        local m,z=position(),zone()
+        if not m or not z or z==0 then return say('Wait for normal movement and a valid zone.') end
+        if cmd=='mesh' or cmd=='maps' then return begin_mesh(z,m,nil,cmd) end
+        local x,b,c=tonumber(name),tonumber(y),tonumber(alt)
+        if extra or not x or not b or not c or not (math.abs(x)<100000 and math.abs(b)<100000 and math.abs(c)<100000) then
+            return say('Use //pn goto X Y Z (FFXI coordinates).')
+        end
+        return begin_mesh(z,m,{x=x,y=b,z=c},cmd)
+    end
+    if cmd=='mark' or cmd=='return' or cmd=='route' or cmd=='retrace' then return waypoint(cmd,name) end
+    if S and S.phase=='return' and cmd~='status' and cmd~='stop' and cmd~='pos' then
+        return say('Return active. Use //pn stop first.')
+    end
+    if cmd=='quiet' then quiet.command(name)
+    elseif cmd=='pos' then
+        local m=windower.ffxi.get_mob_by_target('me')
+        if not m or not m.x or not m.y or not m.z then return say('Position unavailable.') end
+        say(string.format('Zone %s | X: %.3f | Y: %.3f | Z: %.3f', tostring(zone()), m.x, m.y, m.z))
+    elseif cmd=='farm' then
+        name=name or last_player
+        if not valid_name(name) then return say('Use //pn farm <player>.') end
+        if S then return say('Stop the current task first with //pn stop.') end
+        local p=windower.ffxi.get_player()
+        if not p or not valid_name(p.name) or p.status~=0 then return say('Farm requires normal movement state.') end
+        if name:lower()==p.name:lower() then return say('Cannot farm with yourself.') end
+        quiet.command('on'); locate(name,true)
+    elseif cmd=='handoff' then farm(name)
+    elseif cmd=='find' then locate(name)
+    elseif cmd=='search' then
+        if name and name:lower()=='quiet' then quiet.command('on'); name=nil end
+        if name=='fresh' then checkpoint=nil; geo_checkpoint=nil; last_seen=nil end
+        if not S and checkpoint and checkpoint.zone==zone() and name~='free' and (not last_player or checkpoint.name:lower()==last_player:lower()) then S={name=checkpoint.name,zone=checkpoint.zone,phase='ready'} end
+        if not S and last_player and zone() then
+            S={name=last_player,zone=zone(),phase='ready'}
+            say('Searching current zone for saved player '..last_player..'. Use //pn find '..last_player..' to check their zone.')
+        end
+        startsearch(false,name=='free'); if S then S.legacy=name=='legacy' end
+    elseif cmd=='follow' then
+        if not name or not mob(name) then return say('Player must be detectable for follow.') end
+        if S then return say('Stop the current task first.') end
+        save_target(name); S={name=name,zone=zone(),phase='ready'}; startsearch(true)
+    elseif cmd=='stop' then if S and (S.phase=='travel') then aa('nav cancel') end; finish('Stopped.')
+    elseif cmd=='status' then say(S and (S.name..': '..S.phase..' (zone '..tostring(S.zone or '?')..')') or ('Idle. Saved player: '..(last_player or 'none')))
+        waypoint('status')
+        if cache.status() then say(cache.status()) end
+    else say('//pn npc [name] | snapshot | mesh | maps | mark [name] | marks | unmark <name> | rename <old> => <new> | visit <name> | route [zone/name] | travel <zone> | learn | return [travel|aa] | retrace | goto X Y Z | find <name> | search [free|fresh|quiet|legacy] | follow <name> | farm [name] | handoff [name] | stop | status | pos | quiet [on|off|status|debug]') end
+end)
+windower.register_event('prerender',function()
+    quiet.tick()
+    -- Sample only local waypoint tests at higher frequency. Preserve the
+    -- existing 200 ms player search and Tomb planner cadence.
+    local now=clock()
+    if not S then
+        local err=cache.tick(now)
+        if err then say(err) end
+    end
+    if S and (S.phase=='learn' or S.phase=='cross' or S.phase=='settle') then
+        local ok,err=pcall(travel_tick,now)
+        if not ok then finish('Walking exit stopped: '..tostring(err)) end
+        return
+    end
+    if S and S.phase=='pnav' then
+        if mark and mark.zone~=190 and now-trailClock>=.055 then
+            trailClock=now
+            record_step(position())
+        end
+        local ok,err=pcall(mesh_tick,now)
+        if not ok then finish('PNAV stopped: '..tostring(err)) end
+        return
+    end
+    if mark and mark.zone~=190 and now-trailClock>=.055 then
+        trailClock=now
+        if S and S.phase=='return' then
+            local ok,err=pcall(return_tick,now)
+            if not ok then finish('Return stopped: '..tostring(err)) end
+            return
+        elseif not S then record_step(position()) end
+    end
+    if S and S.phase=='return' and S.zone~=190 then return end
+    if now-last<0.2 then return end; last=now
+    local here=windower.ffxi.get_mob_by_target('me')
+    local z=zone()
+    if checkpoint and z and checkpoint.zone~=z then checkpoint=nil end
+    if here and here.x and here.y then
+        if recent and recent.zone==z then
+            local dx,dy=here.x-recent.x,here.y-recent.y
+            local len=math.sqrt(dx*dx+dy*dy)
+            if len>=0.3 then motion={dx=dx/len,dy=dy/len,time=last,zone=z}; recent={x=here.x,y=here.y,zone=z} end
+        else recent={x=here.x,y=here.y,zone=z}; motion=nil end
+    end
+    if not S then return end
+    if S.phase=='return' then
+        local ok,err=pcall(return_tick,last)
+        if not ok then finish('Return stopped: '..tostring(err)) end
+        return
+    end
+    if S.phase=='ready' then
+        if S.auto_farm then
+            if zone()~=S.zone then return finish('Zone changed before farm search.') end
+            if S.settle and os.time()<S.settle then return end
+            local p=windower.ffxi.get_player()
+            if not p or p.status~=0 then
+                if os.time()>=S.deadline then return finish('Timed out waiting for normal movement state.') end
+                return
+            end
+            local t,m=mob(S.name),windower.ffxi.get_mob_by_target('me')
+            if t and m and m.x and m.y and m.z and t.z and math.abs(m.z-t.z)<2 and distance(m.x,m.y,t.x,t.y)<=2 then
+                local name=S.name; finish(); return farm(name)
+            end
+            if S.zone==190 and not S.approach_done and m and m.z and math.abs(m.z)<2 and distance(m.x,m.y,-120,248.5)<35 then
+                if #entry_points~=123 then return finish('Entrance route missing or incomplete.') end
+                aa('nav cancel'); stopmove()
+                S.entry={i=1,stage='walk'}; S.phase='approach'; S.deadline=os.time()+900
+                say('Following PlayerNav entrance-only route.')
+                return
+            end
+            if S.zone==190 and not S.approach_done then
+                if entrance_arrived(m) then S.approach_done=true
+                elseif m and m.z then
+                    local closest=math.huge; local idx
+                    for i,v in ipairs(entry_points) do local d=distance(m.x,m.y,v.x,v.y); if d<closest then closest=d; idx=i end end
+                    if closest<8 and idx then
+                        S.entry={i=idx,stage='walk'}; S.phase='approach'; S.deadline=os.time()+900
+                        say('Resuming entrance approach before protection.'); return
+                    end
+                    if not geometry then local ok,g=pcall(dofile,windower.addon_path..'geometry.lua'); if ok then geometry=g.load(windower.addon_path..'data/geometry190.txt') end end
+                    if not geometry or not geometry.near(m,1.5) or m.y>-130 then return finish('Cannot confirm deep dungeon entry; move to entrance route or complete entrance manually.') end
+                    S.approach_done=true
+                else return finish('Cannot confirm dungeon position.') end
+            end
+            -- Protect local farming travel in the target zone, including unmapped zones.
+            local sneak,invis=false,false
+            for _,id in pairs(p.buffs or {}) do
+                if id==71 then sneak=true elseif id==69 then invis=true end
+            end
+            if not S.protect_at then
+                aa('stop'); stopmove(); S.protect_at=os.time()+2
+                say('Preparing Sneak and Invisible before local travel.')
+                return
+            end
+            if os.time()<S.protect_at then return end
+            if not S.protect_stage then
+                if sneak and invis and protection_left(71)>300 and protection_left(69)>300 then
+                    say('Both protections have more than five minutes remaining; skipping refresh.')
+                    return startsearch(false,false)
+                end
+                S.protect_stage='clear'; S.protect_clear=os.time()
+                say('Refreshing protection together: Sneak first, then Invisible.')
+                if invis then windower.send_command('lua c cancel 69') end
+                if sneak then windower.send_command('lua c cancel 71') end
+                return
+            end
+            if S.protect_stage=='clear' then
+                if sneak or invis then
+                    if os.time()-S.protect_clear>=12 then
+                        return finish('Old protection still active; load Cancel (//lua load cancel) or remove buffs manually, then retry.')
+                    end
+                    return
+                end
+                protection_end={}
+                S.protect_stage='apply'; S.protect_sent=os.time()
+                aa('sneak invis')
+                say('Waiting for AutoAttack to apply Sneak then Invisible.')
+                return
+            end
+            if not sneak or not invis then
+                S.protect_confirm=nil
+                if os.time()-S.protect_sent>=40 then
+                    return finish('Sneak or Invisible unavailable; farming search cancelled for safety.')
+                end
+                return
+            end
+            if not S.protect_confirm then S.protect_confirm=os.time()+3; return end
+            if os.time()<S.protect_confirm then return end
+            say('Sneak and Invisible confirmed; starting protected search.')
+            return startsearch(false,false)
+        end
+        return
+    end
+    if os.time()>=S.deadline then if S.phase=='travel' then aa('nav cancel') end; return finish('Timed out; locate again or search manually.') end
+    if S.phase=='query' then return end
+    if S.phase=='travel' and S.returnMark then
+        if not mark or mark.zone~=S.zone then aa('nav cancel');return finish('Mark unavailable.') end
+        if z~=S.zone then S.settle=nil;return end
+        local current=position()
+        if not current then S.settle=nil;return end
+        if not S.settle then S.settle=last+5;aa('nav cancel');return end
+        if last>=S.settle then return begin_mesh(z,current,mark,'return') end
+        return
+    end
+    if S.phase=='travel' then if zone()==S.zone then S.phase='ready'; if S.auto_farm then S.settle=os.time()+10; say('Arrived; waiting for travel to settle before automatic search.') else say('Arrived in target zone. Wait for AA travel to finish, then //pn search.') end end; return end
+    if zone()~=S.zone then return finish('Zone changed; stopped.') end
+    if S.phase=='approach' then return entry_tick(here) end
+    if os.time()<S.begin then return end
+    local p=windower.ffxi.get_player(); local m=windower.ffxi.get_mob_by_target('me')
+    if not p or p.status~=0 or not m or not m.x or not m.y then return finish('Not in normal movement state; stopped.') end
+    local t=mob(S.name); local now=clock()
+    if t and type(t.z)=='number' then last_seen={name=S.name:lower(),zone=S.zone,x=t.x,y=t.y,z=t.z,time=now} end
+    if t and math.abs((m.z or 0)-(t.z or 0))<2 and distance(m.x,m.y,t.x,t.y)<=2 then local name,auto=S.name,S.auto_farm; finish('Reached '..name..'.'); if auto then return farm(name) end; return end
+    if t and t.z and m.z and not S.free and not S.legacy and has_mesh(S.zone) then
+        stopmove()
+        return begin_mesh(S.zone,m,{x=t.x,y=t.y,z=t.z},'approach',
+            {id=t.id,name=t.name,farm=S.auto_farm,untilTime=now+120,replan=now+1})
+    end
+    if S.zone==190 and not S.free and S.phase=='search' then if S.legacy then return tomb_tick(m,t,now) else return geo_tick(m,t,now) end end
+    if not t and S.phase=='follow' then return finish('Player no longer detectable.') end
+    if S.goal and entity_wait(S,m,S.goal.x,S.goal.y,t,now,S.progress and now-S.progress.time>=1.5 and distance(m.x,m.y,S.progress.x,S.progress.y)<0.8) then return end
+    if S.progress and now-S.progress.time>=1.5 then
+        if distance(m.x,m.y,S.progress.x,S.progress.y)<0.8 then S.fail=S.fail+1; stopmove() else S.fail=0 end
+        S.progress=nil
+    end
+    if S.fail>=8 then return finish('Blocked repeatedly; move manually and retry.') end
+    if not S.progress then S.progress={x=m.x,y=m.y,time=now} end
+    local dx,dy
+    -- Explore a small graph of actual positions, not imaginary waypoints.
+    local function node_at(x,y)
+        for i,n in ipairs(S.nodes) do if distance(x,y,n.x,n.y)<3 then return i end end
+    end
+    local function add_node(x,y,parent)
+        local i=#S.nodes+1; S.nodes[i]={x=x,y=y,parent=parent,tried={}}; return i
+    end
+    if not S.node then S.node=add_node(m.x,m.y,nil) end
+    local n=S.nodes[S.node]
+    if S.goal then
+        local d=distance(m.x,m.y,S.goal.x,S.goal.y)
+        if d<1.8 then
+            local old=S.node
+            S.node=S.goal.back or node_at(m.x,m.y) or add_node(m.x,m.y,old)
+            S.goal=nil; S.fail=0; S.progress=nil; stopmove()
+        elseif S.fail>0 or now-S.goal.time>5 then
+            if S.goal.recover or S.goal.back then return finish('Known return path blocked; move manually and retry.') end
+            S.blocked=S.blocked+1; S.goal=nil; S.fail=0; S.progress=nil; stopmove()
+            -- Return to the last confirmed position before trying another branch.
+            if distance(m.x,m.y,n.x,n.y)>2 then
+                S.goal={x=n.x,y=n.y,time=now,back=S.node,recover=true}
+            end
+        end
+    end
+    n=S.nodes[S.node]
+    if not S.goal then
+        if S.steps>=100 or S.blocked>=35 then return finish('Search budget reached; player not detected or route blocked.') end
+        local best,score
+        for i=0,7 do
+            if not n.tried[i] then
+                local a=i*math.pi/4; local x,y=n.x+6*math.cos(a),n.y+6*math.sin(a)
+                local v=20; for _,q in ipairs(S.nodes) do v=math.min(v,distance(x,y,q.x,q.y)) end
+                if t then v=v-0.7*distance(x,y,t.x,t.y) end
+                if not score or v>score then best={x=x,y=y,time=now,dir=i}; score=v end
+            end
+        end
+        if t and distance(m.x,m.y,t.x,t.y)<6 and not n.direct then
+            n.direct=true; best={x=t.x,y=t.y,time=now,direct=true}
+        end
+        if best then
+            if best.dir then n.tried[best.dir]=true end
+            S.goal=best; S.steps=S.steps+1
+        elseif n.parent then
+            local q=S.nodes[n.parent]; S.goal={x=q.x,y=q.y,time=now,back=n.parent}
+        else return finish('Nearby routes exhausted; move manually and retry.') end
+        S.progress={x=m.x,y=m.y,time=now}
+    end
+    if S.goal.direct and t then S.goal.x=t.x; S.goal.y=t.y end
+    dx,dy=S.goal.x-m.x,S.goal.y-m.y
+    windower.ffxi.run(dx,dy); running=true
+end)
+windower.register_event('zone change',function(newZone)
+    cache.reset()
+    if mark then mark.gap=true;mark.points={} end
+    geo_checkpoint=nil;last_seen=nil;stopmove()
+    if not S then return end
+    local z=newZone or zone()
+    if S.phase=='learn' then
+        local ok,msg=pcall(exits.save,S,z,clock())
+        return finish(ok and msg or 'Could not save exit.')
+    elseif S.phase=='cross' then
+        if z~=S.trip[1].to then return finish('Unexpected zone. Return stopped.') end
+        table.remove(S.trip,1)
+        S={phase='settle',zone=z,trip=S.trip,name='Waiting for zone',untilTime=clock()+60}
+        say('Entered zone '..z..'. Waiting for normal movement.')
+    elseif S.phase~='travel' and S.phase~='query' then finish('Zone changed; stopped.') end
+end)
+windower.register_event('logout',function() cache.reset(); mark=nil; protection_end={}; finish() end)
+windower.register_event('unload',function() stopmove() end)
+)
+            if not old then old,new=name,y; if alt or extra then return say('Use //pn rename Old Name => New Name.') end end
+            ok,why=destinations.rename(old,new)
+        else
+            local m,z=position(),zone()
+            if not m or not z or z==0 then return say('Wait for normal movement and a valid position.') end
+            ok,why=destinations.save(namedQuery,{zone=z,x=m.x,y=m.y,z=m.z,mapid=locations.map(m)})
+        end
+        return say(ok and ('Named destination '..(cmd=='mark' and 'saved' or cmd=='rename' and 'renamed' or 'deleted')..'.') or why)
+    end
+    if cmd=='visit' or (cmd=='return' and name and namedQuery:lower()~='aa' and namedQuery:lower()~='travel') or (cmd=='route' and name and destinations.get(namedQuery)) then
+        if S then return say('Use //pn stop first.') end
+        local dest=destinations.get(namedQuery)
+        if not dest then return say('Unknown destination. Use //pn marks.') end
+        local m,z=position(),zone()
+        if not m or not z or z==0 then return say('Wait for normal movement.') end
+        if not has_mesh(z) or not has_mesh(dest.zone) then return say('Named destinations require PNAV for both zones.') end
+        say('Destination: '..dest.name..' | '..describe(dest))
+        if z~=dest.zone then return go_zone(z,m,dest.zone,dest,cmd=='route') end
+        return begin_mesh(z,m,dest,cmd=='route' and 'route' or 'goto')
     end
     if cmd=='travel' or (cmd=='route' and name) then
         if S then return say('Use //pn stop first.') end

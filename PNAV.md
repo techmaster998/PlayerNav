@@ -110,3 +110,12 @@ inside the single eligible polygon. The original mark is preserved. Arrival
 reports horizontal distance to the requested point. This cannot prove
 that the small gap is free of live obstacles. Use //pn stop to cancel.
 The fourth test argument is the filtered 2,180 polygon Northern San d'Oria bake.
+
+### Persistent named destinations (0.8.3-test.1)
+
+- `//pn mark Camp` saves a named coordinate without changing the session mark.
+- `//pn marks` lists saved destinations; `//pn return Camp` or `//pn visit Camp` navigates there using PNAV, including across zones.
+- `//pn route Camp` previews the route. Named destinations take precedence over zone names for this command; use `//pn travel <zone>` for zone travel.
+- `//pn rename Old Camp => New Camp` renames; `//pn unmark New Camp` deletes.
+- Names are case-insensitive, shared across characters using this addon installation, and cannot overwrite existing names. Use visit for names such as aa or travel that conflict with legacy return options.
+- Local data/destinations.tsv is an append-only journal. Keep it when updating the addon. Named destinations require installed meshes; unnamed marks and trail retracing are unchanged.
