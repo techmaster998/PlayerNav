@@ -45,7 +45,7 @@ Within a zone, `//pn return` can cross connected map boundaries.
 
 ### Native travel
 
-Run `//pn route 231` to preview a zone sequence and validate its first exit,
+Run `//pn route 231` to preview a region-connected zone sequence and validate its first exit,
 then `//pn travel 231`
 to walk there and stop on arrival. Exact English zone names also work.
 To reach a saved position, use `//pn mark`, leave the zone, then
@@ -59,14 +59,27 @@ transfers, unpaired lines and unusually short or long approaches. These
 are possible connections, not verification that an exit is open. There is
 no automatic door, event, warp or ferry interaction.
 
-The planner considers installed zones only. It minimizes the number of
-zone changes, using estimated horizontal distances to break ties. The
-preview shows zone IDs. At the start of each leg PlayerNav checks the
-approach and samples the crossing against the current PNAV. It tries
-other catalog exits to the same zone if needed. It stops if the named
-connection fails these checks, travel stalls, or the wrong zone loads.
-A* handles the walk to the approach and the final mark. Existing PNAV
-files work without modification. The addon needs no online lookup.
+The planner considers installed zones only. Before starting movement, it
+checks mesh-region connectivity between the proposed arrival and departure
+gates of each intervening zone, including the saved destination floor if
+applicable. If a gate pair is disconnected, it searches again without that
+pair. Parallel gates and revisiting a zone through a different entrance
+are supported. It minimizes zone changes, with estimated walking distance
+as a tie breaker. A message says which candidate zone is being inspected;
+`//pn stop` cancels planning at any time. Initial planning may take longer
+because it inspects additional meshes, but only candidate zones are loaded.
+Compact region sets are reused within the planning task; only the player's
+current full mesh is kept in the normal cache. A five-minute planning
+budget prevents unbounded searches.
+
+At the start of each leg PlayerNav still checks the actual player floor,
+validates the approach and samples the crossing. The selected gate is kept
+rather than substituting an unverified parallel arrival that could strand
+the rest of the trip. It stops if the connection fails these checks,
+travel stalls, or the wrong zone loads. Gate-region connectivity is not a
+guarantee that an exit is open in-game. A* handles the local walk and
+final mark. Existing PNAV files work without modification and no online
+lookup is needed.
 
 ### Optional manual override
 
@@ -74,7 +87,10 @@ If a link is missing or inaccurate, stand 4–8 yalms before a walking
 exit, run `//pn learn`, and walk straight through within one minute.
 The most recent recording in `data/crossings.tsv` overrides that direction
 only. Avoid warps, menus and drops. No training is needed for catalog
-links that pass the checks.
+links that pass the checks. A learned gate with no matching catalog landing
+can still be used to travel directly into its destination zone. To avoid
+unverified routes, it cannot be used for onward walking or a named mark
+until its landing is known.
 
 ### Data provenance
 

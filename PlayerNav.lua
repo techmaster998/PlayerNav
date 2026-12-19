@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.7-test.4'
+_addon.version = '0.8.7-test.5'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -1159,6 +1159,7 @@ end
 local exits=assert(loadfile(windower.addon_path..'modules/crossings.lua'))()
 local nav=assert(loadfile(windower.addon_path..'modules/pnav.lua'))()
 local cache=assert(loadfile(windower.addon_path..'modules/zone_mesh.lua'))()(nav,res,clock)
+local worldPlanner=assert(loadfile(windower.addon_path..'modules/world_route.lua'))()
 local function has_mesh(z) return cache.file(z)~=nil end
 local function begin_mesh(z,m,dest,mode,tracking)
     local origin={x=m.x,y=m.y,z=m.z}
@@ -1328,6 +1329,9 @@ local function mesh_tick(now)
         if j.readiness and now<j.readiness.deadline then stopmove(); readiness.reset(j.readiness); return end
         return finish('PNAV: normal movement state required.')
     end
+    if j.world and (distance(m.x,m.y,j.origin.x,j.origin.y)>.75 or math.abs(m.z-j.origin.z)>.45) then
+        return finish('Player moved during world planning. Retry from your current position.')
+    end
     local track=j.tracking
     if track and ((j.route and #j.route==1) or not j.check or now>=j.check) then
         j.check=now+.25
@@ -1354,7 +1358,7 @@ local function mesh_tick(now)
     end
     if j.waiting then return end
     if j.task then
-        local limit=j.stage=='planning' and 90 or 180
+        local limit=j.world and 300 or (j.stage=='planning' and 90 or 180)
         local elapsed=now-j.stageStart
         if elapsed>limit then return finish('PNAV '..j.stage..' timed out.') end
         if elapsed>=5 and (not j.stageNotice or now-j.stageNotice>=15) then
@@ -1366,6 +1370,19 @@ local function mesh_tick(now)
         if not ok then return finish('PNAV: '..tostring(result)) end
         if coroutine.status(j.task)~='dead' then return end
         j.task=nil
+        if j.world then
+            if not j.tripReady then return finish(result) end
+            local trip=j.tripReady
+            say('Region-connected walking route: '..j.routeName)
+            if j.preview then
+                begin_mesh(j.zone,m,trip[1].a,'route')
+                S.trip=trip
+            else
+                next_leg(trip,m)
+            end
+            if S and S.phase=='pnav' then return mesh_tick(now) end
+            return
+        end
         if not j.route then return finish(result) end
     end
     if j.next and now<j.next then return end
@@ -1515,19 +1532,34 @@ local function go_zone(z,m,goal,dest,preview)
     if z==goal then return say('Already in zone '..z..'.') end
     if not has_mesh(z) then return say('Missing PNAV for current zone '..z..'.') end
     if not has_mesh(goal) then return say('Missing PNAV for destination zone '..goal..'.') end
-    local trip=exits.route(z,goal,has_mesh,m,dest)
-    if not trip then return say('No walking route with installed meshes from '..z..' to '..goal..'.') end
-    trip.dest=dest
-    local names={tostring(z)}
-    for _,e in ipairs(trip) do names[#names+1]=tostring(e.to) end
-    if not preview then journey.start(z,m,dest or {zone=goal},'travel') end
-    if preview then
-        begin_mesh(z,m,trip[1].a,'route')
-        S.trip=trip
-    end
-    say('Walking route: '..table.concat(names,' -> ')..(preview and ' | Checking first exit only.' or ''))
-    if preview then return end
-    return next_leg(trip,m)
+    local origin={x=m.x,y=m.y,z=m.z}
+    local job={world=true,preview=preview,origin=origin,zone=z,phase='pnav',
+        name='World route',stage='checking world route',start=clock()}
+    job.stageStart=job.start
+    S=job
+    journey.start(z,origin,dest or {zone=goal},preview and 'route' or 'travel')
+    say(('Checking region-connected route %d -> %d. //pn stop cancels.'):format(z,goal))
+    job.task=coroutine.create(function()
+        local function pause()
+            if clock()>=job.slice then coroutine.yield() end
+        end
+        local function load(z2,p)
+            local file=cache.file(z2)
+            if not file then return nil end
+            if z2==z then return cache.get(z2,file,p) end
+            -- Future-zone inspection must not evict the player's current
+            -- full mesh cache. The planner keeps only compact region sets.
+            return nav.load(file,p)
+        end
+        local function notice(kind,msg)
+            journey.event(kind,msg)
+            say(msg)
+        end
+        local planner=worldPlanner(exits,nav,has_mesh,load,notice,pause)
+        local trip,detail=planner.plan(z,goal,origin,dest)
+        if not trip then return detail end
+        job.tripReady,job.routeName=trip,detail
+    end)
 end
 local function waypoint(cmd,option)
     local m,z=position(),zone()

@@ -45,20 +45,31 @@ function C.save(s,z,now)
 end
 -- Local training overrides a catalog pair. Keep parallel catalog exits separate.
 local catalog
-function C.route(start,goal,has,origin,target)
+function C.graph()
     if not catalog then catalog=assert(loadfile(windower.addon_path..'modules/zone_lines.lua'))() end
-    local edges={}
-    for _,v in ipairs(catalog) do
+    local edges,landing={},{}
+    local function key(from,to,x,y)
+        return ('%d:%d:%.3f:%.3f'):format(from,to,x,y)
+    end
+    for _,v in ipairs(catalog) do landing[key(v[1],v[2],v[3],v[4])]=v[5] end
+    for i,v in ipairs(catalog) do
         local row=edges[v[1]] or {}
         edges[v[1]]=row
         local list=row[v[2]] or {}
         row[v[2]]=list
-        list[#list+1]={from=v[1],to=v[2],auto=true,a={x=v[3],y=v[4],z=v[5]},
-            b={x=v[6],y=v[7],z=v[5]},arrival={x=v[8],y=v[9]}}
+        list[#list+1]={from=v[1],to=v[2],key='c'..i,auto=true,a={x=v[3],y=v[4],z=v[5]},
+            b={x=v[6],y=v[7],z=v[5]},arrival={x=v[8],y=v[9],z=landing[key(v[2],v[1],v[8],v[9])]}}
+    end
+    local original={}
+    for from,row in pairs(edges) do
+        original[from]={}
+        for to,list in pairs(row) do original[from][to]=list end
     end
     local f=io.open(path,'r')
     if f then
+        local lineNumber=0
         for line in f:lines() do
+            lineNumber=lineNumber+1
             local v={}
             for word in line:gmatch('%S+') do
                 local n=tonumber(word)
@@ -66,56 +77,87 @@ function C.route(start,goal,has,origin,target)
                 v[#v+1]=n
             end
             if #v==8 then
-                local e={from=v[1],to=v[2],a={x=v[3],y=v[4],z=v[5]},b={x=v[6],y=v[7],z=v[8]}}
+                local e={from=v[1],to=v[2],key='l'..lineNumber,a={x=v[3],y=v[4],z=v[5]},b={x=v[6],y=v[7],z=v[8]}}
                 if valid(e) then
                     edges[e.from]=edges[e.from] or {}
+                    -- Recover the catalog landing only for a uniquely nearby
+                    -- catalog gate. Never guess a landing for a novel exit.
+                    local match
+                    for _,old in ipairs(original[e.from] and original[e.from][e.to] or {}) do
+                        if old.arrival and dist(old.a,e.a)<=14 and dist(old.b,e.b)<=14 then
+                            if match then match=false;break end
+                            match=old.arrival
+                        end
+                    end
+                    if match then e.arrival=copy(match) end
                     edges[e.from][e.to]={e}
                 end
             end
         end
         f:close()
     end
-    -- Breadth first by zone count. Keep each possible arrival at that depth,
-    -- using walking distances to break ties between parallel gates.
-    local levels,available={[start]=0},{}
-    local front={{to=start,arrival=origin,cost=0}}
+    return edges
+end
+
+local function clone(e)
+    return {from=e.from,to=e.to,key=e.key,auto=e.auto,a=copy(e.a),b=copy(e.b),
+        arrival=e.arrival and copy(e.arrival)}
+end
+
+-- Search by incoming gate rather than by zone. Re-entering a zone on a
+-- different side can be essential when the zone has disconnected regions.
+-- The optional predicates reject only specific arrival/departure pairs and
+-- goal arrivals, preserving valid paths via other gates or regions.
+function C.route(start,goal,has,origin,target,allowed,accept,graph,pause)
+    local edges=graph or C.graph()
+    local levels,available={},{}
+    local front={{to=start,arrival=origin,cost=0,key='origin'}}
     local depth=0
     while #front>0 do
         depth=depth+1
-        local nexts,best={}
+        local nexts,best,layer={},nil,{}
+        local bestScore
         for _,prev in ipairs(front) do
             for z,list in pairs(edges[prev.to] or {}) do
-                if not levels[z] or levels[z]==depth then
-                    if available[z]==nil then available[z]=not not has(z) end
-                    if available[z] then
-                        levels[z]=depth
-                        for _,e in ipairs(list) do
+                if available[z]==nil then available[z]=not not has(z) end
+                if available[z] then
+                    for _,e in ipairs(list) do
+                        if (not levels[e.key] or levels[e.key]==depth) and (not allowed or allowed(prev,e)) then
+                            levels[e.key]=depth
                             local cost=prev.cost+(prev.arrival and dist(prev.arrival,e.a) or 0)
-                            if z==goal and target and e.arrival then cost=cost+dist(e.arrival,target) end
-                            if not e.cost or cost<e.cost then
-                                if not e.cost then nexts[#nexts+1]=e end
-                                e.cost=cost;e.prev=prev
-                                if z==goal and (not best or cost<best.cost) then best=e end
+                            local node=layer[e.key]
+                            if not node then
+                                node={edge=e,key=e.key,to=z,arrival=e.arrival,cost=cost,prev=prev}
+                                layer[e.key]=node;nexts[#nexts+1]=node
+                            elseif cost<node.cost then node.cost=cost;node.prev=prev end
+                            if z==goal and (not accept or accept(e)) then
+                                local score=node.cost+(target and e.arrival and dist(e.arrival,target) or 0)
+                                if not bestScore or score<bestScore or (score==bestScore and node.key<best.key) then
+                                    best,bestScore=node,score
+                                end
                             end
                         end
                     end
                 end
             end
+            if pause then pause() end
         end
         if best then
             local trip={}
-            while best.from do
-                local prev=best.prev
-                best.prev=nil
-                local list=edges[best.from][best.to]
-                if #list>1 then
-                    best.alternatives={}
-                    for _,e in ipairs(list) do
-                        if e~=best then best.alternatives[#best.alternatives+1]=e end
+            while best.edge do
+                local e=best.edge
+                local edge=clone(e)
+                if not allowed then
+                    local list=edges[e.from][e.to]
+                    if #list>1 then
+                        edge.alternatives={}
+                        for _,other in ipairs(list) do
+                            if other~=e then edge.alternatives[#edge.alternatives+1]=clone(other) end
+                        end
                     end
                 end
-                table.insert(trip,1,best)
-                best=prev
+                table.insert(trip,1,edge)
+                best=best.prev
             end
             return trip
         end

@@ -193,6 +193,17 @@ function M.report(g,label,m,hit,pause)
     local r=island(g,hit.nearest,pause)
     return pos..('mesh Z %.2f | poly %d | region %d (%d) | v%d | delta %.2f'):format(hit.z,hit.nearest,r,g.sizes[r],g.version,hit.delta)
 end
+-- Compact sets for cross-zone planning. Use the same floor tolerance as
+-- pair(), and discard the full mesh after indexing candidate gates.
+function M.region_set(g,hit,pause)
+    local out={}
+    if not hit or hit.id==nil then return out end
+    out[island(g,hit.id,pause)]=true
+    for i,z in pairs(hit.options or {}) do
+        if abs(z-hit.z)<=.10001 then out[island(g,i,pause)]=true end
+    end
+    return out
+end
 -- At shared boundaries allow only a coincident floor within one vertical cell.
 function M.pair(g,a,b,pause)
     if not a.id or not b.id then return end
