@@ -23,7 +23,7 @@ return function(exits,nav,has,load,notice,pause,meshfile)
         local h=0
         for i=1,#data do
             h=(h*31+data:byte(i))%2147483647
-            if i%2048==0 then pause() end
+            if i%262144==0 then pause() end
         end
         return h
     end
