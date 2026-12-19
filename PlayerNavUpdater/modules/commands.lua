@@ -7,7 +7,7 @@ return function(controller,gui,say)
    local channel=({stable='Stable',['feature-testing']='Feature-Testing'})[(arg or ''):lower()]
    if not channel then return say('Use //pnu branch Stable or //pnu branch Feature-Testing') end
    controller.select(channel)
-  else controller.action(cmd) end
+  else controller.action(cmd,true) end
   gui.refresh()
  end
 end

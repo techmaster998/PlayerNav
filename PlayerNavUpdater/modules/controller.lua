@@ -1,5 +1,5 @@
-return function(say,read_installation,worker,clock)
- local state={selected='Stable',status='Ready'}
+return function(say,read_installation,worker,clock,developer)
+ local state={selected=developer and 'Feature-Testing' or 'Stable',status='Ready'}
  local M={}
  local pending
  function M.state() return state end
@@ -24,6 +24,7 @@ return function(say,read_installation,worker,clock)
  local function complete(ok,message,unloaded)
   state.busy=false
   M.refresh()
+  if ok and message=='CURRENT' then return report('Already current: '..M.summary()..'. Rollback retained.') end
   if ok and message=='CHECKED' then return report('Backend and GitHub access OK. No installation changes.') end
   if ok then report('Installed '..M.summary()..'. Load requested. Verify with //pn status.')
   else
@@ -31,7 +32,7 @@ return function(say,read_installation,worker,clock)
    if unloaded then say('PlayerNav may be unloaded. Inspect //pnu status before loading it.') end
   end
  end
- function M.action(name)
+ function M.action(name,typed)
   if name=='status' or name=='Refresh' then
    M.refresh()
    say('Installed: '..M.summary()..' | rollback: '..(state.installation.rollback and 'available' or 'unavailable')..' | '..state.status)
@@ -60,6 +61,7 @@ return function(say,read_installation,worker,clock)
   if name=='rollback' and not state.installation.rollback then return report('No rollback available.') end
   local action=name=='rollback' and 'Rollback' or state.selected
   pending={action=action,untilTime=clock()+30}
+  if typed and developer and name=='update' and action=='Feature-Testing' then return M.action('confirm') end
   report(action..': //pnu confirm within 30s or //pnu cancel')
  end
  function M.tick()

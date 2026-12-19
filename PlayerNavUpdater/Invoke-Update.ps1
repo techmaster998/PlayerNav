@@ -26,10 +26,27 @@ try {
   $options.Rollback=$true
  } else {
   if (!(Get-Command gh.exe -CommandType Application -ErrorAction SilentlyContinue)) { throw 'Install GitHub CLI and restart Windower.' }
-  & gh.exe api --hostname github.com repos/techmaster998/PlayerNav/branches/Feature-Testing --jq '.commit.sha' | Out-Null
+  $remote = & gh.exe api --hostname github.com repos/techmaster998/PlayerNav/branches/Feature-Testing --jq '.commit.sha'
   if ($LASTEXITCODE -ne 0) { throw 'Check gh auth login for github.com.' }
+  if ($remote -notmatch '^[a-f0-9]{40}$') { throw 'Invalid branch response.' }
   if ($action -eq 'Check') { Report 'CHECKED'; return }
-  if ($action -eq 'Stable') { $options.Latest=$true } else { $options.Branch='Feature-Testing' }
+  if ($action -eq 'Stable') { $options.Latest=$true } else {
+   $options.Branch='Feature-Testing'
+   $profilePath=Join-Path $PSScriptRoot 'developer.txt'
+   if ((Test-Path -LiteralPath $profilePath) -and ([IO.File]::ReadAllText($profilePath).Trim() -ceq 'Feature-Testing')) {
+    $options.IncludeUpdater=$true
+    $meta=Join-Path $live '.playernav-version.json'
+    $stamp=Join-Path $PSScriptRoot 'installed-sha.txt'
+    if ((Test-Path -LiteralPath $meta) -and (Test-Path -LiteralPath $stamp)) {
+     $current=$null
+     try { $current=Get-Content -LiteralPath $meta -Raw | ConvertFrom-Json } catch { $current=$null }
+     if ($current.ref -ceq 'Feature-Testing' -and $current.commit -ceq $remote -and [IO.File]::ReadAllText($stamp).Trim() -ceq $remote) {
+      Report 'CURRENT'
+      return
+     }
+    }
+   }
+  }
  }
  [IO.File]::WriteAllText("$job.ready",'READY',$ascii)
  $until=[DateTime]::UtcNow.AddSeconds(30)
@@ -40,7 +57,7 @@ try {
  if ([IO.File]::ReadAllText($request) -cne $line) { throw 'Request changed. Cancelled.' }
  & $backend @options
  if (!(Test-Path -LiteralPath "$live\PlayerNav.lua" -PathType Leaf)) { throw 'Installation missing after swap.' }
- Report 'OK'
+ if ($options.IncludeUpdater) { Report 'UPDATED' } else { Report 'OK' }
 } catch {
  $message=($_.Exception.Message -replace '[\r\n]+',' ')
  Write-Warning $message

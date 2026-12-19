@@ -9,6 +9,7 @@ param(
  [Parameter(Mandatory=$true,ParameterSetName='Rollback')][switch]$Rollback,
  [Parameter(Mandatory=$true,ParameterSetName='Check')][switch]$Check,
  [ValidateSet('Public','Development')][string]$Transport='Public',
+ [Parameter(ParameterSetName='Branch')][switch]$IncludeUpdater,
  [switch]$Confirmed,
  [string]$AddonPath
 )
@@ -39,12 +40,19 @@ if ($Check) {
  if (Test-Path $metadata) { Get-Content $metadata -Raw }
  return
 }
+if ($IncludeUpdater -and ($Branch -cne 'Feature-Testing' -or $Transport -ne 'Development')) {
+ throw 'Updater refresh is only available on the development branch.'
+}
+$updater=Join-Path $parent 'PlayerNavUpdater'
 $hadLive=Test-Path -LiteralPath $live
 if ($hadLive -and !(Test-Path (Join-Path $live 'PlayerNav.lua') -PathType Leaf)) { throw 'Incomplete live installation; recover it before updating.' }
 if ($Rollback -and !$hadLive) { throw 'Rollback requires a live installation.' }
 if (!(Test-Path -LiteralPath $parent -PathType Container)) { throw 'Addon parent directory does not exist.' }
 if (!$Confirmed -and (Read-Host 'Unload PlayerNav in Windower first. Type YES to continue') -cne 'YES') { return }
 $work=Join-Path $parent ('.playernav-stage-'+[guid]::NewGuid().ToString('N'))
+$upStage=Join-Path $work 'updater-new'
+$upOld=Join-Path $work 'updater-old'
+$changed=New-Object System.Collections.ArrayList
 $old=Join-Path $work 'old'
 $stage=Join-Path $work 'new'
 $lockPath=Join-Path $parent '.playernav-update.lock'
@@ -91,8 +99,17 @@ try {
   if ($tree.truncated) { throw 'Repository tree truncated.' }
   New-Item -ItemType Directory -Path $stage | Out-Null
   $files=@($tree.tree | Where-Object { $_.type -eq 'blob' -and ($_.path -match '^(PlayerNav\.lua|geometry\.lua|INSTALL\.txt|README\.md|ARCHITECTURE\.md|modules/[a-zA-Z0-9_/-]+\.lua|data/(geometry190|tomb_entry)\.txt)$') })
+  # Only application code from the pinned tree. Never replace profile or job files.
+  if ($IncludeUpdater) {
+   $upFiles=@($tree.tree | Where-Object {
+    $_.type -eq 'blob' -and $_.path -cmatch '^(PlayerNavUpdater/(PlayerNavUpdater\.lua|Start-Update\.cmd|Invoke-Update\.ps1|modules/[a-zA-Z0-9_-]+\.lua)|tools/(GitHubTransport|Update-PlayerNav)\.ps1)$'
+   })
+   $files+=$upFiles
+  }
   foreach ($file in $files) {
-   $target=Join-Path $stage $file.path
+   if ($file.path -cmatch '^(PlayerNavUpdater/|tools/)') {
+    $target=Join-Path $upStage ($file.path -creplace '^PlayerNavUpdater/','')
+   } else { $target=Join-Path $stage $file.path }
    New-Item -ItemType Directory -Force -Path (Split-Path $target -Parent) | Out-Null
    $blob=Get-PlayerNavGitHub "repos/$repo/git/blobs/$($file.sha)"
    $bytes=[Convert]::FromBase64String($blob.content)
@@ -118,6 +135,18 @@ try {
   }
  }
  PreserveLocal $live $stage
+ }
+ if ($IncludeUpdater) {
+  foreach ($name in @('PlayerNavUpdater.lua','Start-Update.cmd','Invoke-Update.ps1','modules/commands.lua','modules/controller.lua','modules/gui.lua','modules/installation.lua','modules/worker.lua','tools/Update-PlayerNav.ps1','tools/GitHubTransport.ps1')) {
+   if (!(Test-Path -LiteralPath (Join-Path $upStage $name) -PathType Leaf)) { throw "Incomplete updater: $name" }
+  }
+  foreach ($script in Get-ChildItem -LiteralPath $upStage -Filter '*.ps1' -File -Recurse) {
+   $tokens=$null
+   $parseErrors=$null
+   [void][System.Management.Automation.Language.Parser]::ParseFile($script.FullName,[ref]$tokens,[ref]$parseErrors)
+   if ($parseErrors.Count) { throw "Invalid staged script: $($script.Name)" }
+  }
+  [IO.File]::WriteAllText((Join-Path $upStage 'installed-sha.txt'),$sha)
  }
  # Probe same-volume rename permissions without touching live files.
  $probe=Join-Path $work 'probe'
@@ -150,9 +179,35 @@ try {
    $installed=Get-Content -LiteralPath $metadata -Raw | ConvertFrom-Json
    if ($installed.commit -cne $sha -or $installed.ref -cne $ref) { throw 'Installed metadata mismatch.' }
   }
+  if ($IncludeUpdater) {
+   foreach ($item in Get-ChildItem -LiteralPath $upStage -Recurse -File) {
+    $relative=$item.FullName.Substring($upStage.Length+1)
+    $dest=Join-Path $updater $relative
+    $saved=Join-Path $upOld $relative
+    if (Test-Path -LiteralPath $dest -PathType Leaf) {
+     if ((Get-FileHash -LiteralPath $dest).Hash -eq (Get-FileHash -LiteralPath $item.FullName).Hash) { continue }
+     New-Item -ItemType Directory -Force -Path (Split-Path $saved -Parent) | Out-Null
+     [IO.File]::Replace($item.FullName,$dest,$saved)
+    } else {
+     [IO.File]::Move($item.FullName,$dest)
+    }
+    [void]$changed.Add($relative)
+   }
+  }
   $committed=$true
  } catch {
   $failure=$_
+  foreach ($relative in $changed) {
+   try {
+    $dest=Join-Path $updater $relative
+    $saved=Join-Path $upOld $relative
+    if (Test-Path -LiteralPath $saved) { [IO.File]::Replace($saved,$dest,(Join-Path $upStage $relative)) }
+    else { [IO.File]::Delete($dest) }
+   } catch {
+    $recoveryFailed=$true
+    Write-Warning "Restore $relative manually from $upOld : $_"
+   }
+  }
   try {
    if ($oldPromoted) { RenameDirectory $backup $old }
    if ($backupMoved) { RenameDirectory $previous $backup }

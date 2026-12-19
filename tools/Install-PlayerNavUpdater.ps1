@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([string]$WindowerRoot=(Join-Path ${env:ProgramFiles(x86)} 'Windower'))
+param([string]$WindowerRoot=(Join-Path ${env:ProgramFiles(x86)} 'Windower'), [switch]$Developer)
 $ErrorActionPreference='Stop'
 $addons=Join-Path $WindowerRoot 'addons'
 $dest=Join-Path $addons 'PlayerNavUpdater'
@@ -18,5 +18,11 @@ foreach ($name in @('PlayerNavUpdater.lua','Start-Update.cmd','Invoke-Update.ps1
 Get-ChildItem -LiteralPath "$source\modules" -File -Filter '*.lua' | Copy-Item -Destination "$dest\modules" -Force
 foreach ($name in @('Update-PlayerNav.ps1','GitHubTransport.ps1')) {
  Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination "$dest\tools" -Force
+}
+$profilePath=Join-Path $dest 'developer.txt'
+if ($Developer) {
+ Set-Content -LiteralPath $profilePath -Encoding ASCII -Value 'Feature-Testing'
+} elseif (Test-Path -LiteralPath $profilePath) {
+ Remove-Item -LiteralPath $profilePath
 }
 Write-Output "Installed updater in $dest. Use //lua load PlayerNavUpdater"

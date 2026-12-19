@@ -31,6 +31,7 @@ return function(root,clock)
         job=nil
         if j.phase=='sent' and ok then windower.send_command('lua load PlayerNav') end
         j.done(ok,message,j.phase~='starting')
+        if ok and message=='UPDATED' then windower.send_command('lua reload PlayerNavUpdater') end
     end
     local function tick()
         local j=job
@@ -40,8 +41,9 @@ return function(root,clock)
         j.next=now+.25
         local result=read(j.base..'.result')
         if j.action=='Check' and result=='CHECKED' then return finish(true,result) end
+        if j.action=='Feature-Testing' and result=='CURRENT' and j.phase=='starting' then return finish(true,result) end
         if result then
-            return finish(result=='OK' and j.phase=='sent',result)
+            return finish((result=='OK' or result=='UPDATED') and j.phase=='sent',result)
         end
         if j.phase=='starting' then
             if now-j.started>30 then return finish(false,'Worker did not start. Check PowerShell policy, gh and other running jobs.') end

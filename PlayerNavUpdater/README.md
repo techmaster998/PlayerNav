@@ -1,4 +1,4 @@
-# PlayerNavUpdater 0.2.0
+# PlayerNavUpdater 0.2.1
 
 This development build uses the signed-in GitHub CLI for techmaster998/PlayerNav.
 Use one client at a time. Stop any movement before updating. Close other clients
@@ -10,11 +10,27 @@ Unload PlayerNavUpdater if present. In the Feature-Testing checkout run
 `& .\tools\Install-PlayerNavUpdater.ps1` in Windows PowerShell. The default
 root is `C:\Program Files (x86)\Windower`. Use -WindowerRoot to override.
 The installer backs up the previous updater and copies the Lua modules and
-PowerShell tools. Run it again for changes to the updater itself.
+PowerShell tools. The standard profile requires reinstalling for changes to the updater itself.
 It leaves PlayerNav and its data alone. The live folder must be writable.
 Run `gh auth status` if needed. Windows must allow local PowerShell scripts.
 
-## In game
+## Private developer profile
+
+Install once with `& .\tools\Install-PlayerNavUpdater.ps1 -Developer`.
+This writes a local developer.txt marker. The updater starts on Feature-Testing.
+Use `//pnu check` to test the connection, then type `//pnu update` to install
+the latest testing commit directly. No separate confirmation or local Git pull
+is needed for later tests. This trusts code on the private Feature-Testing branch,
+including PowerShell tools. Keep write access limited to trusted developers.
+The Lua updater, launcher and PowerShell tools are staged with PlayerNav from
+the same commit. After installation the worker requests reload of both addons.
+A matching installed commit and updater stamp skip the swap to preserve rollback.
+Rollback restores only PlayerNav, keeping the newer updater available.
+GUI actions, rollback and explicitly selected Stable still require confirmation.
+Running the installer without -Developer removes the marker. Never distribute
+a live developer folder or credentials. This is a private development workflow.
+
+## Standard profile
 
 1. Run `//lua load PlayerNavUpdater`, then `//pnu check`. Wait for success.
    Check starts the same worker and queries the private branch without swapping files.
@@ -31,7 +47,7 @@ The launcher starts a fixed local script. The worker checks prerequisites, signa
 ready, then waits for the updater to request unload and allow two seconds for it.
 Windower unload and load commands are requests, not proof of success. PowerShell
 stages and verifies the selected files, swaps folders under a lock and checks
-installed metadata on downloads. The worker never updates itself. On an error
+installed metadata on downloads. The standard profile updates only PlayerNav. On an error
 after unload, inspect the reported status, the worker output and any retained
 .playernav-stage-* folder before loading the addon again. A timeout does not
 terminate a running PowerShell process. Do not start a second job while one runs.

@@ -44,5 +44,22 @@ files[base..'.result']='ERROR unavailable';tick();assert(#commands==4)
 cmd('update');cmd('confirm');tick(31);assert(#commands==4)
 cmd('check');base=job('Check');files[base..'.result']='CHECKED';tick()
 assert(msg:find('GitHub access OK') and #commands==4)
+-- Opt-in developer profile. A typed update needs no branch selection or confirmation.
+files[root..'developer.txt']='Feature-Testing'
+dofile(root..'PlayerNavUpdater.lua')
+cmd=ev['addon command']
+local count=launch
+cmd('update');assert(launch==count+1)
+base=job('Feature-Testing')
+files[base..'.result']='CURRENT';tick();assert(#commands==4 and msg:find('Rollback retained'))
+cmd('update');base=job('Feature-Testing')
+files[base..'.ready']='READY';tick();tick(2.1)
+assert(commands[5]=='lua unload PlayerNav' and files[base..'.go']=='GO')
+files[base..'.result']='UPDATED';tick()
+assert(commands[6]=='lua load PlayerNav' and commands[7]=='lua reload PlayerNavUpdater')
+count=launch
+cmd('rollback');assert(launch==count)
+cmd('cancel');cmd('branch','Stable');cmd('update');assert(launch==count)
+cmd('confirm');base=job('Stable');assert(launch==count+1)
 io.open=open
 print('Updater OK')
