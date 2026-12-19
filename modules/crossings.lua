@@ -137,6 +137,7 @@ function C.bind(nav,g,start,e,pause)
     if not nav.pair(g,start,a,pause) then return reject('approach',e.a,a) end
     local n=math.ceil(dist(e.a,e.b)/.6)
     local h=a.z
+    local heights={h}
     for i=1,n do
         local t=i/n
         local p={x=e.a.x+(e.b.x-e.a.x)*t,y=e.a.y+(e.b.y-e.a.y)*t,z=h}
@@ -147,12 +148,12 @@ function C.bind(nav,g,start,e,pause)
         if math.abs(hit.z-h)>.75 then
             return reject(('sample %d/%d'):format(i,n),p,hit,'step exceeds 0.75y')
         end
-        if i==n and math.abs(a.z-hit.z)>2 then
-            return reject('trigger',p,hit,'total height change exceeds 2y')
-        end
+        -- The baked walkable surface and local height steps constrain
+        -- the traversal. A long continuous incline may change more than 2y.
         h=hit.z
+        heights[i+1]=h
     end
-    e.a.z=a.z;e.b.z=h
+    e.a.z=a.z;e.b.z=h;e.heights=heights
     return true
 end
 function C.steer(e,m)
@@ -162,8 +163,15 @@ function C.steer(e,m)
     local x,y=m.x-a.x,m.y-a.y
     local along=x*dx+y*dy
     local lateral=x*dy-y*dx
+    local t=math.max(0,math.min(1,along/d))
+    local expected=a.z+(b.z-a.z)*t
+    if e.heights then
+        local pos=t*(#e.heights-1)
+        local i=math.min(#e.heights-1,math.floor(pos)+1)
+        expected=e.heights[i]+(e.heights[i+1]-e.heights[i])*(pos-(i-1))
+    end
     if math.abs(lateral)>1.1 or along< -1 or along>d+1.6 or
-        math.abs(m.z-(a.z+(b.z-a.z)*math.max(0,math.min(1,along/d))))>1.25 then return end
+        math.abs(m.z-expected)>1.25 then return end
     return dx*math.max(1,d-along)-lateral*dy,dy*math.max(1,d-along)+lateral*dx,along
 end
 return C

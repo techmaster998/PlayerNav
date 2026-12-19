@@ -51,3 +51,49 @@ check({nearest=1,z=-3},'height mismatch')
 check({nearest=2,id=2,z=-6},'separate regions')
 check({nearest=1,id=1,z=-5},'step exceeds')
 print('Height and region diagnostics OK')
+-- Nonlinear continuous slope with >2y total height change. Runtime
+-- steering must follow the same sampled surface, including switchbacks in Z.
+local edge=C.route(104,105,yes,m)[1]
+local count=0
+local nav={report=function()return 'probe' end,
+    pair=function(_,a,b)return a.id==b.id end,
+    probe=function()
+        count=count+1
+        return {nearest=1,id=1,z=-6+math.min(count-1,7)*.5}
+    end}
+assert(C.bind(nav,{},{id=1},edge,yes))
+assert(#edge.heights==15 and edge.b.z-edge.a.z==3.5)
+local midpoint={x=(edge.a.x+edge.b.x)/2,y=(edge.a.y+edge.b.y)/2,z=edge.heights[8]}
+assert(C.steer(edge,midpoint))
+midpoint.z=midpoint.z+2
+assert(not C.steer(edge,midpoint))
+print('Continuous slope and sampled steering OK')
+-- Optional regression against the user's real export. No zone data in Git.
+if arg[1] then
+    nav=dofile('modules/pnav.lua')
+    local mesh=assert(nav.load(arg[1],yes))
+    local start=nav.start(mesh,m,yes)
+    -- Reuse actual catalog approach/trigger positions.
+    edge=C.route(104,105,yes,m)[1]
+    local ok,why=C.bind(nav,mesh,start,edge,yes)
+    assert(ok,why)
+    assert(math.abs(edge.b.z-edge.a.z)>2 and math.abs(edge.b.z-edge.a.z)<2.1)
+    for i,h in ipairs(edge.heights) do
+        local t=(i-1)/(#edge.heights-1)
+        local p={x=edge.a.x+(edge.b.x-edge.a.x)*t,y=edge.a.y+(edge.b.y-edge.a.y)*t,z=h}
+        assert(C.steer(edge,p),'Actual floor rejected during crossing')
+    end
+    local b=nav.goal(mesh,edge.a,yes)
+    local first,goal=nav.pair(mesh,start,b,yes)
+    local route=assert(nav.plan(mesh,first,goal,edge.a,yes))
+    for _,target in ipairs({2,190,149}) do
+        edge=C.route(104,target,yes,m)[1]
+        ok,why=C.bind(nav,mesh,start,edge,yes)
+        assert(not ok and why:find('separate regions',1,true),why)
+        for _,other in ipairs(edge.alternatives or {}) do
+            ok,why=C.bind(nav,mesh,start,other,yes)
+            assert(not ok and why:find('separate regions',1,true),why)
+        end
+    end
+    print('Actual Jugner mesh: Batallia path passed, disconnected exits rejected')
+end
