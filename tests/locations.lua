@@ -5,7 +5,13 @@ local pc={id=44,name='Friend',is_npc=false,spawn_type=1,valid_target=true,x=16,y
 local ev,now,z,move,chat,commands={},0,231,nil,'',{}
 local open=io.open
 local snapshot
+local saved=""
+local native=false
 io.open=function(path,mode)
+    if path=="./data/crossings.tsv" then
+        return {write=function(_,s) saved=saved..s;return true end,lines=function()return saved:gmatch("[^\n]+")end,close=function()return true end}
+    end
+    if native and path:match("^%./data/23[02]%.pnav$") then return open(file,mode) end
     if path=='./data/231.pnav' then return open(file,mode) end
     if mode=='wb' then
         return {write=function(_,s) snapshot=s;return true end,close=function() return true end}
@@ -38,7 +44,7 @@ assert(snapshot:find('Test Vendor') and not snapshot:find('Friend') and snapshot
 cmd('npc','Test','Vendor');walk();assert(chat:find('Reached Test Vendor'),chat)
 z=230;ev['zone change']();cmd('status');assert(chat:find('Map 4') and chat:find('231'))
 cmd('return');assert(not move and #commands==0)
-cmd('return','travel');assert(commands[1]:find('nav #z231'))
+cmd('return','aa');assert(commands[1]:find('nav #z231'))
 z=231;ev['zone change']();tick(.5);tick(6);walk();assert(chat:find('arrived'),chat)
 cmd('npc');tick();assert(move);t.valid_target=false;tick(.4);assert(not move)
 cmd('follow','Friend')
@@ -46,6 +52,43 @@ local old=os.time
 os.time=function()return old()+4 end
 tick(.4);walk();assert(chat:find('Reached Friend'),chat)
 os.time=old
+native=true
+commands={}
+local function change(n)
+    z=n;m.x=-16;m.y=0;ev['zone change'](n)
+end
+local function teach(n)
+    m.x=-16;m.y=0
+    cmd('learn')
+    for i=1,12 do m.x=m.x+.4;tick() end
+    change(n)
+    assert(chat:find('Learned'),chat)
+end
+local function cross(n)
+    for i=1,180 do
+        tick()
+        if move then
+            assert(move[1]>0,chat)
+            m.x=m.x+.4
+            if m.x>=-11 then change(n);return end
+        end
+    end
+    error(chat)
+end
+m.x=-20;m.y=0
+cmd('mark')
+change(230)
+cmd('return','travel');assert(chat:find('No learned') and not move,chat)
+teach(232);teach(231)
+change(230)
+cmd('route');assert(chat:find('230 %-> 232 %-> 231') and not move,chat)
+cmd('return');tick();cmd('stop');assert(not move)
+cmd('return');cross(231);assert(chat:find('Unexpected') and not move,chat)
+change(230)
+cmd('return','travel');cross(232);cross(231);tick();tick(3.5);walk()
+assert(chat:find('arrived') and #commands==0,chat)
+cmd('learn');m.x=m.x+10;tick();assert(chat:find('Training stopped'),chat)
+change(232);cmd('return');tick();tick(2);assert(not move);tick(51);assert(chat:find('timed out'),chat)
 ev.logout();cmd('return');assert(chat:find('first'))
 io.open=open
 print('Locations OK')

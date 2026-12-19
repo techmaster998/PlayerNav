@@ -1,12 +1,12 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.0-test.1'
+_addon.version = '0.8.1-test.1'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
 local S, running, last = nil, false, 0
 local function say(t) windower.add_to_chat(207,'[PN] '..t) end
--- Persist only a successfully located character name, never chat or coordinates.
+-- The saved player file contains only the successfully located character name.
 local target_path=windower.addon_path..'data/last_player.txt'
 local last_player
 local function valid_name(name) return type(name)=='string' and name:match('^%a+$') end
@@ -1154,6 +1154,7 @@ local function describe(m)
     local area=res.zones and res.zones[z]
     return string.format('%sZone %d | Map %s | X %.2f Y %.2f Z %.2f',area and area.en..' | ' or '',z,tostring(m.mapid or '?'),m.x,m.y,m.z)
 end
+local exits=assert(loadfile(windower.addon_path..'modules/crossings.lua'))()
 local nav=assert(loadfile(windower.addon_path..'modules/pnav.lua'))()
 local cache=assert(loadfile(windower.addon_path..'modules/zone_mesh.lua'))()(nav,res,clock)
 local function has_mesh(z) return cache.file(z)~=nil end
@@ -1210,6 +1211,49 @@ local function begin_mesh(z,m,dest,mode,tracking)
     end)
     say('PNAV '..mode..' | '..(file and file:sub(#windower.addon_path+1) or 'zone '..z))
 end
+local function next_leg(trip,m)
+    local edge=trip[1]
+    if not edge then return begin_mesh(mark.zone,m,mark,'return') end
+    if edge.from~=zone() then return finish('Wrong departure zone.') end
+    begin_mesh(edge.from,m,edge.a,'exit')
+    S.trip=trip
+end
+
+local function travel_tick(now)
+    local s=S
+    if now>s.untilTime then return finish('Walking exit timed out. Stopped.') end
+    local z=zone()
+    if s.phase=='learn' then
+        if z==s.zone then
+            local m=position()
+            if m then
+                local err=exits.sample(s,m,now)
+                if err then return finish(err) end
+            end
+        end
+        return
+    end
+    if s.phase=='settle' then
+        if z~=s.zone or not position() then s.ready=nil;return end
+        s.ready=s.ready or now+3
+        if now>=s.ready then return next_leg(s.trip,position()) end
+        return
+    end
+    if s.waiting then return end
+    local m=position()
+    local dx,dy,progress
+    if m and z==s.zone then dx,dy,progress=exits.steer(s.trip[1],m) end
+    if not dx or now>s.walkUntil or (s.progress and now-s.progressAt>1.5) then
+        stopmove()
+        s.waiting=true
+        say('Waiting for zone change. //pn stop cancels.')
+        return
+    end
+    if not s.progress or progress>s.progress+.1 then s.progress=progress;s.progressAt=now end
+    running=true
+    windower.ffxi.run(dx,dy)
+end
+
 local function mesh_tick(now)
     local j=S
     if zone()~=j.zone then return finish('Zone changed; stopped.') end
@@ -1284,6 +1328,15 @@ local function mesh_tick(now)
         if not j.nearAt then j.nearAt=now end
         if now-j.nearAt>1.5 then return finish('At mesh edge. Target still out of reach.') end
         return
+    end
+    if n==1 and j.trip and d<=.6 and math.abs(m.z-v.z)<1.25 then
+        if distance(m.x,m.y,j.dest.x,j.dest.y)>1 or not exits.steer(j.trip[1],m) then
+            return finish('Cannot reach the recorded exit safely. Retrain it farther inside the mesh.')
+        end
+        stopmove()
+        S={phase='cross',name='Walking exit',zone=j.zone,trip=j.trip,untilTime=now+50,walkUntil=now+6}
+        say('Walking to zone '..j.trip[1].to..'. //pn stop cancels.')
+        return travel_tick(now)
     end
     if n==1 and j.requested then
         local target=j.requested
@@ -1379,10 +1432,19 @@ local function waypoint(cmd,option)
         if cmd=='retrace' and z==190 then return say('Tomb uses the grid or PNAV. Use //pn return.') end
         if not mark then return say('Use //pn mark in this zone first.') end
         if z~=mark.zone then
-            if cmd~='return' or option~='travel' then
-                return say('Mark | '..describe(mark)..'. Travel there or use //pn return travel (AutoAttack).')
-            end
+            if cmd=='retrace' then return say('Trail ended at the zone line.') end
             if not has_mesh(mark.zone) then return say('Missing PNAV for marked zone. No travel started.') end
+            if option~='aa' or cmd~='return' then
+                if option and option~='travel' then return say('Use //pn return, //pn route or //pn return aa.') end
+                if not has_mesh(z) then return say('Missing PNAV for current zone '..z..'.') end
+                local trip=exits.route(z,mark.zone,has_mesh)
+                if not trip then return say('No learned walking route with meshes from '..z..' to '..mark.zone..'. Use //pn learn before walking through an exit.') end
+                local names={tostring(z)}
+                for _,e in ipairs(trip) do names[#names+1]=tostring(e.to) end
+                say('Walking route: '..table.concat(names,' -> '))
+                if cmd=='route' then return end
+                return next_leg(trip,m)
+            end
             S={phase='travel',zone=mark.zone,name='Return to mark',returnMark=true,deadline=os.time()+900}
             say('Using AutoAttack for zone travel. PlayerNav will resume on arrival. //pn stop cancels.')
             return aa('nav #z'..mark.zone)
@@ -1405,8 +1467,15 @@ end
 
 windower.register_event('addon command',function(cmd,name,y,alt,extra,...)
     cmd=(cmd or 'help'):lower()
-    if S and (S.phase=='pnav' or S.returnMark) and cmd~='status' and cmd~='stop' and cmd~='pos' then
+    if S and (S.phase=='pnav' or S.trip or S.phase=='learn' or S.returnMark) and cmd~='status' and cmd~='stop' and cmd~='pos' then
         return say('PNAV active. Use //pn stop first.')
+    end
+    if cmd=='learn' then
+        if S then return say('Use //pn stop first.') end
+        local m,z=position(),zone()
+        if not m or not z or z==0 then return say('Wait for normal movement.') end
+        S=exits.new(z,m,clock())
+        return say('Learning one walking exit. Walk straight across now, no warps. //pn stop cancels.')
     end
     if cmd=='npc' or cmd=='snapshot' then
         if S then return say('Use //pn stop first.') end
@@ -1465,7 +1534,7 @@ windower.register_event('addon command',function(cmd,name,y,alt,extra,...)
     elseif cmd=='status' then say(S and (S.name..': '..S.phase..' (zone '..tostring(S.zone or '?')..')') or ('Idle. Saved player: '..(last_player or 'none')))
         waypoint('status')
         if cache.status() then say(cache.status()) end
-    else say('//pn npc [name] | snapshot | mesh | maps | mark | route | return [travel] | retrace | goto X Y Z | find <name> | search [free|fresh|quiet|legacy] | follow <name> | farm [name] | handoff [name] | stop | status | pos | quiet [on|off|status|debug]') end
+    else say('//pn npc [name] | snapshot | mesh | maps | mark | route | learn | return [travel|aa] | retrace | goto X Y Z | find <name> | search [free|fresh|quiet|legacy] | follow <name> | farm [name] | handoff [name] | stop | status | pos | quiet [on|off|status|debug]') end
 end)
 windower.register_event('prerender',function()
     quiet.tick()
@@ -1475,6 +1544,11 @@ windower.register_event('prerender',function()
     if not S then
         local err=cache.tick(now)
         if err then say(err) end
+    end
+    if S and (S.phase=='learn' or S.phase=='cross' or S.phase=='settle') then
+        local ok,err=pcall(travel_tick,now)
+        if not ok then finish('Walking exit stopped: '..tostring(err)) end
+        return
     end
     if S and S.phase=='pnav' then
         if mark and mark.zone~=190 and now-trailClock>=.055 then
@@ -1680,6 +1754,21 @@ windower.register_event('prerender',function()
     dx,dy=S.goal.x-m.x,S.goal.y-m.y
     windower.ffxi.run(dx,dy); running=true
 end)
-windower.register_event('zone change',function() cache.reset(); if mark then mark.gap=true;mark.points={} end; geo_checkpoint=nil; last_seen=nil; stopmove(); if S and S.phase~='travel' and S.phase~='query' then finish('Zone changed; stopped.') end end)
+windower.register_event('zone change',function(newZone)
+    cache.reset()
+    if mark then mark.gap=true;mark.points={} end
+    geo_checkpoint=nil;last_seen=nil;stopmove()
+    if not S then return end
+    local z=newZone or zone()
+    if S.phase=='learn' then
+        local ok,msg=pcall(exits.save,S,z,clock())
+        return finish(ok and msg or 'Could not save exit.')
+    elseif S.phase=='cross' then
+        if z~=S.trip[1].to then return finish('Unexpected zone. Return stopped.') end
+        table.remove(S.trip,1)
+        S={phase='settle',zone=z,trip=S.trip,name='Waiting for zone',untilTime=clock()+60}
+        say('Entered zone '..z..'. Waiting for normal movement.')
+    elseif S.phase~='travel' and S.phase~='query' then finish('Zone changed; stopped.') end
+end)
 windower.register_event('logout',function() cache.reset(); mark=nil; protection_end={}; finish() end)
 windower.register_event('unload',function() stopmove() end)

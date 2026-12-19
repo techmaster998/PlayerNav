@@ -4,12 +4,30 @@
 
 A mark lasts until logout, addon reload or replacement. Check `//pn status`
 for zone, coordinates and map ID when available. Zoning clears the trail.
-Within a zone, `//pn return` can cross connected map boundaries. For a
-different zone, travel there manually and run it again or use
-`//pn return travel` with AutoAttack installed and a destination PNAV.
-This requests AutoAttack zone travel, cancels it on arrival and waits five
-seconds before routing on the mesh. Use `//pn stop` to cancel.
-Unlinked floors, missing exits and unsupported travel can still block a trip.
+Within a zone, `//pn return` can cross connected map boundaries.
+
+### Train a walking exit
+
+1. Stand on the walkable floor about 4–8 yalms before a zone line.
+2. Run `//pn learn` and walk straight across within a minute. Use ordinary
+   walking exits only. Avoid warps, menus, doors requiring interaction and
+   one-way drops. Wait for the learned exit message.
+3. Teach the opposite direction separately if needed. Training is directional.
+   For a return from Southern to Northern San d'Oria, train 230 → 231 first.
+   The latest successful walk for a zone pair replaces the earlier choice.
+4. Set `//pn mark` in Northern, walk into Southern and check `//pn route`.
+   Across zones this previews the shortest known sequence of zone crossings.
+   It does not prevalidate the individual floor paths.
+5. Use `//pn return` or `//pn return travel`. Both use native walking only.
+   PlayerNav routes to the trained approach, walks the short straight segment,
+   checks the zone change and waits for normal movement before the next leg.
+   Every zone including the destination needs a PNAV. Missing or disconnected
+   floors can stop the trip. Use `//pn stop` to cancel training or travel.
+
+The local file `data/crossings.tsv` stores the source and destination zone
+IDs and the start and end XYZ of the approach. It persists across reloads.
+Training never infers a reverse exit from a spawn point. To explicitly try
+the older AutoAttack travel handoff instead, use `//pn return aa`.
 
 Target a nearby NPC and run `//pn npc`, or specify its exact name after npc.
 The approach does not interact. With a detected player and a zone mesh,
