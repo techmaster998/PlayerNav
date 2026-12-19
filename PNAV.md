@@ -3,8 +3,9 @@
 ## In-game panel
 
 Click the compact `[PN]` button or use `//pn gui` to open PlayerNav's
-panel. Drag the title bar to move it. Click the title to minimize it, or
-use `//pn gui hide` to hide it entirely and `//pn gui show` to reopen it.
+panel. Drag the PlayerNav title to move it. Click the separate Minimize
+button to collapse the panel, or use `//pn gui hide` to hide it entirely
+and `//pn gui show` to reopen it. The compact PN button can also be dragged.
 The default font size is 18 points. Use the title bar's - and + buttons
 or the Smaller and Larger buttons in Settings. You can also type
 `//pn gui size 22` (any whole number from 10 to 32), or
@@ -12,7 +13,10 @@ or the Smaller and Larger buttons in Settings. You can also type
 in `data/gui-position.tsv`. The panel adapts to the game window and
 provides Up/Down controls and mouse-wheel scrolling on longer views.
 If the requested size cannot fit the window width, the font is reduced
-to fit, without changing your saved preference.
+to fit, without changing your saved preference. Use `//pn gui reset` to
+restore both the position and font size if needed. The panel uses fixed
+rectangle controls, so the whole button is clickable and text measurement
+does not affect layout. Changes to a view redraw only the affected controls.
 
 - Marks: browse named destinations, select one to see its coordinates,
   preview its route or visit it. Choose New mark to save your current

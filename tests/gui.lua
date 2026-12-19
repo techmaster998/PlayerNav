@@ -1,6 +1,8 @@
 -- GUI regression without launching Windower. Text extents and click handling
 -- are mocked; existing navigation modules and command handlers are real.
 local all,events,now,chat={}, {},0,{}
+local rects={}
+local visibilityChanges=0
 local function on(k,f)
     local list=events[k] or {};list[#list+1]=f;events[k]=list
 end
@@ -9,19 +11,18 @@ local function emit(k,...)
 end
 package.loaded.texts={new=function(_,settings)
     local t={fontSize=settings.text.size,padding=settings.padding}
-    function t:show() self.shown=true end
-    function t:hide() self.shown=false end
+    function t:show() self.shown=true;visibilityChanges=visibilityChanges+1 end
+    function t:hide() self.shown=false;visibilityChanges=visibilityChanges+1 end
     function t:text(s) self.label=s end
     function t:pos(x,y) self.x=x;self.y=y end
     function t:size(n) self.fontSize=n end
     function t:pad(n) self.padding=n end
-    function t:extents() return #self.label*self.fontSize*.7+self.padding*2,self.fontSize*1.35+self.padding*2 end
+    -- Deliberately fail if the GUI consults native text extents or hover.
+    -- The real client may return stale sizes during a font change.
+    function t:extents() error('Layout must not use text extents') end
     function t:color(...) end
     function t:bg_color(...) end
-    function t:hover(x,y)
-        local w,h=self:extents()
-        return self.shown and x>=self.x and x<self.x+w and y>=self.y and y<self.y+h
-    end
+    function t:hover() error('Input must not use text hover') end
     function t:destroy() self.destroyed=true;self.shown=false end
     all[#all+1]=t;return t
 end}
@@ -52,6 +53,14 @@ windower={addon_path='./',register_event=on,add_to_chat=function(_,s)chat[#chat+
     send_command=function()error('GUI must not send external commands')end,
     ffxi={get_info=function()return {zone=231}end,get_player=function()return {status=0}end,
     get_mob_by_target=function()return m end,run=function(x,y)move=x and {x,y} or nil end}}
+windower.prim={
+    create=function(id) assert(not rects[id]);rects[id]={} end,
+    delete=function(id) assert(rects[id]);rects[id]=nil end,
+    set_visibility=function(id,v) rects[id].shown=v end,
+    set_position=function(id,x,y) rects[id].x=x;rects[id].y=y end,
+    set_size=function(id,w,h) rects[id].w=w;rects[id].h=h end,
+    set_color=function(id,...) rects[id].color={...} end,
+}
 local open=io.open
 local saved={}
 for i=1,8 do saved[#saved+1]=('S\tDestination %02d\t231\t16\t0\t0\t1'):format(i) end
@@ -90,12 +99,19 @@ assert(not move and table.concat(chat,'\n'):find('preview only',1,true))
 click('Visit mark');tick(12);assert(move)
 click('Journey');check('Navigation active');check('Stop navigation')
 -- Scaling while a journey is active must leave movement intact.
-click(' + ');assert(move and find('[Minimize]').fontSize==20)
-cmd('gui','size','22');assert(move and find('[Minimize]').fontSize==22)
+click(' +');assert(move and find('Minimize').fontSize==20)
+cmd('gui','size','22');assert(move and find('Minimize').fontSize==22)
 assert(positionFile:match('\t22\n$'))
-click(' - ');assert(move and find('[Minimize]').fontSize==20)
-cmd('gui','size','bad');assert(find('[Minimize]').fontSize==20)
-cmd('gui','size','reset');assert(move and find('[Minimize]').fontSize==18)
+click(' -');assert(move and find('Minimize').fontSize==20)
+cmd('gui','size','bad');assert(find('Minimize').fontSize==20)
+cmd('gui','size','reset');assert(move and find('Minimize').fontSize==18)
+-- Holding a dangerous action during a viewport change cannot activate it.
+local stop=assert(find('Stop navigation'))
+assert(emit('mouse',1,stop.x+3,stop.y+5,0,false))
+screenW,screenH=640,480;tick(9)
+emit('mouse',2,stop.x+3,stop.y+5,0,false)
+assert(move,'Reflow activated Stop')
+screenW,screenH=1024,768;tick(9)
 -- UI open/close is permitted mid-route and does not cancel it.
 cmd('gui','hide');assert(not find('PlayerNav') and move)
 cmd('gui','show');check('Navigation active');assert(move)
@@ -150,17 +166,22 @@ focused=true;assert(not find('New mark at current position'))
 click('New mark');assert(not emit('mouse',1,1000,740,0,false))
 assert(not emit('keyboard',30,true,0,false))
 click('Settings');check('Logging is enabled.');check('GUI size: 18 pt')
-click(' Larger ');check('GUI size: 20 pt');assert(find('[Minimize]').fontSize==20)
-click(' Smaller ');check('GUI size: 18 pt');assert(find('[Minimize]').fontSize==18)
+click(' Larger');check('GUI size: 20 pt');assert(find('Minimize').fontSize==20)
+click(' Smaller');check('GUI size: 18 pt');assert(find('Minimize').fontSize==18)
 click('Disable logging');check('Logging is disabled.')
 click('Enable logging');check('Logging is enabled.')
 -- Dragging the header moves but does not minimize it.
-local header=assert(find('[Minimize]'))
+local header=assert(find('PlayerNav'))
 local hx,hy=header.x,header.y
 assert(emit('mouse',1,hx+3,hy+5,0,false))
 assert(emit('mouse',0,hx+53,hy+45,0,false))
 assert(emit('mouse',2,hx+53,hy+45,0,false))
 assert(header.x==hx+50 and header.y==hy+40 and positionFile)
+-- The explicit minimize control should be separate from the drag title.
+click('PlayerNav');assert(find('Minimize'))
+click('Minimize');check('[PN]');assert(not find('PlayerNav'))
+click('[PN]');header=assert(find('PlayerNav'))
+assert(header.x==hx+50 and header.y==hy+40)
 click('Travel');check('Current area');check('Northern San')
 click('Settings');click('Hide panel');assert(not find('PlayerNav'))
 cmd('gui','show');check('Journey recording')
@@ -168,14 +189,45 @@ cmd('gui','show');check('Journey recording')
 -- window. All body rows, including actions, should remain reachable.
 local function onScreen()
     for _,w in ipairs(all) do if w.shown then
-        local width,height=w:extents()
+        local width,height=#w.label*w.fontSize*.7,w.fontSize*1.35
         assert(w.x>=0 and w.y>=0 and w.x+width<=screenW+.01 and w.y+height<=screenH+.01,
             'GUI clipped: '..w.label)
     end end
+    -- Each row must span the same full fixed width. Check all visible
+    -- rectangles, including empty parts of buttons, rather than glyphs.
+    local rows={}
+    for _,r in pairs(rects) do if r.shown then
+        assert(r.x>=0 and r.y>=0 and r.x+r.w<=screenW and r.y+r.h<=screenH)
+        local b=rows[r.y] or {left=math.huge,right=0}
+        b.left=math.min(b.left,r.x);b.right=math.max(b.right,r.x+r.w)
+        rows[r.y]=b
+    end end
+    local left,right
+    for _,b in pairs(rows) do
+        left=left or b.left;right=right or b.right
+        assert(left==b.left and right==b.right,'Uneven row width')
+    end
 end
+-- Rapid reflows and opening/closing must preserve the original anchor.
+local savedPosition=positionFile:match('^(.-)\t%d+\n$')
+for _,n in ipairs({32,12,28,18,32,18}) do
+    cmd('gui','size',tostring(n));onScreen()
+    click('Minimize');onScreen();click('[PN]');onScreen()
+    assert(positionFile:match('^(.-)\t%d+\n$')==savedPosition)
+end
+-- A status refresh must not unnecessarily hide/show unchanged controls.
+tick(12);local prior=visibilityChanges;tick(24);assert(visibilityChanges==prior)
+-- Test clicks near the right edge of a button (outside its label).
+local tab=assert(find('Travel'))
+local box
+for _,r in pairs(rects) do if r.shown and tab.x>=r.x and tab.x<r.x+r.w and tab.y>=r.y and tab.y<r.y+r.h then box=r;break end end
+assert(box)
+assert(emit('mouse',1,box.x+box.w-2,box.y+5,0,false))
+assert(emit('mouse',2,box.x+box.w-2,box.y+5,0,false))
+check('Current area');click('Settings')
 cmd('gui','scale','32');assert(positionFile:match('\t32\n$'))
 screenW,screenH=640,480;tick(12);onScreen()
-check('[Minimize]');check('GUI size: 32 pt');assert(find('[Minimize]').fontSize<32)
+check('Minimize');check('GUI size: 32 pt');assert(find('Minimize').fontSize<32)
 screenW,screenH=1024,360;tick(12);onScreen()
 local function scrollTo(label)
     for i=1,30 do
@@ -188,12 +240,24 @@ local function scrollTo(label)
     error('Could not reach '..label)
 end
 scrollTo('Hide panel')
-assert(emit('mouse',10,find('[Minimize]').x+5,find('[Minimize]').y+5,120,false))
+assert(emit('mouse',10,find('Minimize').x+5,find('Minimize').y+5,120,false))
 scrollTo('Hide panel')
 click('Marks');scrollTo('New mark');click('New mark')
-scrollTo(' Cancel ');click(' Cancel ')
-cmd('gui','size','reset');onScreen();assert(find('[Minimize]').fontSize==18)
+scrollTo(' Cancel');click(' Cancel')
+cmd('gui','size','reset');onScreen();assert(find('Minimize').fontSize==18)
 screenW,screenH=1024,768;tick(12);onScreen()
+-- Move to the far screen edge, zoom in and out. The temporary viewport
+-- clamp must never be written into the user's drag preference.
+local handle=assert(find('PlayerNav'))
+assert(emit('mouse',1,handle.x+2,handle.y+2,0,false))
+assert(emit('mouse',0,screenW-2,screenH-2,0,false))
+assert(emit('mouse',2,screenW-2,screenH-2,0,false))
+local edgeAnchor=positionFile:match('^(.-)\t%d+\n$')
+onScreen()
+cmd('gui','size','32');onScreen()
+cmd('gui','size','18');onScreen()
+assert(positionFile:match('^(.-)\t%d+\n$')==edgeAnchor)
+cmd('gui','reset');assert(positionFile=='24\t150\t18\n');onScreen()
 -- Reload GUI using the real factory and the mock preference file.
 cmd('gui','size','24');assert(positionFile:match('\t24\n$'))
 emit('unload')
@@ -202,5 +266,6 @@ local reopened=guiFactory({version='test',state=function()return {} end,marks=fu
 assert(find('[PN]').fontSize==24)
 reopened.destroy()
 for _,w in ipairs(all) do assert(w.destroyed and not w.shown) end
+assert(next(rects)==nil,'Primitive leak')
 io.open=open
 print('GUI tabs, mark editing, route/visit, exact route-exit trace, font scaling, responsive scrolling, persistence, keyboard focus, drag and unload OK')

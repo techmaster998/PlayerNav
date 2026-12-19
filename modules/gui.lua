@@ -1,14 +1,18 @@
--- Windower text-based panel for PlayerNav. UI state is separate from navigation.
+-- PlayerNav overlay: fixed pixel rectangles, a pooled text renderer and independent input state.
 return function(api,clock,path)
     local texts=require('texts')
     local Editor=assert(loadfile(windower.addon_path..'modules/name_editor.lua'))()
     local widgets,groups={},{}
-    local x,y=24,150
+    local prim=windower.prim
+    local rectangles=prim and prim.create and prim.set_size and prim.set_color and prim.set_position and prim.set_visibility and prim.delete
+    local anchorX,anchorY=24,150
+    local x,y=anchorX,anchorY
     local expanded,hidden=false,false
     local tab,page,selected='Marks',1,nil
     local press,nextTick,signature=nil,0,nil
     local modal,notice,captured=nil,nil,{}
     local width,height=80,22
+    local pad,rowHeight,gridWidth,rowsAvailable=4,32,550,20
     local cols,perPage=46,6
     local defaultSize,minSize,maxSize=18,10,32
     local requestedSize,fontSize=defaultSize,defaultSize
@@ -26,12 +30,12 @@ return function(api,clock,path)
         local px,py,ps=line:match('^(%-?%d+)\t(%-?%d+)\t(%d+)$')
         if not px then px,py=line:match('^(%-?%d+)\t(%-?%d+)$') end
         px,py,ps=tonumber(px),tonumber(py),tonumber(ps)
-        if px and py and math.abs(px)<10000 and math.abs(py)<10000 then x,y=px,py end
+        if px and py and math.abs(px)<10000 and math.abs(py)<10000 then anchorX,anchorY=px,py;x,y=px,py end
         if ps and ps>=minSize and ps<=maxSize then requestedSize=ps;fontSize=ps end
     end
     local function savePosition()
         local f=io.open(path,'w')
-        if f then f:write(('%d\t%d\t%d\n'):format(math.floor(x),math.floor(y),requestedSize));f:close() end
+        if f then f:write(('%d\t%d\t%d\n'):format(math.floor(anchorX),math.floor(anchorY),requestedSize));f:close() end
     end
     local function changeSize(n)
         requestedSize=math.max(minSize,math.min(maxSize,n))
@@ -44,25 +48,66 @@ return function(api,clock,path)
         if #s>n then s=s:sub(1,n-3)..'...' end
         return s..string.rep(' ',n-#s)
     end
+    local lastSW,lastSH=1024,768
     local function screen()
         local s=windower.get_windower_settings and windower.get_windower_settings() or {}
-        return tonumber(s.ui_x_res) or 1024,tonumber(s.ui_y_res) or 768
+        local sw,sh=tonumber(s.ui_x_res),tonumber(s.ui_y_res)
+        -- During reloads or zoning the client can briefly report no usable
+        -- UI resolution. Keep the last viewport instead of jumping to 0,0.
+        if sw and sh and sw>=320 and sh>=240 then lastSW,lastSH=sw,sh end
+        return lastSW,lastSH
     end
-    local function position()
+    local function metrics(sw,sh)
+        -- A single grid controls text placement, rectangle bounds and mouse
+        -- hit testing. Never read text extents (which can be stale just after
+        -- changing the font, particularly before the next rendered frame).
+        local n=requestedSize
+        while true do
+            pad=math.max(3,math.floor(n/5))
+            gridWidth=math.ceil(cols*n*.73)+pad*2+8
+            rowHeight=math.ceil(n*1.4)+pad*2
+            if n<=8 or (gridWidth<=sw-8 and rowHeight*4<=sh-8) then break end
+            n=n-1
+        end
+        fontSize=n
+        rowsAvailable=math.max(1,math.floor((sh-8)/rowHeight))
+    end
+    local function place(r)
+        local rx,ry=x+r.dx,y+r.dy
+        if r.x==rx and r.y==ry and r.textPad==pad then return end
+        r.x,r.y,r.textPad=rx,ry,pad
+        if r.prim then prim.set_position(r.prim,rx,ry) end
+        r.t:pos(rx+pad,ry+pad)
+    end
+    local function position(dragX,dragY)
         local sw,sh=screen()
-        x=math.max(4,math.min(x,sw-width-4))
-        y=math.max(4,math.min(y,sh-height-4))
-        for _,r in ipairs(widgets) do if r.active then r.t:pos(x+r.dx,y+r.dy) end end
+        x=math.max(4,math.min(dragX or anchorX,sw-width-4))
+        y=math.max(4,math.min(dragY or anchorY,sh-height-4))
+        -- Only a real drag updates the saved anchor; temporary clamps while
+        -- opening, zooming or switching tabs do not corrupt the preference.
+        if dragX then anchorX,anchorY=x,y end
+        for _,r in ipairs(widgets) do if r.active then place(r) end end
     end
     local function allocate(i)
         if widgets[i] then return widgets[i] end
-        local t=texts.new(' ',{pos={x=x,y=y},text={font='Consolas',size=fontSize,red=224,green=233,blue=243},
-            bg={visible=true,alpha=235,red=22,green=34,blue=48},flags={draggable=false},padding=math.max(3,math.floor(fontSize/5))})
-        local r={t=t};widgets[i]=r
+        local r={}
+        widgets[i]=r
+        if rectangles then
+            r.prim='PlayerNav_gui_cell_'..i
+            prim.create(r.prim)
+            prim.set_visibility(r.prim,false)
+        end
+        r.t=texts.new(' ',{pos={x=0,y=0},text={font='Consolas',size=fontSize,red=224,green=233,blue=243},
+            bg={visible=not rectangles,alpha=245,red=22,green=34,blue=48},flags={draggable=false},
+            padding=0})
+        r.t:hide()
+        r.fontSize=fontSize
         return r
     end
     local function item(label,n,style,id,action)
-        return {label=fit(label,n),style=style,id=id,action=action}
+        -- Retain internal spacing (mark columns), discard padding after the
+        -- final glyph. Cell width belongs to the layout, not to the label.
+        return {label=fit(label,n):gsub(' +$',''),units=n,style=style,id=id,action=action}
     end
     local function line(label,style,id,action)
         groups[#groups+1]={item(label,expanded and cols or #clean(label),style or 'normal',id,action)}
@@ -70,95 +115,97 @@ return function(api,clock,path)
     local function cells(...)
         groups[#groups+1]={...}
     end
-    local function redraw()
-        -- Measure real Windower text extents at the requested font size.
-        -- Keep the title/tabs accessible, even on small game resolutions.
-        local sw,sh=screen()
-        local used=0
-        local function measure(group)
-            local row={items={},w=0,h=0}
-            for _,spec in ipairs(group) do
-                used=used+1
-                local r=allocate(used)
-                r.id,r.action=spec.id,spec.action
-                if r.fontSize~=fontSize then
-                    r.t:size(fontSize);r.t:pad(math.max(3,math.floor(fontSize/5)))
-                    r.fontSize=fontSize
-                end
-                if r.label~=spec.label then r.t:text(spec.label);r.label=spec.label end
-                if r.style~=spec.style then
-                    local c=colors[spec.style]
-                    r.t:color(c[1],c[2],c[3]);r.t:bg_color(c[4],c[5],c[6]);r.style=spec.style
-                end
-                r.t:show()
-                local w,h=r.t:extents()
-                if type(w)~='number' or w<=0 then w=#spec.label*fontSize*.8+6 end
-                if type(h)~='number' or h<=0 then h=fontSize*1.6+6 end
-                row.items[#row.items+1]={widget=r,dx=row.w}
-                row.w=row.w+w+2;row.h=math.max(row.h,h)
-            end
-            row.w=math.max(0,row.w-2)
-            return row
+    local function hideWidget(r)
+        if r.active then
+            r.active=false
+            if r.prim then prim.set_visibility(r.prim,false) end
+            r.t:hide()
         end
-        local rows,totalHeight,maxWidth
-        fontSize=requestedSize
-        repeat
-            used=0;rows={};totalHeight,maxWidth=0,0
-            for _,group in ipairs(groups) do
-                local row=measure(group)
-                rows[#rows+1]=row
-                totalHeight=totalHeight+row.h+2;maxWidth=math.max(maxWidth,row.w)
-            end
-            if maxWidth<=sw-8 or fontSize<=minSize then break end
-            fontSize=math.max(minSize,math.min(fontSize-1,math.floor(fontSize*(sw-8)/maxWidth)))
-        until false
+    end
+    local function hit(r,mx,my)
+        return r and r.active and mx>=r.x and mx<r.x+r.w and my>=r.y and my<r.y+r.h
+    end
+    local function redraw()
+        -- Compute the entire visible layout first, then update pooled objects
+        -- in place. No show/hide/measure cycle every time a status changes.
         local fixed=expanded and (modal and 1 or 2) or 1
         local visible={}
-        if #rows>fixed and totalHeight>sh-8 then
-            local fixedHeight=0
-            for i=1,fixed do visible[#visible+1]=rows[i];fixedHeight=fixedHeight+rows[i].h+2 end
-            scrollCount=#rows-fixed
-            scrollOffset=math.max(1,math.min(scrollOffset,scrollCount))
+        if #groups>fixed and #groups>rowsAvailable then
+            for i=1,fixed do visible[#visible+1]=groups[i] end
+            scrollCount=#groups-fixed
+            local capacity=math.max(1,rowsAvailable-fixed-1)
+            local maxOffset=math.max(1,scrollCount-capacity+1)
+            scrollOffset=math.max(1,math.min(scrollOffset,maxOffset))
+            scrollLast=math.min(scrollCount,scrollOffset+capacity-1)
+            for i=scrollOffset,scrollLast do visible[#visible+1]=groups[fixed+i] end
             local function footerItem(label,n,id,action,enabled)
                 return item(label,n,enabled and 'action' or 'muted',enabled and id or nil,enabled and action or nil)
             end
-            -- Measure a footer before reserving space for the visible body.
-            local footerIndex=used
-            local footer=measure({item('  Up  ',12,'muted'),item(' ',18,'muted'),item(' Down  ',12,'muted')})
-            local available=math.max(1,sh-8-fixedHeight-footer.h-2)
-            local usedHeight=0
-            scrollLast=scrollOffset-1
-            for i=scrollOffset,scrollCount do
-                local row=rows[fixed+i]
-                if usedHeight+row.h+2>available and scrollLast>=scrollOffset then break end
-                visible[#visible+1]=row
-                usedHeight=usedHeight+row.h+2;scrollLast=i
-            end
-            -- Keep body navigation on screen. Scrolling is separate from
-            -- the named-mark page controls.
-            local stride=math.max(1,scrollLast-scrollOffset)
-            used=footerIndex
-            footer=measure({
+            local stride=math.max(1,capacity-1)
+            visible[#visible+1]={
                 footerItem(' ^ Up ',12,'scroll-up',function()scrollOffset=math.max(1,scrollOffset-stride)end,scrollOffset>1),
                 item((' %d-%d / %d '):format(scrollOffset,scrollLast,scrollCount),18,'muted'),
-                footerItem(' Down v ',12,'scroll-down',function()scrollOffset=math.min(scrollCount,scrollOffset+stride)end,scrollLast<scrollCount)
-            })
-            visible[#visible+1]=footer
+                footerItem(' Down v ',12,'scroll-down',function()scrollOffset=math.min(maxOffset,scrollOffset+stride)end,scrollLast<scrollCount)
+            }
         else
-            visible=rows;scrollOffset=1;scrollLast=0;scrollCount=0
+            visible=groups;scrollOffset=1;scrollLast=0;scrollCount=0
         end
-        for _,r in ipairs(widgets) do r.active=false;r.t:hide() end
-        local dy=0
-        maxWidth=0
-        for _,row in ipairs(visible) do
-            for _,cell in ipairs(row.items) do
-                local r=cell.widget
-                r.active=true;r.dx=cell.dx;r.dy=dy;r.t:show()
+        if #visible==0 then
+            for _,r in ipairs(widgets) do hideWidget(r) end
+            return
+        end
+        width=expanded and gridWidth or math.ceil(visible[1][1].units*fontSize*.73)+pad*2+8
+        height=#visible*rowHeight
+        local used=0
+        for row,group in ipairs(visible) do
+            local total=0
+            for _,spec in ipairs(group) do total=total+spec.units end
+            local units,dx=0,0
+            for i,spec in ipairs(group) do
+                used=used+1
+                local r=allocate(used)
+                units=units+spec.units
+                local right=math.floor(width*units/total)
+                local w=right-dx
+                local h=rowHeight
+                local dy=(row-1)*rowHeight
+                -- A pressed control cannot become a different control during
+                -- asynchronous status updates or a viewport change.
+                if press and press.row==r and
+                    (r.id~=spec.id or r.dx~=dx or r.dy~=dy or r.w~=w or r.h~=h) then press.invalid=true end
+                r.id,r.action,r.dx,r.dy=spec.id,spec.action,dx,dy
+                if r.w~=w or r.h~=h then
+                    if r.prim then prim.set_size(r.prim,w-(i<#group and 1 or 0),h-1) end
+                    r.w,r.h=w,h
+                end
+                if r.fontSize~=fontSize then r.t:size(fontSize);r.fontSize=fontSize end
+                if r.label~=spec.label then r.t:text(spec.label);r.label=spec.label end
+                if r.style~=spec.style then
+                    local c=colors[spec.style]
+                    r.t:color(c[1],c[2],c[3])
+                    if r.prim then prim.set_color(r.prim,245,c[4],c[5],c[6])
+                    else r.t:bg_color(c[4],c[5],c[6]) end
+                    r.style=spec.style
+                end
+                dx=right
+                r.showPending=not r.active
+                r.active=true
             end
-            dy=dy+row.h+2;maxWidth=math.max(maxWidth,row.w)
         end
-        width,height=maxWidth,math.max(1,dy-2)
+        for i=used+1,#widgets do
+            local r=widgets[i]
+            if press and press.row==r then press.invalid=true end
+            hideWidget(r)
+        end
         position()
+        for i=1,used do
+            local r=widgets[i]
+            if r.showPending then
+                if r.prim then prim.set_visibility(r.prim,true) end
+                r.t:show()
+                r.showPending=false
+            end
+        end
     end
     local function run(cmd,arg)
         -- Invoke the existing command handler directly. Mark names never
@@ -291,9 +338,10 @@ return function(api,clock,path)
             line(state.busy and ' [PN *] ' or ' [PN] ','title','title')
             return
         end
-        cells(item('PlayerNav '..api.version..' [Minimize]',36,'title','title'),
-            button(' - ',5,'size-down',function()changeSize(requestedSize-2)end,requestedSize>minSize),
-            button(' + ',5,'size-up',function()changeSize(requestedSize+2)end,requestedSize<maxSize))
+        cells(item('PlayerNav '..api.version,26,'title','drag'),
+            button(' Minimize ',12,'minimize',function()cancelEdit();expanded=false end,true),
+            button(' - ',4,'size-down',function()changeSize(requestedSize-2)end,requestedSize>minSize),
+            button(' + ',4,'size-up',function()changeSize(requestedSize+2)end,requestedSize<maxSize))
         if modal then return modalView() end
         local tabs={}
         for _,name in ipairs({'Marks','Travel','Journey','Settings'}) do
@@ -332,7 +380,7 @@ return function(api,clock,path)
             cells(button(' Enable logging ',22,'log-on',run('log','on'),not state.busy and not state.logging),
                 button(' Disable logging ',22,'log-off',run('log','off'),not state.busy and state.logging))
             if state.busy then line('Finish the journey before changing logging.','muted') end
-            line('Drag the title bar to move this panel.','muted')
+            line('Drag the PlayerNav title to move the panel.','muted')
             line('[ Hide panel ]','action','hide',function()hidden=true;expanded=false end)
             line('Reopen with //pn gui','muted')
         end
@@ -350,15 +398,8 @@ return function(api,clock,path)
             end
         end
         local marks=expanded and tab=='Marks' and api.marks() or {}
-        local _,sh=screen()
-        local newPerPage=math.max(1,math.min(6,math.floor((sh-8)/(requestedSize*1.6+8))-12))
-        if newPerPage~=perPage then
-            local anchor=(page-1)*perPage+1
-            perPage=newPerPage;page=math.ceil(anchor/perPage)
-            if selected then for i,m in ipairs(marks) do
-                if m.name:lower()==selected then page=math.ceil(i/perPage);break end
-            end end
-        end
+        local sw,sh=screen()
+        metrics(sw,sh)
         build(state,marks)
         local sig={tostring(expanded),tab,tostring(page),selected or '',tostring(requestedSize),tostring(scrollOffset)}
         for _,group in ipairs(groups) do
@@ -366,7 +407,7 @@ return function(api,clock,path)
                 sig[#sig+1]=spec.label;sig[#sig+1]=spec.style;sig[#sig+1]=spec.id or ''
             end
         end
-        local sw,sh=screen();sig[#sig+1]=sw;sig[#sig+1]=sh
+        sig[#sig+1]=sw;sig[#sig+1]=sh
         sig=table.concat(sig,'\n')
         if force or sig~=signature then signature=sig;redraw() end
     end
@@ -381,34 +422,40 @@ return function(api,clock,path)
         cancelEdit();expanded=false;press=nil;refresh(true)
     end
     local function mouse(kind,mx,my,delta,blocked)
+        if windower.has_focus and not windower.has_focus() then
+            if press and press.moved then savePosition() end
+            press=nil;return
+        end
         if kind==2 and press then
             local p=press;press=nil
             if p.moved then savePosition();return true end
-            if blocked or not p.row.active or p.row.id~=p.id or not p.row.t:hover(mx,my) then return true end
+            if p.invalid or blocked or not hit(p.row,mx,my) or p.row.id~=p.id
+                or p.row.x~=p.rx or p.row.y~=p.ry then return true end
             if p.id=='title' then toggle()
             elseif p.row.action then p.row.action();refresh(true) end
             return true
         end
-        if kind==0 and press and press.id=='title' then
+        if kind==0 and press and (press.id=='drag' or press.id=='title') then
+            if blocked or press.invalid then press=nil;return end
             if math.abs(mx-press.mx)+math.abs(my-press.my)>4 then press.moved=true end
-            if press.moved then x,y=mx-press.dx,my-press.dy;position() end
+            if press.moved then position(mx-press.dx,my-press.dy) end
             return true
         end
         if kind==10 and not hidden and expanded and not blocked and scrollCount>0 and
-            mx>=x and mx<=x+width and my>=y and my<=y+height then
+            mx>=x and mx<x+width and my>=y and my<y+height then
             if delta and delta>0 then scrollOffset=math.max(1,scrollOffset-2)
             elseif delta and delta<0 and scrollLast<scrollCount then scrollOffset=math.min(scrollCount,scrollOffset+2) end
             refresh(true);return true
         end
         if kind~=1 or hidden or blocked then return end
         for _,r in ipairs(widgets) do
-            if r.active and r.t:hover(mx,my) then
-                -- Block clicks on the panel itself, including disabled actions.
-                press={row=r,id=r.id,mx=mx,my=my,dx=mx-x,dy=my-y}
+            if hit(r,mx,my) then
+                -- Use the pixel rectangle for the entire button, including
+                -- its padding and blank area. Text objects never handle input.
+                press={row=r,id=r.id,mx=mx,my=my,dx=mx-x,dy=my-y,rx=r.x,ry=r.y}
                 return true
             end
         end
-        -- Clicking outside an edit dialog releases focus immediately.
         if modal then cancelEdit();refresh(true) end
     end
     local function keyboard(dik,pressed,flags,blocked)
@@ -451,16 +498,29 @@ return function(api,clock,path)
         return ('PlayerNav GUI size: %d pt%s.'):format(requestedSize,
             fontSize<requestedSize and (' (fitted to '..fontSize..' pt for the window)') or '')
     end
+    function M.reset()
+        anchorX,anchorY=24,150
+        changeSize(defaultSize)
+        open()
+        return 'PlayerNav GUI position and size reset.'
+    end
     function M.cancelEditor()
         if modal then cancelEdit();refresh(true) end
     end
     function M.tick()
+        if press and windower.has_focus and not windower.has_focus() then
+            if press.moved then savePosition() end
+            press=nil
+        end
         local now=clock()
         if now>=nextTick then nextTick=now+.5;refresh(false) end
     end
     function M.destroy()
         cancelEdit();press=nil;hidden=true;captured={}
-        for _,r in ipairs(widgets) do r.t:destroy() end
+        for _,r in ipairs(widgets) do
+            if r.prim then pcall(prim.delete,r.prim) end
+            if r.t then pcall(r.t.destroy,r.t) end
+        end
         widgets={}
     end
     local ok,err=pcall(refresh,true)
