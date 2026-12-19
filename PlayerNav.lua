@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.7.7-test.1'
+_addon.version = '0.7.7-test.2'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -1150,39 +1150,85 @@ end
 local function describe(m)
     return string.format('Zone %d | X %.2f Y %.2f Z %.2f',zone(),m.x,m.y,m.z)
 end
+-- Outside the Tomb, follow observed positions in reverse. Never guess a
+-- shortcut from the mark's bearing: even adjacent positions can straddle a wall.
+local trailClock=0
+local function record_step(m)
+    if not m or not mark or mark.gap or zone()~=mark.zone then return end
+    local points=mark.points
+    local n=#points
+    local prev=points[n]
+    local diff=distance(prev.x,prev.y,m.x,m.y)
+    local dz=math.abs(prev.z-m.z)
+    if diff>3 or dz>1.25 or n>=600 then
+        mark.gap=true
+        say('Trail interrupted or full. Set a new mark before returning.')
+        return
+    end
+    if diff<.45 and dz<.3 then return end
+    -- Remove only immediately retraced steps, never jump across the route.
+    local back=points[n-1]
+    if back and distance(m.x,m.y,back.x,back.y)<.32 and math.abs(m.z-back.z)<.4 then
+        points[n]=nil
+    else
+        points[n+1]={x=m.x,y=m.y,z=m.z}
+    end
+end
 local function return_tick(now)
-    if zone()~=mark.zone then mark=nil; return finish('Zone changed; mark cleared.') end
+    if not mark or zone()~=mark.zone then mark=nil; return finish('Zone changed; mark cleared.') end
     local m=position()
     if not m then return finish('Stopped: movement state or position unavailable.') end
     local d=distance(m.x,m.y,mark.x,mark.y)
     local dz=math.abs(m.z-mark.z)
-    if d<=1.6 and dz<1.5 then
+    if now-S.start>=120 then return finish('Return timed out.') end
+    if mark.zone==190 then
+        if d<=1.6 and dz<1.5 then return finish(string.format('Reached mark (%.2f horizontal, %.2f vertical, %.1fs).',d,dz,now-S.start)) end
+        return geo_tick(m,mark,now)
+    end
+    local points=mark.points
+    local n=#points
+    local goal=points[n]
+    local delta=distance(m.x,m.y,goal.x,goal.y)
+    while n>1 and delta<=.54 and math.abs(m.z-goal.z)<.75 do
+        points[n]=nil
+        n=n-1
+        goal=points[n]
+        delta=distance(m.x,m.y,goal.x,goal.y)
+        S.best=nil
+    end
+    if n==1 and d<=.65 and dz<.75 then
         return finish(string.format('Reached mark (%.2f horizontal, %.2f vertical, %.1fs).',d,dz,now-S.start))
     end
-    if now-S.start>=120 then return finish('Return timed out.') end
-    if mark.zone==190 then return geo_tick(m,mark,now) end
-    if dz>=1.5 or d>30 then return finish('Direct return requires level ground within 30 yalms.') end
-    if not S.best or d<S.best-.4 then S.best=d; S.progressAt=now end
-    if now-S.progressAt>=2 then return finish('No progress for 2s; stopped. Clear the path and retry.') end
+    if delta>3.5 or math.abs(m.z-goal.z)>1.5 or delta<.01 then
+        return finish('Off recorded trail. Stopped before an unverified step.')
+    end
+    if not S.best or delta<S.best-.12 then S.best=delta; S.progressAt=now end
+    if now-S.progressAt>=2 then return finish('No progress for 2s; stopped. Check for a blocked or one-way step.') end
     running=true
-    windower.ffxi.run(mark.x-m.x,mark.y-m.y)
+    windower.ffxi.run(goal.x-m.x,goal.y-m.y)
 end
 local function waypoint(cmd)
     local m,z=position(),zone()
     if cmd=='status' then
         if not mark or z~=mark.zone then return end
         local remaining=m and string.format(' | %.2f yalms away',distance(m.x,m.y,mark.x,mark.y)) or ''
+        if z~=190 then remaining=remaining..(mark.gap and ' | trail interrupted' or ' | trail points: '..#mark.points) end
         return say((S and S.phase=='return' and 'Returning | ' or 'Mark | ')..describe(mark)..remaining)
     end
     if not m or not z or z==0 then return say('Wait for normal movement and a valid position.') end
     if S then return say('Use //pn stop before changing the mark or restarting.') end
     if cmd=='mark' then
-        mark={x=m.x,y=m.y,z=m.z,zone=z}
+        mark={x=m.x,y=m.y,z=m.z,zone=z,points={{x=m.x,y=m.y,z=m.z}}}
         return say('Marked '..describe(mark))
     elseif cmd=='return' then
         if not mark or z~=mark.zone then return say('Use //pn mark in this zone first.') end
+        if z~=190 then
+            if distance(m.x,m.y,mark.x,mark.y)>30 then return say('Start within 30 yalms of the mark.') end
+            record_step(m)
+            if mark.gap then return say('No continuous trail. Set a new mark and walk the route again.') end
+        end
         S={phase='return',zone=z,name='Waypoint',start=clock()}
-        return say((z==190 and 'Tomb grid' or 'Straight line')..' return. //pn stop cancels.')
+        return say((z==190 and 'Tomb grid' or 'Recorded trail')..' return. //pn stop cancels.')
     end
 end
 
@@ -1227,7 +1273,19 @@ windower.register_event('addon command',function(cmd,name)
 end)
 windower.register_event('prerender',function()
     quiet.tick()
-    if clock()-last<0.2 then return end; last=clock()
+    -- Sample only local waypoint tests at higher frequency. Preserve the
+    -- existing 200 ms player search and Tomb planner cadence.
+    local now=clock()
+    if mark and mark.zone~=190 and now-trailClock>=.055 then
+        trailClock=now
+        if S and S.phase=='return' then
+            local ok,err=pcall(return_tick,now)
+            if not ok then finish('Return stopped: '..tostring(err)) end
+            return
+        elseif not S then record_step(position()) end
+    end
+    if S and S.phase=='return' and S.zone~=190 then return end
+    if now-last<0.2 then return end; last=now
     local here=windower.ffxi.get_mob_by_target('me')
     local z=zone()
     if checkpoint and z and checkpoint.zone~=z then checkpoint=nil end

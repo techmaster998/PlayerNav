@@ -56,9 +56,13 @@ terminate a running PowerShell process. Do not start a second job while one runs
 
 In a flat open area, use `//pn mark`, walk 10-15 yalms, then `//pn return`.
 Use `//pn stop` to cancel. The mark lasts until zoning, logout or unloading.
-Outside zone 190, returns are straight-line only, limited to 30 yalms with
-no wall or ledge detection. In zone 190, use mapped floors only. No entrance
+Outside zone 190, walk a reversible path around a corner or along a ramp.
+Start the return within 30 horizontal yalms of the mark. The addon retraces
+observed steps in reverse and stops on a gap, a full trail (600 points), or a
+stall. It cannot identify one-way drops or discover a new route around blockers.
+Use `//pn status` to check the trail. Local arrival tolerances are 0.65 horizontal
+and under 0.75 vertical yalms. In zone 190, use mapped floors only. No entrance
 interaction, player lookup, protection spells or farm handoff is requested.
-Arrival tolerances are 1.6 horizontal and under 1.5 vertical yalms.
+Tomb arrival tolerances are 1.6 horizontal and under 1.5 vertical yalms.
 Run `lua tests/waypoints.lua` and `lua tests/updater.lua` from the repo root
 for mocked regression tests. Neither test runs PowerShell or requires FFXI.
