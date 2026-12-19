@@ -1,7 +1,7 @@
 -- Plan a whole journey against compact per-zone gate connectivity summaries.
 -- Load only zones on candidate paths; discard future-zone geometry before
 -- continuing. The live follower still validates every actual crossing.
-return function(exits,nav,has,load,notice,pause)
+return function(exits,nav,has,load,notice,pause,meshfile)
     local graph=exits.graph()
     local incoming={}
     for _,row in pairs(graph) do
@@ -48,6 +48,19 @@ return function(exits,nav,has,load,notice,pause)
             local bytes=cf:read('*a');cf:close()
             prefer=fingerprint(bytes)==catalogHash
         end
+    end
+    local checked={}
+    local function indexed(z,prev,e)
+        if not prefer or not meshfile or not prev or not preferred[z..':'..prev.key..':'..e.key] then return false end
+        if checked[z]==nil then
+            local path=meshfile(z)
+            local file=path and io.open(path,'rb')
+            if file then
+                local bytes=file:read('*a');file:close()
+                checked[z]=fingerprint(bytes)==hashes[z]
+            else checked[z]=false end
+        end
+        return checked[z]
     end
     local function overlap(a,b)
         for r in pairs(a or {}) do if b and b[r] then return true end end
@@ -134,10 +147,14 @@ return function(exits,nav,has,load,notice,pause)
                 for i=#trip,1,-1 do
                     local e=trip[i]
                     local prev=trip[i-1]
-                    local s=summary(e.from,start,goal,origin,dest)
-                    local entry=prev and s.entry[prev.key] or (not prev and s.origin)
-                    if not overlap(entry,s.exit[e.key]) then
-                        deny(prev or {key='origin'},e);ok=false;break
+                    if e.from~=start and e.from~=goal and indexed(e.from,prev,e) then
+                        notice('WORLD_INDEX',('Using indexed connectivity in zone %d.'):format(e.from))
+                    else
+                        local s=summary(e.from,start,goal,origin,dest)
+                        local entry=prev and s.entry[prev.key] or (not prev and s.origin)
+                        if not overlap(entry,s.exit[e.key]) then
+                            deny(prev or {key='origin'},e);ok=false;break
+                        end
                     end
                     pause()
                 end
