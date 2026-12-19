@@ -77,6 +77,7 @@ do
     local function fixture(g,opts)
         opts=opts or {}
         local rows={"PNWORLD2","catalog\t"..(opts.catalog or fingerprint)}
+        if opts.extended then rows[#rows+1]="extended\t"..opts.extended end
         for z,h in pairs(opts.hashes or {}) do rows[#rows+1]="mesh\t"..z.."\t"..h end
         for _,v in ipairs(opts.rows or {}) do rows[#rows+1]=v end
         local loads,reads,events={},{},{}
@@ -145,6 +146,22 @@ do
             rows={"2\tc1\tc2","3\tc2\tc3","height\t2\tc2\texit\t2"}})
         trip=assert(planner.plan(1,4,p(0,1)))
         assert(trip[2].a.z==1 and loads[2]==1 and not loads[3] and reads[3]==1)
+        -- Existing PNWorld2 indexes do not certify supplemental gates, but
+        -- remain authoritative for the unchanged legacy-only gate pairs.
+        local extra=edge("c3",2,3,1,1,0,1);extra.extended=true
+        g=graph(edge("c1",1,2,1,1,0,1),extra)
+        planner,loads=fixture(g,{hashes={[1]=fingerprint,[2]=fingerprint}})
+        trip=assert(planner.plan(1,3,p(0,1)))
+        assert(loads[2]==1 and trip[2].extended,"Old index suppressed new gate")
+        planner,loads=fixture(g,{hashes={[1]=fingerprint,[2]=fingerprint},extended=fingerprint,
+            rows={"2\tc1\tc3"}})
+        trip=assert(planner.plan(1,3,p(0,1)))
+        assert(not loads[2] and trip[2].extended,"Supplemental audit not used")
+        planner,loads=fixture(g,{hashes={[1]=fingerprint,[2]=fingerprint},extended=0})
+        assert(planner.plan(1,3,p(0,1)) and loads[2]==1,"Stale supplemental catalog blocked a live check")
+        planner,loads=fixture(g,{hashes={[1]=fingerprint,[2]=fingerprint},extended=fingerprint})
+        assert(not planner.plan(1,3,p(0,1)) and not loads[2],"Matching supplemental audit rejection ignored")
+        g=graph(edge("c1",1,2,1,1,0,1),edge("c2",2,3,1,1,0,1))
         -- Invalid catalog disables the index, including its height data.
         planner,loads,reads=fixture(g,{catalog=0,hashes={[1]=fingerprint,[2]=fingerprint}})
         assert(planner.plan(1,3,p(0,1)) and loads[2]==1 and not reads[2])
@@ -168,4 +185,33 @@ do
     local ok,err=pcall(run)
     io.open=original
     assert(ok,err)
+end
+
+-- Regression for the actual catalog omission: the ordinary Jeuno-San
+-- d'Oria route requires the reciprocal Jugner/La Theine zone line.
+do
+    local all=C.graph()
+    local base=dofile('modules/zone_lines.lua')
+    local ext=dofile('modules/zone_lines_extended.lua')
+    assert(#ext==28)
+    local seen={}
+    for i,row in ipairs(base) do
+        for _,e in ipairs(all[row[1]][row[2]]) do
+            if e.key=='c'..i then seen[i]=true;assert(not e.extended) end
+        end
+        assert(seen[i],'Base catalog key changed: '..i)
+    end
+    for i,row in ipairs(ext) do
+        local added
+        for _,e in ipairs(all[row[1]][row[2]]) do
+            if e.key=='c'..(#base+i) then added=e;break end
+        end
+        assert(added and added.extended and type(added.arrival.z)=='number',"Supplemental reciprocal gate missing")
+        assert(C.walk_time(added)>=6 and C.walk_time(added)<=14)
+    end
+    local installed={[243]=true,[244]=true,[105]=true,[104]=true,[102]=true,[100]=true,[230]=true,[231]=true}
+    local route=assert(C.route(243,231,function(z)return installed[z]end,{x=44,y=-69,z=10}))
+    assert(#route==6 and route[4].from==104 and route[4].to==102 and route[4].extended)
+    assert(C.walk_time(route[4])>6)
+    print("Legacy IDs preserved; supplemental reciprocal Jugner-La Theine route restored")
 end

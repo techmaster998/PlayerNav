@@ -44,22 +44,29 @@ function C.save(s,z,now)
     return ('Learned walking exit %d -> %d (%.1f yalms).'):format(s.zone,z,d)
 end
 -- Local training overrides a catalog pair. Keep parallel catalog exits separate.
-local catalog
+local catalog,extended
 function C.graph()
-    if not catalog then catalog=assert(loadfile(windower.addon_path..'modules/zone_lines.lua'))() end
+    if not catalog then
+        catalog=assert(loadfile(windower.addon_path..'modules/zone_lines.lua'))()
+        local loader=loadfile(windower.addon_path..'modules/zone_lines_extended.lua')
+        extended=loader and loader() or {}
+    end
     local edges,landing={},{}
     local function key(from,to,x,y)
         return ('%d:%d:%.3f:%.3f'):format(from,to,x,y)
     end
     for _,v in ipairs(catalog) do landing[key(v[1],v[2],v[3],v[4])]=v[5] end
-    for i,v in ipairs(catalog) do
+    for _,v in ipairs(extended) do landing[key(v[1],v[2],v[3],v[4])]=v[5] end
+    local function add(i,v,isExtended)
         local row=edges[v[1]] or {}
         edges[v[1]]=row
         local list=row[v[2]] or {}
         row[v[2]]=list
-        list[#list+1]={from=v[1],to=v[2],key='c'..i,auto=true,a={x=v[3],y=v[4],z=v[5]},
+        list[#list+1]={from=v[1],to=v[2],key='c'..i,auto=true,extended=isExtended,a={x=v[3],y=v[4],z=v[5]},
             b={x=v[6],y=v[7],z=v[5]},arrival={x=v[8],y=v[9],z=landing[key(v[2],v[1],v[8],v[9])]}}
     end
+    for i,v in ipairs(catalog) do add(i,v) end
+    for i,v in ipairs(extended) do add(#catalog+i,v,true) end
     local original={}
     for from,row in pairs(edges) do
         original[from]={}
@@ -100,7 +107,7 @@ function C.graph()
 end
 
 local function clone(e)
-    return {from=e.from,to=e.to,key=e.key,auto=e.auto,a=copy(e.a),b=copy(e.b),
+    return {from=e.from,to=e.to,key=e.key,auto=e.auto,extended=e.extended,a=copy(e.a),b=copy(e.b),
         arrival=e.arrival and copy(e.arrival)}
 end
 
@@ -197,6 +204,12 @@ function C.bind(nav,g,start,e,pause)
     end
     e.a.z=a.z;e.b.z=h;e.heights=heights
     return true
+end
+-- Longer catalog gates still use bounded, progress-checked crossing mode.
+-- The training limit remains unchanged for recorded local gates.
+function C.walk_time(e)
+    if not e.extended then return 6 end
+    return math.min(14,math.max(6,dist(e.a,e.b)/3+2))
 end
 function C.steer(e,m)
     local a,b=e.a,e.b

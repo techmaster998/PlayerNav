@@ -56,7 +56,10 @@ delegates the zone portion of a return to AutoAttack.
 The bundled zone-line catalog contains directed walking candidates. It
 matches reciprocal zone lines to landing points and excludes same-zone
 transfers, unpaired lines and unusually short or long approaches. These
-are possible connections, not verification that an exit is open. There is
+are possible connections, not verification that an exit is open. The
+supplemental catalog restores reciprocal connections with approaches up to
+32 yalms, including Jugner Forest–La Theine Plateau. Every long gate still
+requires the same mesh-floor/trajectory validation and bounded crossing. There is
 no automatic door, event, warp or ferry interaction.
 
 The planner considers installed zones only. PlayerNavManager's world audit
@@ -68,7 +71,10 @@ player and destination. A matching audit's rejected pairs are not re-scanned
 at runtime. Missing/stale index data and locally learned gates instead use
 live connectivity and crossing checks. A stale zone does not invalidate
 matching indexes for other zones. Original PNAV files and existing PNWORLD2
-indexes do not need to be regenerated for this behavior.
+indexes do not need to be regenerated for this behavior. The supplemental
+catalog has a separate fingerprint: old indexes still certify legacy gates,
+while newly added gates are validated live until you next run the Manager
+world audit. A new audit uses the existing exported meshes (no rebake).
 
 The planner checks the actual starting floor and requested destination floor,
 supports parallel gates and re-entering a zone through a different entrance,

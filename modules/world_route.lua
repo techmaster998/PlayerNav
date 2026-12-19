@@ -2,7 +2,7 @@
 -- follower still binds every actual crossing to the current walkable mesh.
 return function(exits,nav,has,load,notice,pause,meshfile)
     local preferred,hashes,heights={},{},{}
-    local catalogHash
+    local catalogHash,extendedHash
     -- Four base-31 digits at once. All intermediate integers fit exactly in
     -- a Lua double (31^4 * (2^31-2) < 2^53). Same PNWorld2 fingerprint.
     local function fingerprint(data)
@@ -33,6 +33,8 @@ return function(exits,nav,has,load,notice,pause,meshfile)
                 end
                 local cz=line:match('^catalog%s+(%d+)%s*$')
                 if cz then catalogHash=tonumber(cz) end
+                local ex=line:match('^extended%s+(%d+)%s*$')
+                if ex then extendedHash=tonumber(ex) end
                 local mz,mh=line:match('^mesh%s+(%d+)%s+(%d+)%s*$')
                 if mz then hashes[tonumber(mz)]=tonumber(mh) end
                 local z,a,b=line:match('^(%d+)%s+(c%d+)%s+(c%d+)%s*$')
@@ -47,6 +49,14 @@ return function(exits,nav,has,load,notice,pause,meshfile)
         if cf then
             local bytes=cf:read('*a');cf:close()
             catalogValid=bytes and fingerprint(bytes)==catalogHash
+        end
+    end
+    local extendedValid=false
+    if catalogValid and extendedHash then
+        local ef=io.open(windower.addon_path..'modules/zone_lines_extended.lua','rb')
+        if ef then
+            local bytes=ef:read('*a');ef:close()
+            extendedValid=bytes and fingerprint(bytes)==extendedHash
         end
     end
     local M={}
@@ -88,7 +98,7 @@ return function(exits,nav,has,load,notice,pause,meshfile)
             return valid
         end
         local function correction(z,e,kind,p)
-            if not p or not e.auto or not checked[z] or not heights[z] then return p end
+            if not p or not e.auto or (e.extended and not extendedValid) or not checked[z] or not heights[z] then return p end
             local h=heights[z][e.key..':'..kind]
             if not h or type(p.z)~='number' or math.abs(h-p.z)>3.0001 then return p end
             return {x=p.x,y=p.y,z=h}
@@ -99,11 +109,12 @@ return function(exits,nav,has,load,notice,pause,meshfile)
             local arrival=correction(e.to,e,'entry',e.arrival)
             -- Independent points: binding/steering may modify a returned edge.
             local function copy(p) return p and {x=p.x,y=p.y,z=p.z} end
-            return {from=e.from,to=e.to,key=e.key,auto=e.auto,a=copy(a),b=copy(b),arrival=copy(arrival)}
+            return {from=e.from,to=e.to,key=e.key,auto=e.auto,extended=e.extended,a=copy(a),b=copy(b),arrival=copy(arrival)}
         end
         local function audited(prev,e)
             local edge=prev and (prev.edge or prev)
             return catalogValid and hashes[e.from] and edge and edge.auto and e.auto
+                and (extendedValid or (not edge.extended and not e.extended))
         end
         local function indexed(prev,e)
             return preferred[e.from..':'..prev.key..':'..e.key]
@@ -189,6 +200,9 @@ return function(exits,nav,has,load,notice,pause,meshfile)
             notice('WORLD_STATS',('fingerprints=%d live_zones=%d indexed_pairs=%d rejected_pairs=%d stale_zones=%d'):format(checks,live,accepted,rejected,stale))
         end
         notice('WORLD_INDEX',catalogValid and 'Catalog index accepted; verifying candidate zones on demand.' or 'No matching catalog index; using live connectivity.')
+        if catalogValid and not extendedValid then
+            notice('WORLD_INDEX','Supplemental gates are not in the matching audit; checking them live only when selected.')
+        end
         local initial=summary(start)
         if next(initial.origin or {})==nil then
             done()

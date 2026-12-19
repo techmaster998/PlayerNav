@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.7-test.6'
+_addon.version = '0.8.7-test.7'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -1294,7 +1294,7 @@ local function travel_tick(now)
     if s.readiness and dx then
         local action=readiness.step(s.readiness,m,dx,dy,now)
         if action=='timeout' then return finish('PNAV: movement not confirmed at zone exit.') end
-        if action=='ready' then s.readiness=nil; s.walkUntil=now+6; say('Movement confirmed.')
+        if action=='ready' then s.readiness=nil; s.walkUntil=now+exits.walk_time(s.trip[1]); say('Movement confirmed.')
         else if action=='run' then running=true; windower.ffxi.run(dx,dy) end; return end
     end
     if not dx or now>s.walkUntil or (s.progress and now-s.progressAt>1.5) then
@@ -1436,10 +1436,10 @@ local function mesh_tick(now)
     end
     if n==1 and j.trip and d<=.7 and math.abs(m.z-v.z)<1.25 then
         if distance(m.x,m.y,j.dest.x,j.dest.y)>1 or not exits.steer(j.trip[1],m) then
-            return finish('Cannot reach the recorded exit safely. Retrain it farther inside the mesh.')
+            return finish(j.trip[1].auto and 'Cannot reach the catalog exit safely on this mesh.' or 'Cannot reach the recorded exit safely.')
         end
         stopmove()
-        S={phase='cross',name='Walking exit',zone=j.zone,trip=j.trip,untilTime=now+50,walkUntil=now+6,readiness=j.readiness}
+        S={phase='cross',name='Walking exit',zone=j.zone,trip=j.trip,untilTime=now+50,walkUntil=now+exits.walk_time(j.trip[1]),readiness=j.readiness}
         say('Walking to zone '..j.trip[1].to..'. //pn stop cancels.')
         return travel_tick(now)
     end
