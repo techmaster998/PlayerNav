@@ -1,5 +1,27 @@
 # Testing a local navigation mesh
 
+## Locations and travel
+
+A mark lasts until logout, addon reload or replacement. Check `//pn status`
+for zone, coordinates and map ID when available. Zoning clears the trail.
+Within a zone, `//pn return` can cross connected map boundaries. For a
+different zone, travel there manually and run it again or use
+`//pn return travel` with AutoAttack installed and a destination PNAV.
+This requests AutoAttack zone travel, cancels it on arrival and waits five
+seconds before routing on the mesh. Use `//pn stop` to cancel.
+Unlinked floors, missing exits and unsupported travel can still block a trip.
+
+Target a nearby NPC and run `//pn npc`, or specify its exact name after npc.
+The approach does not interact. With a detected player and a zone mesh,
+normal follow and search prefer mesh routes. Discovery and special travel
+still use existing routines.
+
+While idle, `//pn snapshot` replaces data/<zone>.points.tsv with your
+position, any local mark and nearby targetable NPCs. Load it in Manager
+0.3.1 or later. This is local and records one instant.
+
+## Mesh setup
+
 Use PlayerNavManager to export a PNAV v1 mesh to the live PlayerNav data folder.
 The addon preloads the current zone while idle after loading or zoning.
 It prefers the English Windower name followed by a space, hyphen, space and ID

@@ -62,7 +62,7 @@ walk(0,0,0);cmd('mark')
 walk(12,0,0);cmd('return');assert(not r and msg:find('continuous'))
 cmd('mark');m.x=43;cmd('return');assert(not r and msg:find('30 yalms'))
 m.x=12;cmd('mark');walk(13,0,0);cmd('return');tick();status=1;tick();assert(not r);status=0
-cmd('return');tick();ev['zone change']();assert(not r);cmd('status');assert(msg:find('Saved player: Shadowhammer'))
+cmd('return');tick();ev['zone change']();assert(not r);cmd('status');assert(msg:find('Mark | Zone 231'))
 z=190;m.z=0;m.x=10;m.y=5;cmd('mark');m.x=1;cmd('return')
 for i=1,40 do
  tick()

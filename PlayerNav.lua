@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.7.9-test.1'
+_addon.version = '0.8.0-test.1'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -1112,7 +1112,7 @@ local function route(z)
     save_target(S.name)
     S.zone=z; S.deadline=os.time()+900
     if z==zone() then S.phase='ready'; if not S.auto_farm then say('Target zone reached. Use //pn search to start local movement, or //pn follow '..S.name..' if nearby.') end
-    else S.phase='travel'; say('Delegating travel to AutoAttack: '..res.zones[z].en); aa('nav #z'..z) end
+    else S.phase='travel'; S.used_travel=true; say('Delegating travel to AutoAttack: '..res.zones[z].en); aa('nav #z'..z) end
 end
 local function locate(name, auto_farm)
     if not name or not name:match('^%a+$') then return say('Enter a character name.') end
@@ -1128,7 +1128,8 @@ end
 local function startsearch(follow,free)
     if not S or S.phase~='ready' then return say('Use //pn find <name> first, and finish AutoAttack travel.') end
     if zone()~=S.zone then return finish('Zone changed; locate again.') end
-    aa('stop'); S.phase=follow and 'follow' or 'search'; S.deadline=os.time()+300
+    if S.used_travel then aa('stop') end
+    S.phase=follow and 'follow' or 'search'; S.deadline=os.time()+300
     S.map=nil; S.free=free; S.begin=os.time()+2; S.visited={}; S.heading=0; S.steps=0; S.fail=0; S.progress=nil; S.goal=nil; S.nodes={}; S.node=nil; S.back=false; S.lastpos=nil; S.blocked=0
     say('Local movement starts in two seconds. //pn stop cancels. Search is bounded and experimental.')
 end
@@ -1142,20 +1143,23 @@ windower.register_event('incoming text',quiet.incoming_text)
 
 -- A session-only coordinate never becomes a player name, checkpoint, or farm target.
 local mark
+local locations=assert(loadfile(windower.addon_path..'modules/locations.lua'))()
 local function position()
     local m=windower.ffxi.get_mob_by_target('me')
     local p=windower.ffxi.get_player()
     if p and p.status==0 and m and type(m.x)=='number' and type(m.y)=='number' and type(m.z)=='number' then return m end
 end
 local function describe(m)
-    return string.format('Zone %d | X %.2f Y %.2f Z %.2f',zone(),m.x,m.y,m.z)
+    local z=m.zone or zone()
+    local area=res.zones and res.zones[z]
+    return string.format('%sZone %d | Map %s | X %.2f Y %.2f Z %.2f',area and area.en..' | ' or '',z,tostring(m.mapid or '?'),m.x,m.y,m.z)
 end
 local nav=assert(loadfile(windower.addon_path..'modules/pnav.lua'))()
 local cache=assert(loadfile(windower.addon_path..'modules/zone_mesh.lua'))()(nav,res,clock)
 local function has_mesh(z) return cache.file(z)~=nil end
-local function begin_mesh(z,m,dest,mode)
+local function begin_mesh(z,m,dest,mode,tracking)
     local origin={x=m.x,y=m.y,z=m.z}
-    local job={zone=z,phase='pnav',name='PNAV '..mode,start=clock()}
+    local job={tracking=tracking,dest=dest,zone=z,phase='pnav',name='PNAV '..mode,start=clock()}
     S=job
     local file=cache.file(z,mode=='mesh' or mode=='maps')
     job.task=coroutine.create(function()
@@ -1211,6 +1215,31 @@ local function mesh_tick(now)
     if zone()~=j.zone then return finish('Zone changed; stopped.') end
     local m=position()
     if not m then return finish('PNAV: normal movement state required.') end
+    local track=j.tracking
+    if track and ((j.route and #j.route==1) or not j.check or now>=j.check) then
+        j.check=now+.25
+        if now>track.untilTime then return finish('Approach timed out.') end
+        local t=windower.ffxi.get_mob_by_id(track.id)
+        if not t or not t.valid_target or not t.x or not t.y or not t.z or t.name~=track.name or
+           (track.npc and not locations.npc(t)) or (not track.npc and t.is_npc) then
+            return finish('Target no longer visible. Stopped.')
+        end
+        if j.route and #j.route==1 and math.abs(t.z-m.z)<1.4 and distance(t.x,t.y,m.x,m.y)<=1.8 then
+            finish('Reached '..track.name..'.')
+            if track.farm then return farm(track.name) end
+            return
+        end
+        if distance(t.x,t.y,j.dest.x,j.dest.y)>1.25 or math.abs(t.z-j.dest.z)>1 then
+            if track.npc then return finish('NPC moved. Target it again.') end
+            if now>=track.replan then
+                stopmove()
+                track.replan=now+1
+                return begin_mesh(j.zone,m,{x=t.x,y=t.y,z=t.z},'approach',track)
+            end
+            stopmove();j.waiting=true
+        else j.waiting=nil end
+    end
+    if j.waiting then return end
     if j.task then
         if now-j.start>(j.name=='PNAV maps' and 180 or 15) then return finish('PNAV planning timed out.') end
         j.slice=now+.002
@@ -1249,6 +1278,12 @@ local function mesh_tick(now)
     while n>1 and ((d<.48 and math.abs(m.z-v.z)<1.2) or nav.inside(mesh,route[n-1].poly,m)) do
         route[n]=nil; n=n-1; v=route[n]; j.best=nil
         d=distance(m.x,m.y,v.x,v.y)
+    end
+    if n==1 and track and d<=1.65 and math.abs(m.z-v.z)<1.25 then
+        stopmove();j.check=nil
+        if not j.nearAt then j.nearAt=now end
+        if now-j.nearAt>1.5 then return finish('At mesh edge. Target still out of reach.') end
+        return
     end
     if n==1 and j.requested then
         local target=j.requested
@@ -1294,7 +1329,7 @@ local function record_step(m)
     end
 end
 local function return_tick(now)
-    if not mark or zone()~=mark.zone then mark=nil; return finish('Zone changed; mark cleared.') end
+    if not mark or zone()~=mark.zone then return finish('Zone changed; movement stopped.') end
     local m=position()
     if not m then return finish('Stopped: movement state or position unavailable.') end
     local d=distance(m.x,m.y,mark.x,mark.y)
@@ -1326,10 +1361,11 @@ local function return_tick(now)
     running=true
     windower.ffxi.run(goal.x-m.x,goal.y-m.y)
 end
-local function waypoint(cmd)
+local function waypoint(cmd,option)
     local m,z=position(),zone()
     if cmd=='status' then
-        if not mark or z~=mark.zone then return end
+        if not mark then return end
+        if z~=mark.zone then return say('Mark | '..describe(mark)) end
         local remaining=m and string.format(' | %.2f yalms away',distance(m.x,m.y,mark.x,mark.y)) or ''
         if mark.pnav then remaining=remaining..' | PNAV' elseif z~=190 then remaining=remaining..(mark.gap and ' | trail interrupted' or ' | trail points: '..#mark.points) end
         return say((S and S.phase=='return' and 'Returning | ' or 'Mark | ')..describe(mark)..remaining)
@@ -1337,11 +1373,20 @@ local function waypoint(cmd)
     if not m or not z or z==0 then return say('Wait for normal movement and a valid position.') end
     if S then return say('Use //pn stop before changing the mark or restarting.') end
     if cmd=='mark' then
-        mark={x=m.x,y=m.y,z=m.z,zone=z,pnav=has_mesh(z),points={{x=m.x,y=m.y,z=m.z}}}
+        mark={x=m.x,y=m.y,z=m.z,zone=z,mapid=locations.map(m),pnav=has_mesh(z),points={{x=m.x,y=m.y,z=m.z}}}
         return say('Marked '..describe(mark)..(mark.pnav and ' | PNAV' or ''))
     elseif cmd=='return' or cmd=='route' or cmd=='retrace' then
         if cmd=='retrace' and z==190 then return say('Tomb uses the grid or PNAV. Use //pn return.') end
-        if not mark or z~=mark.zone then return say('Use //pn mark in this zone first.') end
+        if not mark then return say('Use //pn mark in this zone first.') end
+        if z~=mark.zone then
+            if cmd~='return' or option~='travel' then
+                return say('Mark | '..describe(mark)..'. Travel there or use //pn return travel (AutoAttack).')
+            end
+            if not has_mesh(mark.zone) then return say('Missing PNAV for marked zone. No travel started.') end
+            S={phase='travel',zone=mark.zone,name='Return to mark',returnMark=true,deadline=os.time()+900}
+            say('Using AutoAttack for zone travel. PlayerNav will resume on arrival. //pn stop cancels.')
+            return aa('nav #z'..mark.zone)
+        end
         if cmd=='route' and not has_mesh(z) then return say('Missing data/'..z..'.pnav.') end
         if cmd~='retrace' and (mark.pnav or has_mesh(z)) then
             mark.pnav=true
@@ -1358,10 +1403,20 @@ local function waypoint(cmd)
     end
 end
 
-windower.register_event('addon command',function(cmd,name,y,alt,extra)
+windower.register_event('addon command',function(cmd,name,y,alt,extra,...)
     cmd=(cmd or 'help'):lower()
-    if S and S.phase=='pnav' and cmd~='status' and cmd~='stop' and cmd~='pos' then
+    if S and (S.phase=='pnav' or S.returnMark) and cmd~='status' and cmd~='stop' and cmd~='pos' then
         return say('PNAV active. Use //pn stop first.')
+    end
+    if cmd=='npc' or cmd=='snapshot' then
+        if S then return say('Use //pn stop first.') end
+        local m,z=position(),zone()
+        if not m or not z or z==0 then return say('Wait for a valid position.') end
+        if cmd=='snapshot' then return say(locations.snapshot(z,m,mark)) end
+        if not has_mesh(z) then return say('Missing PNAV for NPC approach.') end
+        local t,why=locations.find(table.concat({name,y,alt,extra,...},' '))
+        if not t then return say(why) end
+        return begin_mesh(z,m,{x=t.x,y=t.y,z=t.z},'npc',{npc=true,id=t.id,name=t.name,untilTime=clock()+120})
     end
     if cmd=='mesh' or cmd=='maps' or cmd=='goto' then
         if S then return say('Use //pn stop first.') end
@@ -1374,7 +1429,7 @@ windower.register_event('addon command',function(cmd,name,y,alt,extra)
         end
         return begin_mesh(z,m,{x=x,y=b,z=c},cmd)
     end
-    if cmd=='mark' or cmd=='return' or cmd=='route' or cmd=='retrace' then return waypoint(cmd) end
+    if cmd=='mark' or cmd=='return' or cmd=='route' or cmd=='retrace' then return waypoint(cmd,name) end
     if S and S.phase=='return' and cmd~='status' and cmd~='stop' and cmd~='pos' then
         return say('Return active. Use //pn stop first.')
     end
@@ -1410,7 +1465,7 @@ windower.register_event('addon command',function(cmd,name,y,alt,extra)
     elseif cmd=='status' then say(S and (S.name..': '..S.phase..' (zone '..tostring(S.zone or '?')..')') or ('Idle. Saved player: '..(last_player or 'none')))
         waypoint('status')
         if cache.status() then say(cache.status()) end
-    else say('//pn mesh | maps | mark | route | return | retrace | goto X Y Z | find <name> | search [free|fresh|quiet|legacy] | follow <name> | farm [name] | handoff [name] | stop | status | pos | quiet [on|off|status|debug]') end
+    else say('//pn npc [name] | snapshot | mesh | maps | mark | route | return [travel] | retrace | goto X Y Z | find <name> | search [free|fresh|quiet|legacy] | follow <name> | farm [name] | handoff [name] | stop | status | pos | quiet [on|off|status|debug]') end
 end)
 windower.register_event('prerender',function()
     quiet.tick()
@@ -1541,6 +1596,15 @@ windower.register_event('prerender',function()
     end
     if os.time()>=S.deadline then if S.phase=='travel' then aa('nav cancel') end; return finish('Timed out; locate again or search manually.') end
     if S.phase=='query' then return end
+    if S.phase=='travel' and S.returnMark then
+        if not mark or mark.zone~=S.zone then aa('nav cancel');return finish('Mark unavailable.') end
+        if z~=S.zone then S.settle=nil;return end
+        local current=position()
+        if not current then S.settle=nil;return end
+        if not S.settle then S.settle=last+5;aa('nav cancel');return end
+        if last>=S.settle then return begin_mesh(z,current,mark,'return') end
+        return
+    end
     if S.phase=='travel' then if zone()==S.zone then S.phase='ready'; if S.auto_farm then S.settle=os.time()+10; say('Arrived; waiting for travel to settle before automatic search.') else say('Arrived in target zone. Wait for AA travel to finish, then //pn search.') end end; return end
     if zone()~=S.zone then return finish('Zone changed; stopped.') end
     if S.phase=='approach' then return entry_tick(here) end
@@ -1550,6 +1614,11 @@ windower.register_event('prerender',function()
     local t=mob(S.name); local now=clock()
     if t and type(t.z)=='number' then last_seen={name=S.name:lower(),zone=S.zone,x=t.x,y=t.y,z=t.z,time=now} end
     if t and math.abs((m.z or 0)-(t.z or 0))<2 and distance(m.x,m.y,t.x,t.y)<=2 then local name,auto=S.name,S.auto_farm; finish('Reached '..name..'.'); if auto then return farm(name) end; return end
+    if t and t.z and m.z and not S.free and not S.legacy and has_mesh(S.zone) then
+        stopmove()
+        return begin_mesh(S.zone,m,{x=t.x,y=t.y,z=t.z},'approach',
+            {id=t.id,name=t.name,farm=S.auto_farm,untilTime=now+120,replan=now+1})
+    end
     if S.zone==190 and not S.free and S.phase=='search' then if S.legacy then return tomb_tick(m,t,now) else return geo_tick(m,t,now) end end
     if not t and S.phase=='follow' then return finish('Player no longer detectable.') end
     if S.goal and entity_wait(S,m,S.goal.x,S.goal.y,t,now,S.progress and now-S.progress.time>=1.5 and distance(m.x,m.y,S.progress.x,S.progress.y)<0.8) then return end
@@ -1611,6 +1680,6 @@ windower.register_event('prerender',function()
     dx,dy=S.goal.x-m.x,S.goal.y-m.y
     windower.ffxi.run(dx,dy); running=true
 end)
-windower.register_event('zone change',function() cache.reset(); mark=nil; geo_checkpoint=nil; last_seen=nil; stopmove(); if S and S.phase~='travel' and S.phase~='query' then finish('Zone changed; stopped.') end end)
+windower.register_event('zone change',function() cache.reset(); if mark then mark.gap=true;mark.points={} end; geo_checkpoint=nil; last_seen=nil; stopmove(); if S and S.phase~='travel' and S.phase~='query' then finish('Zone changed; stopped.') end end)
 windower.register_event('logout',function() cache.reset(); mark=nil; protection_end={}; finish() end)
 windower.register_event('unload',function() stopmove() end)
