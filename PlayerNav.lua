@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.7.7-test.2'
+_addon.version = '0.7.8-test.1'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -1150,6 +1150,94 @@ end
 local function describe(m)
     return string.format('Zone %d | X %.2f Y %.2f Z %.2f',zone(),m.x,m.y,m.z)
 end
+local nav=assert(loadfile(windower.addon_path..'modules/pnav.lua'))()
+local mesh,meshZone
+local function mesh_path(z) return windower.addon_path..'data/'..z..'.pnav' end
+local function has_mesh(z)
+    if mesh and meshZone==z then return true end
+    local f=io.open(mesh_path(z),'rb')
+    if not f then return false end
+    f:close()
+    return true
+end
+local function begin_mesh(z,m,dest,mode)
+    local origin={x=m.x,y=m.y,z=m.z}
+    local job={zone=z,phase='pnav',name='PNAV '..mode,start=clock()}
+    S=job
+    if mode=='mesh' or meshZone~=z then mesh=nil;meshZone=nil end
+    job.task=coroutine.create(function()
+        local function pause()
+            if clock()>=job.slice then coroutine.yield() end
+        end
+        if not mesh then
+            mesh=nav.load(mesh_path(z),pause)
+            if not mesh then return 'Missing data/'..z..'.pnav. Export from PlayerNavManager.' end
+            meshZone=z
+        end
+        local first=nav.locate(mesh,origin,pause)
+        if mode=='mesh' then
+            return ('PNAV zone %d | %d polygons | '):format(z,mesh.count)..
+                (first and 'standing on polygon '..first or 'no floor match here. Try open ground.')
+        end
+        if not first then return 'PNAV: no floor under player. Try the middle of a walkable area.' end
+        local goal=nav.locate(mesh,dest,pause)
+        if not goal then return 'PNAV: destination outside mesh or wrong Z.' end
+        local route=nav.plan(mesh,first,goal,dest,pause)
+        if not route then return 'PNAV: disconnected floors. No movement.' end
+        local total,prev=0,origin
+        for k=#route,1,-1 do
+            local v=route[k]
+            total=total+distance(v.x,v.y,prev.x,prev.y)
+            prev=v
+        end
+        local info=('PNAV A* | %d crossings | %.1f horizontal yalms'):format(#route-1,total)
+        if mode=='route' then return info..' | preview only.' end
+        job.route=route
+        job.start=clock()
+        say(info..' | //pn stop cancels.')
+    end)
+    say('PNAV '..mode..' | data/'..z..'.pnav')
+end
+local function mesh_tick(now)
+    local j=S
+    if zone()~=j.zone then return finish('Zone changed; stopped.') end
+    local m=position()
+    if not m then return finish('PNAV: normal movement state required.') end
+    if j.task then
+        if now-j.start>15 then return finish('PNAV planning timed out.') end
+        j.slice=now+.002
+        local ok,result=coroutine.resume(j.task)
+        if not ok then return finish('PNAV: '..tostring(result)) end
+        if coroutine.status(j.task)~='dead' then return end
+        j.task=nil
+        if not j.route then return finish(result) end
+    end
+    if j.next and now<j.next then return end
+    j.next=now+.055
+    if now-j.start>120 then return finish('PNAV: route timed out.') end
+    local route=j.route
+    local n=#route
+    -- Advance only when actually across a portal or within a small step of it.
+    local v=route[n]
+    local onCurrent=nav.inside(mesh,v.poly,m)
+    local d=distance(m.x,m.y,v.x,v.y)
+    while n>1 and ((d<.48 and math.abs(m.z-v.z)<1.2) or nav.inside(mesh,route[n-1].poly,m)) do
+        route[n]=nil; n=n-1; v=route[n]; j.best=nil
+        d=distance(m.x,m.y,v.x,v.y)
+    end
+    if n==1 and d<=.7 and math.abs(m.z-v.z)<1.25 then
+        return finish(('PNAV arrived | %.2f yalms | %.1fs'):format(d,now-j.start))
+    end
+    if not nav.inside(mesh,v.poly,m) then
+        if not j.off then j.off=now end
+        if (not running and not onCurrent) or now-j.off>.25 then return finish('PNAV stopped: left route or wrong floor.') end
+    else j.off=nil end
+    if not j.best or d<j.best-.12 then j.best=d;j.at=now end
+    if d<.001 or now-j.at>2 then return finish('PNAV blocked. Stopped at polygon '..v.poly..'.') end
+    running=true
+    windower.ffxi.run(v.x-m.x,v.y-m.y)
+end
+
 -- Outside the Tomb, follow observed positions in reverse. Never guess a
 -- shortcut from the mark's bearing: even adjacent positions can straddle a wall.
 local trailClock=0
@@ -1212,16 +1300,21 @@ local function waypoint(cmd)
     if cmd=='status' then
         if not mark or z~=mark.zone then return end
         local remaining=m and string.format(' | %.2f yalms away',distance(m.x,m.y,mark.x,mark.y)) or ''
-        if z~=190 then remaining=remaining..(mark.gap and ' | trail interrupted' or ' | trail points: '..#mark.points) end
+        if mark.pnav then remaining=remaining..' | PNAV' elseif z~=190 then remaining=remaining..(mark.gap and ' | trail interrupted' or ' | trail points: '..#mark.points) end
         return say((S and S.phase=='return' and 'Returning | ' or 'Mark | ')..describe(mark)..remaining)
     end
     if not m or not z or z==0 then return say('Wait for normal movement and a valid position.') end
     if S then return say('Use //pn stop before changing the mark or restarting.') end
     if cmd=='mark' then
-        mark={x=m.x,y=m.y,z=m.z,zone=z,points={{x=m.x,y=m.y,z=m.z}}}
-        return say('Marked '..describe(mark))
-    elseif cmd=='return' then
+        mark={x=m.x,y=m.y,z=m.z,zone=z,pnav=has_mesh(z),points={{x=m.x,y=m.y,z=m.z}}}
+        return say('Marked '..describe(mark)..(mark.pnav and ' | PNAV' or ''))
+    elseif cmd=='return' or cmd=='route' then
         if not mark or z~=mark.zone then return say('Use //pn mark in this zone first.') end
+        if cmd=='route' and not has_mesh(z) then return say('Missing data/'..z..'.pnav.') end
+        if mark.pnav or has_mesh(z) then
+            mark.pnav=true
+            return begin_mesh(z,m,mark,cmd)
+        end
         if z~=190 then
             if distance(m.x,m.y,mark.x,mark.y)>30 then return say('Start within 30 yalms of the mark.') end
             record_step(m)
@@ -1232,9 +1325,23 @@ local function waypoint(cmd)
     end
 end
 
-windower.register_event('addon command',function(cmd,name)
+windower.register_event('addon command',function(cmd,name,y,alt,extra)
     cmd=(cmd or 'help'):lower()
-    if cmd=='mark' or cmd=='return' then return waypoint(cmd) end
+    if S and S.phase=='pnav' and cmd~='status' and cmd~='stop' and cmd~='pos' then
+        return say('PNAV active. Use //pn stop first.')
+    end
+    if cmd=='mesh' or cmd=='goto' then
+        if S then return say('Use //pn stop first.') end
+        local m,z=position(),zone()
+        if not m or not z or z==0 then return say('Wait for normal movement and a valid zone.') end
+        if cmd=='mesh' then return begin_mesh(z,m,nil,cmd) end
+        local x,b,c=tonumber(name),tonumber(y),tonumber(alt)
+        if extra or not x or not b or not c or not (math.abs(x)<100000 and math.abs(b)<100000 and math.abs(c)<100000) then
+            return say('Use //pn goto X Y Z (FFXI coordinates).')
+        end
+        return begin_mesh(z,m,{x=x,y=b,z=c},cmd)
+    end
+    if cmd=='mark' or cmd=='return' or cmd=='route' then return waypoint(cmd) end
     if S and S.phase=='return' and cmd~='status' and cmd~='stop' and cmd~='pos' then
         return say('Return active. Use //pn stop first.')
     end
@@ -1269,14 +1376,19 @@ windower.register_event('addon command',function(cmd,name)
     elseif cmd=='stop' then if S and (S.phase=='travel') then aa('nav cancel') end; finish('Stopped.')
     elseif cmd=='status' then say(S and (S.name..': '..S.phase..' (zone '..tostring(S.zone or '?')..')') or ('Idle. Saved player: '..(last_player or 'none')))
         waypoint('status')
-    else say('//pn mark | return | find <name> | search [free|fresh|quiet|legacy] | follow <name> | farm [name] | handoff [name] | stop | status | pos | quiet [on|off|status|debug]') end
+    else say('//pn mesh | mark | route | return | goto X Y Z | find <name> | search [free|fresh|quiet|legacy] | follow <name> | farm [name] | handoff [name] | stop | status | pos | quiet [on|off|status|debug]') end
 end)
 windower.register_event('prerender',function()
     quiet.tick()
     -- Sample only local waypoint tests at higher frequency. Preserve the
     -- existing 200 ms player search and Tomb planner cadence.
     local now=clock()
-    if mark and mark.zone~=190 and now-trailClock>=.055 then
+    if S and S.phase=='pnav' then
+        local ok,err=pcall(mesh_tick,now)
+        if not ok then finish('PNAV stopped: '..tostring(err)) end
+        return
+    end
+    if mark and not mark.pnav and mark.zone~=190 and now-trailClock>=.055 then
         trailClock=now
         if S and S.phase=='return' then
             local ok,err=pcall(return_tick,now)
@@ -1457,6 +1569,6 @@ windower.register_event('prerender',function()
     dx,dy=S.goal.x-m.x,S.goal.y-m.y
     windower.ffxi.run(dx,dy); running=true
 end)
-windower.register_event('zone change',function() mark=nil; geo_checkpoint=nil; last_seen=nil; stopmove(); if S and S.phase~='travel' and S.phase~='query' then finish('Zone changed; stopped.') end end)
-windower.register_event('logout',function() mark=nil; protection_end={}; finish() end)
+windower.register_event('zone change',function() mesh=nil; meshZone=nil; mark=nil; geo_checkpoint=nil; last_seen=nil; stopmove(); if S and S.phase~='travel' and S.phase~='query' then finish('Zone changed; stopped.') end end)
+windower.register_event('logout',function() mesh=nil; meshZone=nil; mark=nil; protection_end={}; finish() end)
 windower.register_event('unload',function() stopmove() end)

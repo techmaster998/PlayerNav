@@ -1,0 +1,166 @@
+-- PlayerNavManager PNAV v1. Keep topology packed and index only the current zone.
+-- Pure Lua 5.1: no native modules or string.unpack required.
+local M={}
+local byte,abs,sqrt=string.byte,math.abs,math.sqrt
+local function u16(s,i)
+    local a,b=byte(s,i,i+1)
+    return a+b*256
+end
+local function float(s,i)
+    local a,b,c,d=byte(s,i,i+3)
+    local e=(d%128)*2+math.floor(c/128)
+    local m=a+b*256+(c%128)*65536
+    if e==255 then error('Non-finite vertex.',0) end
+    local v=e==0 and m*2^-149 or (8388608+m)*2^(e-150)
+    if v>200000 then error('Invalid vertex bounds.',0) end
+    return d>=128 and -v or v
+end
+local function check(ok)
+    if not ok then error('Invalid PNAV v1 data. Re-export the zone.',0) end
+end
+local function corner(g,i,k) return u16(g.data,g.offset[i]+1+2*k) end
+local function link(g,i,k)
+    local p=g.offset[i]
+    return u16(g.data,p+1+2*(byte(g.data,p)+k))
+end
+function M.load(path,pause)
+    local f=io.open(path,'rb')
+    if not f then return nil end
+    local s=f:read(2000001)
+    f:close()
+    check(s and #s>=10 and #s<=2000000 and s:sub(1,4)=='PNAV' and u16(s,5)==1)
+    local nv,np=u16(s,7),u16(s,9)
+    check(nv>=3 and np>0 and #s>=10+12*nv+13*np)
+    local x,y,z,ox,oy,oz,offset={},{},{},{},{},{},{}
+    local g={data=s,x=x,y=y,z=z,cx=ox,cy=oy,cz=oz,offset=offset,count=np}
+    local p=11
+    for i=0,nv-1 do
+        x[i],y[i],z[i]=float(s,p),float(s,p+4),float(s,p+8)
+        p=p+12
+        if i%128==0 then pause() end
+    end
+    for i=0,np-1 do
+        offset[i]=p
+        local n=byte(s,p)
+        check(n and n>=3 and n<=6 and p+4*n<=#s)
+        local a,b,c=0,0,0
+        for k=0,n-1 do
+            local j=corner(g,i,k)
+            local adj=link(g,i,k)
+            check(j<nv and (adj==65535 or (adj<np and adj~=i)))
+            a,b,c=a+x[j],b+y[j],c+z[j]
+        end
+        ox[i],oy[i],oz[i]=a/n,b/n,c/n
+        p=p+4*n+1
+        if i%128==0 then pause() end
+    end
+    check(p==#s+1)
+    return g
+end
+
+-- Barycentric height lookup distinguishes overlapping floors. A point outside
+-- the baked surface is rejected instead of snapping through a wall.
+local function height(g,i,x,y)
+    local a=corner(g,i,0)
+    local dx,dy=x-g.x[a],y-g.y[a]
+    for k=2,byte(g.data,g.offset[i])-1 do
+        local b,c=corner(g,i,k-1),corner(g,i,k)
+        local ux,uy=g.x[b]-g.x[a],g.y[b]-g.y[a]
+        local vx,vy=g.x[c]-g.x[a],g.y[c]-g.y[a]
+        local det=ux*vy-uy*vx
+        if abs(det)>1e-7 then
+            local t,r=(dx*vy-dy*vx)/det,(ux*dy-uy*dx)/det
+            if t>=-.00001 and r>=-.00001 and t+r<=1.00001 then
+                return g.z[a]+t*(g.z[b]-g.z[a])+r*(g.z[c]-g.z[a])
+            end
+        end
+    end
+end
+function M.locate(g,m,pause)
+    local best,d=nil,1.25
+    for i=0,g.count-1 do
+        local h=height(g,i,m.x,m.y)
+        if h and abs(h-m.z)<d then best,d=i,abs(h-m.z) end
+        if i%128==0 then pause() end
+    end
+    return best
+end
+local function length(x,y,z) return sqrt(x*x+y*y+z*z) end
+local function portal(g,i,k)
+    local a=corner(g,i,k)
+    local b=corner(g,i,(k+1)%byte(g.data,g.offset[i]))
+    return (g.x[a]+g.x[b])*.5,(g.y[a]+g.y[b])*.5,(g.z[a]+g.z[b])*.5
+end
+-- Same centroid/portal costs as Manager. Binary min-heap with lazy duplicates.
+function M.plan(g,start,goal,target,pause)
+    local ids,keys,closed,cost,parent,edge={},{},{},{[start]=0},{},{}
+    local function push(id,key)
+        local j=#ids+1
+        while j>1 do
+            local i=math.floor(j/2)
+            if keys[i]<=key then break end
+            ids[j],keys[j]=ids[i],keys[i]
+            j=i
+        end
+        ids[j],keys[j]=id,key
+    end
+    local function pop()
+        local n=#ids
+        local id,last,key=ids[1],ids[n],keys[n]
+        ids[n],keys[n]=nil,nil
+        if n==1 then return id end
+        local i=1
+        while 2*i<n do
+            local j=i*2
+            if j+1<n and keys[j+1]<keys[j] then j=j+1 end
+            if key<=keys[j] then break end
+            ids[i],keys[i]=ids[j],keys[j]
+            i=j
+        end
+        ids[i],keys[i]=last,key
+        return id
+    end
+    local x,y,z=g.cx,g.cy,g.cz
+    push(start,0)
+    while #ids>0 do
+        local i=pop()
+        if i==goal then
+            local route={{x=target.x,y=target.y,z=target.z,poly=goal}}
+            while i~=start do
+                local from,k=parent[i],edge[i]
+                local a,b,c=portal(g,from,k)
+                local valid=false
+                local n=byte(g.data,g.offset[i])
+                for j=0,n-1 do
+                    if link(g,i,j)==from and corner(g,i,j)==corner(g,from,(k+1)%byte(g.data,g.offset[from]))
+                        and corner(g,i,(j+1)%n)==corner(g,from,k) then valid=true; break end
+                end
+                check(valid)
+                route[#route+1]={x=a,y=b,z=c,poly=from}
+                i=from
+                if #route%64==0 then pause() end
+            end
+            return route
+        end
+        if not closed[i] then
+            closed[i]=true
+            for k=0,byte(g.data,g.offset[i])-1 do
+                local j=link(g,i,k)
+                if j~=65535 and not closed[j] then
+                    local a,b,c=portal(g,i,k)
+                    local v=cost[i]+length(x[i]-a,y[i]-b,z[i]-c)+length(x[j]-a,y[j]-b,z[j]-c)
+                    if not cost[j] or v<cost[j] then
+                        cost[j],parent[j],edge[j]=v,i,k
+                        push(j,v+length(x[j]-x[goal],y[j]-y[goal],z[j]-z[goal]))
+                    end
+                end
+            end
+        end
+        pause()
+    end
+end
+function M.inside(g,poly,m)
+    local h=height(g,poly,m.x,m.y)
+    return h and abs(h-m.z)<1.5
+end
+return M
