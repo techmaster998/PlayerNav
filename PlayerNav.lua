@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.7.6'
+_addon.version = '0.7.7-test.1'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -907,9 +907,9 @@ local function geo_tick(m,t,now)
     if not S.geo then
         local c=G.near(m,1.5)
         if not c or not G.motion(m,c) then return finish('Outside validated floor grid; move to corridor center and retry.') end
-        local old=geo_checkpoint
+        local old=S.phase~='return' and geo_checkpoint
         S.geo={visited=old and old.name==S.name and old.visited or {},blocked={},edges={},trail={},escape_used={},progress={x=m.x,y=m.y,time=now}}
-        geo_checkpoint={name=S.name,visited=S.geo.visited}
+        if S.phase~='return' then geo_checkpoint={name=S.name,visited=S.geo.visited} end
         say('Geometry search: matched walkable floor; planning connected route.')
     end
     local q=S.geo
@@ -924,7 +924,7 @@ local function geo_tick(m,t,now)
     if q.mode~=mode then
         stopmove(); q.path=nil; q.target=nil; q.retreat=nil; q.mode=mode; q.heading=nil
         q.retry_at=nil; q.target_retries=0
-        say('Navigation mode: '..mode..'.')
+        say('Navigation mode: '..(S.phase=='return' and 'waypoint' or mode)..'.')
     end
     -- Retreat only along a previously traversed, still validated leg.
     if q.retreat then
@@ -941,6 +941,7 @@ local function geo_tick(m,t,now)
     local destination=t or remembered
     local target=focused and G.near(destination,3) or nil
     if target and G.exit_depth(target)>0 then target=nil end
+    if S.phase=='return' and (not target or distance(t.x,t.y,target.x,target.y)>1.25) then return finish('Mark outside usable grid.') end
     if focused and not target then
         stopmove(); q.path=nil
         if not q.retry_at or now>=q.retry_at then say('Target detected or remembered, but no safe floor match; waiting.'); q.retry_at=now+3 end
@@ -972,6 +973,7 @@ local function geo_tick(m,t,now)
     end
     if not n then
         stopmove(); q.path=nil
+        if S.phase=='return' then return finish('Grid route ended outside arrival tolerance.') end
         if focused then
             if mode=='last known' then last_seen=nil; q.local_search={x=m.x,y=m.y,z=m.z,time=now}
             else q.retry_at=now+1 end
@@ -1138,8 +1140,58 @@ end)
 local quiet = assert(loadfile(windower.addon_path..'modules/quiet.lua'))()(say)
 windower.register_event('incoming text',quiet.incoming_text)
 
+-- A session-only coordinate never becomes a player name, checkpoint, or farm target.
+local mark
+local function position()
+    local m=windower.ffxi.get_mob_by_target('me')
+    local p=windower.ffxi.get_player()
+    if p and p.status==0 and m and type(m.x)=='number' and type(m.y)=='number' and type(m.z)=='number' then return m end
+end
+local function describe(m)
+    return string.format('Zone %d | X %.2f Y %.2f Z %.2f',zone(),m.x,m.y,m.z)
+end
+local function return_tick(now)
+    if zone()~=mark.zone then mark=nil; return finish('Zone changed; mark cleared.') end
+    local m=position()
+    if not m then return finish('Stopped: movement state or position unavailable.') end
+    local d=distance(m.x,m.y,mark.x,mark.y)
+    local dz=math.abs(m.z-mark.z)
+    if d<=1.6 and dz<1.5 then
+        return finish(string.format('Reached mark (%.2f horizontal, %.2f vertical, %.1fs).',d,dz,now-S.start))
+    end
+    if now-S.start>=120 then return finish('Return timed out.') end
+    if mark.zone==190 then return geo_tick(m,mark,now) end
+    if dz>=1.5 or d>30 then return finish('Direct return requires level ground within 30 yalms.') end
+    if not S.best or d<S.best-.4 then S.best=d; S.progressAt=now end
+    if now-S.progressAt>=2 then return finish('No progress for 2s; stopped. Clear the path and retry.') end
+    running=true
+    windower.ffxi.run(mark.x-m.x,mark.y-m.y)
+end
+local function waypoint(cmd)
+    local m,z=position(),zone()
+    if cmd=='status' then
+        if not mark or z~=mark.zone then return end
+        local remaining=m and string.format(' | %.2f yalms away',distance(m.x,m.y,mark.x,mark.y)) or ''
+        return say((S and S.phase=='return' and 'Returning | ' or 'Mark | ')..describe(mark)..remaining)
+    end
+    if not m or not z or z==0 then return say('Wait for normal movement and a valid position.') end
+    if S then return say('Use //pn stop before changing the mark or restarting.') end
+    if cmd=='mark' then
+        mark={x=m.x,y=m.y,z=m.z,zone=z}
+        return say('Marked '..describe(mark))
+    elseif cmd=='return' then
+        if not mark or z~=mark.zone then return say('Use //pn mark in this zone first.') end
+        S={phase='return',zone=z,name='Waypoint',start=clock()}
+        return say((z==190 and 'Tomb grid' or 'Straight line')..' return. //pn stop cancels.')
+    end
+end
+
 windower.register_event('addon command',function(cmd,name)
     cmd=(cmd or 'help'):lower()
+    if cmd=='mark' or cmd=='return' then return waypoint(cmd) end
+    if S and S.phase=='return' and cmd~='status' and cmd~='stop' and cmd~='pos' then
+        return say('Return active. Use //pn stop first.')
+    end
     if cmd=='quiet' then quiet.command(name)
     elseif cmd=='pos' then
         local m=windower.ffxi.get_mob_by_target('me')
@@ -1170,7 +1222,8 @@ windower.register_event('addon command',function(cmd,name)
         save_target(name); S={name=name,zone=zone(),phase='ready'}; startsearch(true)
     elseif cmd=='stop' then if S and (S.phase=='travel') then aa('nav cancel') end; finish('Stopped.')
     elseif cmd=='status' then say(S and (S.name..': '..S.phase..' (zone '..tostring(S.zone or '?')..')') or ('Idle. Saved player: '..(last_player or 'none')))
-    else say('//pn find <name> | search [free|fresh|quiet|legacy] | follow <name> | farm [name] | handoff [name] | stop | status | pos | quiet [on|off|status|debug]') end
+        waypoint('status')
+    else say('//pn mark | return | find <name> | search [free|fresh|quiet|legacy] | follow <name> | farm [name] | handoff [name] | stop | status | pos | quiet [on|off|status|debug]') end
 end)
 windower.register_event('prerender',function()
     quiet.tick()
@@ -1186,6 +1239,11 @@ windower.register_event('prerender',function()
         else recent={x=here.x,y=here.y,zone=z}; motion=nil end
     end
     if not S then return end
+    if S.phase=='return' then
+        local ok,err=pcall(return_tick,last)
+        if not ok then finish('Return stopped: '..tostring(err)) end
+        return
+    end
     if S.phase=='ready' then
         if S.auto_farm then
             if zone()~=S.zone then return finish('Zone changed before farm search.') end
@@ -1341,6 +1399,6 @@ windower.register_event('prerender',function()
     dx,dy=S.goal.x-m.x,S.goal.y-m.y
     windower.ffxi.run(dx,dy); running=true
 end)
-windower.register_event('zone change',function() geo_checkpoint=nil; last_seen=nil; stopmove(); if S and S.phase~='travel' and S.phase~='query' then finish('Zone changed; stopped.') end end)
-windower.register_event('logout',function() protection_end={}; finish() end)
+windower.register_event('zone change',function() mark=nil; geo_checkpoint=nil; last_seen=nil; stopmove(); if S and S.phase~='travel' and S.phase~='query' then finish('Zone changed; stopped.') end end)
+windower.register_event('logout',function() mark=nil; protection_end={}; finish() end)
 windower.register_event('unload',function() stopmove() end)
