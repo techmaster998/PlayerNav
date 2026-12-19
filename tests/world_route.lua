@@ -58,35 +58,114 @@ if arg[1] and arg[2] then
     end,no)
     local origin={x=581.57,y=558.84,z=-4.92}
     local result,why=planner.plan(104,231,origin,nil)
-    assert(not result and why:find('No region%-connected') and count==2)
+    assert(not result and why:find('No region%-connected') and count==1)
     assert(loads[2]==1 and loads[104]==1 and not loads[231])
-    print("Actual Jugner/Carpenters' Landing: both disconnected entrances rejected before movement; inspected each mesh once")
+    print("Actual Jugner/Carpenters' Landing: disconnected entrances excluded before movement; inspected each mesh once")
 end
 
--- Index fixture: exercise actual parser, fingerprint and correction paths.
+-- Exercise the actual parser, fingerprint, lazy correction and fallback.
 do
     local original=io.open
-    local bytes="fixture"
-    local hash=0
-    for i=1,#bytes do hash=(hash*31+bytes:byte(i))%2147483647 end
-    local function run(stale)
-        local rows={"PNWORLD2","catalog\t"..hash,"mesh\t1\t"..hash,"mesh\t2\t"..(stale and 0 or hash),"height\t1\tc1\texit\t1","2\tc1\tc2"}
+    -- Binary data, tails of 1-3 bytes, and multiple hash chunks.
+    local bytes=string.rep(string.char(0,255,19,80,254,100,65),5000).."xyz"
+    local function hash(data)
+        local h=0
+        for i=1,#data do h=(h*31+data:byte(i))%2147483647 end
+        return h
+    end
+    local fingerprint=hash(bytes)
+    local function fixture(g,opts)
+        opts=opts or {}
+        local rows={"PNWORLD2","catalog\t"..(opts.catalog or fingerprint)}
+        for z,h in pairs(opts.hashes or {}) do rows[#rows+1]="mesh\t"..z.."\t"..h end
+        for _,v in ipairs(opts.rows or {}) do rows[#rows+1]=v end
+        local loads,reads,events={},{},{}
         io.open=function(path)
             local n=1
-            return {read=function(_,mode) if mode=="*l" then n=2;return rows[1] end return bytes end,
-                lines=function() return function() local v=rows[n];n=n+1;return v end end,close=no}
+            local z=tonumber(path)
+            if z then reads[z]=(reads[z] or 0)+1 end
+            return {read=function(_,mode)
+                if mode=="*l" then n=2;return rows[1] end
+                return (z and opts.meshbytes and opts.meshbytes[z]) or bytes
+            end,lines=function() return function() local v=rows[n];n=n+1;return v end end,close=no}
         end
-        local g=graph(edge("c1",1,2,1,9,0,1),edge("c2",2,3,1,1,0,1))
-        local api={graph=function()return g end,route=C.route}
+        local api={graph=function()return g end,route=C.route,bind=opts.bind}
         local function hit(_,m)return {id=m.z}end
         local mock={start=hit,probe=hit,goal=hit,region_set=function(_,h)return {[h.id]=true}end}
-        local loads={}
-        local planner=world(api,mock,function()return true end,function(z)loads[z]=true;return {data=bytes}end,no,no,function()return "fixture"end)
-        local trip=planner.plan(1,3,p(0,1))
-        assert(trip and trip[1].a.z==1)
-        assert((not not loads[2])==stale,"Incorrect index fallback")
+        local planner=world(api,mock,function()return true end,function(z)
+            loads[z]=(loads[z] or 0)+1
+            return {data=(opts.meshbytes and opts.meshbytes[z]) or bytes}
+        end,function(k,msg) events[#events+1]={k,msg} end,no,function(z)return tostring(z)end)
+        return planner,loads,reads,events
     end
-    local ok,err=pcall(function()run(false);run(true)end)
+    local function run()
+        -- Lazy verification must deliver corrected intermediate entry/exit
+        -- heights (not just corrections made before C.route clones gates).
+        local g=graph(edge("c1",1,2,1,3,0,3),edge("c2",2,3,1,3,0,3),edge("c3",3,4,1,3,0,3))
+        local planner,loads,reads,events=fixture(g,{
+            hashes={[1]=fingerprint,[2]=fingerprint,[3]=fingerprint,[4]=fingerprint},
+            rows={"height\t1\tc1\texit\t1","height\t2\tc1\tentry\t1",
+                  "height\t2\tc2\texit\t1","height\t3\tc2\tentry\t1",
+                  "height\t3\tc3\texit\t1","height\t4\tc3\tentry\t1",
+                  "2\tc1\tc2","3\tc2\tc3"}})
+        local trip=assert(planner.plan(1,4,p(0,1),p(0,1)))
+        for _,e in ipairs(trip) do assert(e.a.z==1 and e.b.z==1 and e.arrival.z==1,"Lost verified correction") end
+        assert(not loads[2] and not loads[3] and loads[1]==1 and loads[4]==1)
+        assert(reads[2]==1 and reads[3]==1 and not reads[1] and not reads[4],"Redundant mesh reads")
+        assert(g[1][2][1].a.z==3 and g[2][3][1].a.z==3,"Mutated catalog")
+        assert(events[#events][1]=='WORLD_STATS')
+        assert(not planner.plan(1,4,p(0,2),p(0,1)),"Previous origin reused")
+        -- A valid negative pair rejects the shortcut without loading its
+        -- geometry. A local detour, not present in the audit, stays usable.
+        local localGate=edge("l1",1,5,10,1,0,1);localGate.auto=nil
+        g=graph(edge("c1",1,2,1,1,0,1),edge("c2",2,3,1,1,0,1),
+            localGate,edge("c3",5,2,1,1,0,1))
+        planner,loads,reads=fixture(g,{hashes={[1]=fingerprint,[2]=fingerprint,[5]=fingerprint},
+            rows={"2\tc3\tc2"}})
+        trip=assert(planner.plan(1,3,p(0,1)))
+        assert(#trip==3 and trip[1].key=="l1" and loads[5]==1 and not loads[2])
+        -- No audited route: validate the negative fingerprint once and stop,
+        -- never silently replace the Manager's rejected crossing with a
+        -- less-strict live region-only result.
+        g=graph(edge("c1",1,2,1,1,0,1),edge("c2",2,3,1,1,0,1))
+        planner,loads,reads=fixture(g,{hashes={[1]=fingerprint,[2]=fingerprint}})
+        local failed,reason=planner.plan(1,3,p(0,1))
+        assert(not failed and reason:find('Zone 2',1,true))
+        assert(reads[2]==1 and not loads[2],"Recomputed a verified negative")
+        -- Either a stale positive or stale negative uses the actual mesh.
+        for _,positive in ipairs({false,true}) do
+            local rows=positive and {"2\tc1\tc2"} or {}
+            planner,loads,reads=fixture(g,{hashes={[1]=fingerprint,[2]=0},rows=rows})
+            assert(planner.plan(1,3,p(0,1)))
+            assert(loads[2]==1 and reads[2]==1,"Stale index did not use live mesh exactly once")
+        end
+        -- One stale zone should not force valid indexed zones to recompute.
+        local chain=graph(edge("c1",1,2,1,1,0,1),edge("c2",2,3,1,1,0,1),edge("c3",3,4,1,1,0,1))
+        planner,loads,reads=fixture(chain,{hashes={[1]=fingerprint,[2]=0,[3]=fingerprint},
+            rows={"2\tc1\tc2","3\tc2\tc3","height\t2\tc2\texit\t2"}})
+        trip=assert(planner.plan(1,4,p(0,1)))
+        assert(trip[2].a.z==1 and loads[2]==1 and not loads[3] and reads[3]==1)
+        -- Invalid catalog disables the index, including its height data.
+        planner,loads,reads=fixture(g,{catalog=0,hashes={[1]=fingerprint,[2]=fingerprint}})
+        assert(planner.plan(1,3,p(0,1)) and loads[2]==1 and not reads[2])
+        -- Exit trajectory failure must not be treated as a connected gate
+        -- merely because the approach floor belongs to the same region.
+        planner=fixture(g,{bind=function(_,_,_,e)return e.key~="c2" end})
+        assert(not planner.plan(1,3,p(0,1)))
+        -- Never apply an implausibly large correction from an index.
+        planner=fixture(g,{hashes={[1]=fingerprint},rows={"height\t1\tc1\texit\t9"}})
+        trip=assert(planner.plan(1,3,p(0,1)))
+        assert(trip[1].a.z==1)
+        -- Test chunk/tail sizes independently using actual hash acceptance.
+        for n=16380,16388 do
+            local mesh=bytes:sub(1,n)
+            planner,loads,reads=fixture(g,{hashes={[1]=fingerprint,[2]=hash(mesh)},
+                meshbytes={[2]=mesh},rows={"2\tc1\tc2"}})
+            assert(planner.plan(1,3,p(0,1)) and not loads[2],"Fingerprint tail failure "..n)
+        end
+        print("Verified positive/negative index, stale fallback, lazy height corrections, local gates, crossing safety and fingerprint chunks OK")
+    end
+    local ok,err=pcall(run)
     io.open=original
     assert(ok,err)
 end

@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.7-test.5'
+_addon.version = '0.8.7-test.6'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -1365,7 +1365,8 @@ local function mesh_tick(now)
             say(('PNAV %s... %.0fs elapsed. //pn stop cancels.'):format(j.stage,elapsed))
             j.stageNotice=now
         end
-        j.slice=clock()+.002
+        -- World planning is read-only and CPU-bound; keep each frame bounded.
+        j.slice=clock()+(j.world and .004 or .002)
         local ok,result=coroutine.resume(j.task)
         if not ok then return finish('PNAV: '..tostring(result)) end
         if coroutine.status(j.task)~='dead' then return end
@@ -1553,7 +1554,9 @@ local function go_zone(z,m,goal,dest,preview)
         end
         local function notice(kind,msg)
             journey.event(kind,msg)
-            say(msg)
+            -- Fingerprints and per-pair index details stay in the journey
+            -- trace; show actionable planning progress without chat spam.
+            if kind~='WORLD_INDEX' and kind~='WORLD_GATE' then say(msg) end
         end
         local planner=worldPlanner(exits,nav,has_mesh,load,notice,pause,function(id) return cache.file(id) end)
         local trip,detail=planner.plan(z,goal,origin,dest)

@@ -53,24 +53,38 @@ To reach a saved position, use `//pn mark`, leave the zone, then
 native walking. Cancel with `//pn stop`. Only `//pn return aa` explicitly
 delegates the zone portion of a return to AutoAttack.
 
-The offline index contains 748 directed candidates across 192 zones. It
+The bundled zone-line catalog contains directed walking candidates. It
 matches reciprocal zone lines to landing points and excludes same-zone
 transfers, unpaired lines and unusually short or long approaches. These
 are possible connections, not verification that an exit is open. There is
 no automatic door, event, warp or ferry interaction.
 
-The planner considers installed zones only. Before starting movement, it
-checks mesh-region connectivity between the proposed arrival and departure
-gates of each intervening zone, including the saved destination floor if
-applicable. If a gate pair is disconnected, it searches again without that
-pair. Parallel gates and revisiting a zone through a different entrance
-are supported. It minimizes zone changes, with estimated walking distance
-as a tie breaker. A message says which candidate zone is being inspected;
-`//pn stop` cancels planning at any time. Initial planning may take longer
-because it inspects additional meshes, but only candidate zones are loaded.
+The planner considers installed zones only. PlayerNavManager's world audit
+writes `data/world-index.tsv` (PNWORLD2), including catalog and mesh
+fingerprints, validated directional gate pairs, and unique-floor corrections.
+PlayerNav prefers these offline results. It checks fingerprints only for
+zones on candidate routes, and uses the loaded mesh bytes directly for the
+player and destination. A matching audit's rejected pairs are not re-scanned
+at runtime. Missing/stale index data and locally learned gates instead use
+live connectivity and crossing checks. A stale zone does not invalidate
+matching indexes for other zones. Original PNAV files and existing PNWORLD2
+indexes do not need to be regenerated for this behavior.
+
+The planner checks the actual starting floor and requested destination floor,
+supports parallel gates and re-entering a zone through a different entrance,
+and minimizes zone changes with estimated walking distance as a tie breaker.
 Compact region sets are reused within the planning task; only the player's
-current full mesh is kept in the normal cache. A five-minute planning
-budget prevents unbounded searches.
+full mesh is kept in the normal cache. A five-minute planning budget and
+`//pn stop` bound the search.
+
+A verified rejection means the offline audit found no usable connection
+between those specific gates on the installed mesh; it does not establish
+that the physical in-game road is impassable. PlayerNav won't invent a
+connection across separate baked regions. The journey trace records
+`WORLD_INDEX` fingerprint results, `WORLD_CANDIDATE` proposed routes,
+`WORLD_REJECT` rejected gate pairs, `WORLD_GATE` live crossing failures, and
+`WORLD_STATS` counts of fingerprints checked, live zones inspected, indexed
+pairs used, rejections and stale zones. Use `//pn log last` to locate the trace.
 
 At the start of each leg PlayerNav still checks the actual player floor,
 validates the approach and samples the crossing. The selected gate is kept

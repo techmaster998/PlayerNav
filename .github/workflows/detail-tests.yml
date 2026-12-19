@@ -17,3 +17,7 @@ jobs:
         run: luac5.1 -p modules/world_route.lua && luac5.1 -p tests/world_route.lua
       - name: Run world routing regressions
         run: lua5.1 tests/world_route.lua && luajit tests/world_route.lua
+      - name: Run cancellable loading and readiness regressions
+        run: |
+          lua5.1 tests/mesh_loading.lua && luajit tests/mesh_loading.lua
+          lua5.1 tests/zone_readiness.lua && luajit tests/zone_readiness.lua
