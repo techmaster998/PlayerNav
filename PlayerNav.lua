@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.6-test.1'
+_addon.version = '0.8.6-test.2'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -1231,6 +1231,8 @@ local function begin_mesh(z,m,dest,mode,tracking)
         if mode=='route' then return info..' | preview only.' end
         job.entry=a.entry
         job.route=route
+        job.routeTimeout=math.max(120,math.ceil(total/4+60))
+        journey.event('BUDGET',('route_timeout=%ds distance=%.1f'):format(job.routeTimeout,total))
         job.start=clock()
         say(info..' | //pn stop cancels.')
     end)
@@ -1351,7 +1353,7 @@ local function mesh_tick(now)
     end
     if j.next and now<j.next then return end
     j.next=now+.055
-    if now-j.start>120 then return finish('PNAV: route timed out.') end
+    if now-j.start>(j.routeTimeout or 120) then return finish('PNAV: route timed out.') end
     local mesh=j.mesh
     local e=j.entry
     if e then
