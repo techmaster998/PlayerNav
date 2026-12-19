@@ -62,3 +62,31 @@ if arg[1] and arg[2] then
     assert(loads[2]==1 and loads[104]==1 and not loads[231])
     print("Actual Jugner/Carpenters' Landing: both disconnected entrances rejected before movement; inspected each mesh once")
 end
+
+-- Index fixture: exercise actual parser, fingerprint and correction paths.
+do
+    local original=io.open
+    local bytes="fixture"
+    local hash=0
+    for i=1,#bytes do hash=(hash*31+bytes:byte(i))%2147483647 end
+    local function run(stale)
+        local rows={"PNWORLD2","catalog\t"..hash,"mesh\t1\t"..hash,"mesh\t2\t"..(stale and 0 or hash),"height\t1\tc1\texit\t1","2\tc1\tc2"}
+        io.open=function(path)
+            local n=1
+            return {read=function(_,mode) if mode=="*l" then n=2;return rows[1] end return bytes end,
+                lines=function() return function() local v=rows[n];n=n+1;return v end end,close=no}
+        end
+        local g=graph(edge("c1",1,2,1,9,0,1),edge("c2",2,3,1,1,0,1))
+        local api={graph=function()return g end,route=C.route}
+        local function hit(_,m)return {id=m.z}end
+        local mock={start=hit,probe=hit,goal=hit,region_set=function(_,h)return {[h.id]=true}end}
+        local loads={}
+        local planner=world(api,mock,function()return true end,function(z)loads[z]=true;return {data=bytes}end,no,no,function()return "fixture"end)
+        local trip=planner.plan(1,3,p(0,1))
+        assert(trip and trip[1].a.z==1)
+        assert((not not loads[2])==stale,"Incorrect index fallback")
+    end
+    local ok,err=pcall(function()run(false);run(true)end)
+    io.open=original
+    assert(ok,err)
+end
