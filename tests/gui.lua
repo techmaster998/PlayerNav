@@ -37,10 +37,14 @@ end
 local function check(s) assert(find(s),'Missing label '..s) end
 local m={x=-16,y=0,z=0}
 local move
+local clipboard,chatOpen,focused='',false,true
+local trace={}
 package.loaded.resources={zones={[231]={en='Northern San d\'Oria'},[230]={en='Southern San d\'Oria'}}}
 package.loaded.socket={gettime=function()return now end}
 _addon={}
 windower={addon_path='./',register_event=on,add_to_chat=function(_,s)chat[#chat+1]=s end,
+    get_from_clipboard=function()return clipboard end,has_focus=function()return focused end,
+    chat={is_open=function()return chatOpen end},
     get_windower_settings=function()return {ui_x_res=1024,ui_y_res=768} end,
     send_command=function()error('GUI must not send external commands')end,
     ffxi={get_info=function()return {zone=231}end,get_player=function()return {status=0}end,
@@ -56,6 +60,12 @@ io.open=function(path,mode)
         return {lines=function()
             local i=0;return function()i=i+1;return saved[i]end
         end,close=function()end}
+    end
+    if path=='./data/destinations.tsv' and mode=='a' then
+        return {write=function(_,v)for line in v:gmatch('[^\n]+') do saved[#saved+1]=line end;return true end,close=function()return true end}
+    end
+    if mode=='w' and path:match('journey%-%d+%.tsv$') then
+        return {write=function(_,v)trace[#trace+1]=v;return true end,flush=function()end,close=function()return true end}
     end
     if path=='./data/231.pnav' then return open(actual,mode) end
     if path=='./data/gui-position.tsv' and mode=='w' then
@@ -78,8 +88,54 @@ cmd('gui','hide');assert(not find('PlayerNav') and move)
 cmd('gui','show');check('Navigation active');assert(move)
 click('Marks');check('Navigation active. Stop')
 click('Visit mark');assert(move)
+click('New mark');assert(not find('New mark at current position') and move)
 click('Journey');click('Stop navigation');assert(not move)
 check('Idle')
+-- Deliberately leave the corridor to verify an exact terminal log event.
+click('Marks');click('Visit mark');tick(12);assert(move)
+m.x=0;m.y=0;tick(10);assert(not move)
+assert(table.concat(trace,'\n'):find('ROUTE_EXIT',1,true))
+assert(table.concat(trace,'\n'):find('xyz=0.0000,0.0000,0.0000',1,true))
+m.x=-16
+-- Use the actual GUI keyboard callback and the existing destination journal.
+local function pressKey(dik)
+    assert(emit('keyboard',dik,true,0,false))
+    assert(emit('keyboard',dik,false,0,false))
+end
+local function paste(text)
+    clipboard=text
+    assert(emit('keyboard',29,true,0,false));pressKey(47)
+    assert(emit('keyboard',29,false,0,false))
+end
+local function stored(name)
+    return dofile('modules/destinations.lua').open('./data/destinations.tsv').get(name)
+end
+assert(not emit('keyboard',30,true,0,false),'Idle GUI captured typing')
+click('New mark');check('New mark at current position')
+assert(emit('keyboard',42,true,0,false));pressKey(46);assert(emit('keyboard',42,false,0,false))
+for _,k in ipairs({30,50,25,57,2}) do pressKey(k) end
+check('Camp 1');pressKey(28)
+check('Saved destinations (10)');check('Selected: Camp 1')
+local original=assert(stored('Camp 1'))
+assert(original.zone==231 and original.x==-16 and original.y==0)
+click('New mark');paste('Camp 1');pressKey(28);check('Name already exists')
+assert(#saved==10)
+click('Cancel')
+click('Rename');check('Rename saved mark')
+paste('Camp North');click('Save')
+check('Selected: Camp North')
+assert(not stored('Camp 1') and stored('Camp North').x==original.x)
+click('Delete');check('Delete saved mark?')
+pressKey(1);assert(stored('Camp North'))
+click('Delete');click('Confirm delete');check('Saved destinations (9)');assert(not stored('Camp North'))
+-- Ordinary chat and focus loss must not be captured.
+chatOpen=true;click('New mark');check('Close the game chat box')
+assert(not emit('keyboard',30,true,0,false))
+chatOpen=false;click('New mark');focused=false
+assert(not emit('keyboard',30,true,0,false))
+focused=true;assert(not find('New mark at current position'))
+click('New mark');assert(not emit('mouse',1,1000,740,0,false))
+assert(not emit('keyboard',30,true,0,false))
 click('Settings');check('Logging is enabled.')
 click('Disable logging');check('Logging is disabled.')
 click('Enable logging');check('Logging is enabled.')
@@ -96,4 +152,4 @@ cmd('gui','show');check('Journey recording')
 emit('unload')
 for _,w in ipairs(all) do assert(w.destroyed and not w.shown) end
 io.open=open
-print('GUI tabs, paging, named route/visit, active route, stop, settings, drag, hide and unload OK')
+print('GUI tabs, create/rename/delete, persistence, keyboard focus, exact route-exit trace, route/visit, drag and unload OK')

@@ -8,16 +8,21 @@ use `//pn gui hide` to hide it entirely and `//pn gui show` to reopen it.
 The last dragged position is stored in `data/gui-position.tsv`.
 
 - Marks: browse named destinations, select one to see its coordinates,
-  preview its route or visit it. The current session mark is shown separately
-  when available. Existing `//pn mark <name>`, `//pn rename` and `//pn unmark`
-  commands remain the way to manage saved marks.
+  preview its route or visit it. Choose New mark to save your current
+  position, Rename for the selected destination, or Delete and confirm
+  to remove it. The session mark is shown separately when available.
+  The existing chat commands continue to work. The name editor accepts
+  letters, digits, spaces, hyphens and underscores (up to 80 characters).
+  Enter or Save commits; Escape or Cancel discards. Ctrl+A selects all,
+  Ctrl+V pastes a valid name. Keyboard input is captured only within the
+  explicit name dialog, while FFXI is focused and game chat is closed.
 - Travel: current zone, mesh status and the existing walking travel commands.
 - Journey: navigation status, planning stage, remaining route points when
   available, stop button and latest journey log path in chat.
 - Settings: enable or disable journey logging while idle, or hide the panel.
 
-The panel can be opened while walking. Starting another route or changing
-logging from the panel requires the current task to finish or be stopped.
+The panel can be opened while walking. Starting another route, editing
+marks or changing logging requires the current task to finish or be stopped.
 No mesh rebake or AutoAttack changes are required.
 
 ## Locations and travel
@@ -111,7 +116,10 @@ using default Manager exports. The second file is optional.
 ### Floor diagnostics and manual recovery
 
 `//pn route` prints Here and Goal with live XYZ, interpolated mesh Z, polygon,
-and region (polygon count). Different regions lack a baked connection.
+and region (polygon count). Different regions lack a baked connection. When a moving route stops for a
+floor or corridor departure, the journey log includes a ROUTE_EXIT event
+with the exact final position, expected and actual polygon, height error
+and remaining waypoints.
 Only near-identical overlapping surfaces at the exact XY can substitute for
 one another. Endpoints still require a height error below 1.25 yalms.
 If a bake misses part of the road, `//pn retrace` explicitly follows your

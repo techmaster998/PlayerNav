@@ -1,11 +1,13 @@
 -- Windower text-based panel for PlayerNav. UI state is separate from navigation.
 return function(api,clock,path)
     local texts=require('texts')
+    local Editor=assert(loadfile(windower.addon_path..'modules/name_editor.lua'))()
     local widgets,groups={},{}
     local x,y=24,150
     local expanded,hidden=false,false
     local tab,page,selected='Marks',1,nil
     local press,nextTick,signature=nil,0,nil
+    local modal,notice,captured=nil,nil,{}
     local width,height=80,22
     local cols,perPage=46,6
     local colors={
@@ -96,6 +98,80 @@ return function(api,clock,path)
     local function button(label,n,id,action,enabled,style)
         return item(label,n,enabled and (style or 'action') or 'muted',enabled and id or nil,enabled and action or nil)
     end
+    local function inputAvailable()
+        if windower.has_focus and not windower.has_focus() then return nil,'Focus FFXI before editing.' end
+        if windower.chat and windower.chat.is_open and windower.chat.is_open() then
+            return nil,'Close the game chat box before editing.'
+        end
+        return true
+    end
+    local function sameMark(a,b)
+        return a and b and a.name==b.name and a.zone==b.zone and
+            a.x==b.x and a.y==b.y and a.z==b.z and a.mapid==b.mapid
+    end
+    local function startEdit(kind,mark)
+        local state=api.state()
+        if state.busy then notice='Stop navigation before editing marks.';return end
+        if not state.zone or state.zone==0 then notice='Wait for a valid zone.';return end
+        local ok,why=inputAvailable()
+        if not ok then notice=why;return end
+        notice=nil
+        modal={kind=kind,mark=mark,zone=state.zone}
+        if kind~='delete' then modal.editor=Editor.new(kind=='rename' and mark.name or '') end
+    end
+    local function cancelEdit()
+        modal=nil;notice=nil
+    end
+    local function commitEdit()
+        if not modal then return end
+        local state=api.state()
+        if state.busy or state.zone~=modal.zone then cancelEdit();notice='Edit cancelled because state changed.';return end
+        local ok,why=inputAvailable()
+        if not ok then cancelEdit();notice=why;return end
+        if modal.mark and not sameMark(modal.mark,api.getMark(modal.mark.name)) then
+            cancelEdit();notice='The mark changed. Select it again.';return
+        end
+        local name=modal.editor and modal.editor.value():match('^%s*(.-)%s*$')
+        if modal.kind=='create' then ok,why=api.edit('create',name)
+        elseif modal.kind=='rename' then ok,why=api.edit('rename',modal.mark.name,name)
+        else ok,why=api.edit('delete',modal.mark.name) end
+        if not ok then modal.error=why or 'Could not change mark.';return end
+        local kind=modal.kind
+        cancelEdit()
+        if kind=='delete' then selected=nil;notice='Mark deleted.'
+        else
+            selected=name:lower()
+            notice=kind=='create' and 'Mark saved.' or 'Mark renamed.'
+            for i,m in ipairs(api.marks()) do
+                if m.name:lower()==selected then page=math.ceil(i/perPage);break end
+            end
+        end
+    end
+    local function displayName(name)
+        for i=1,#name,cols do line(name:sub(i,i+cols-1)) end
+    end
+    local function modalView()
+        if modal.kind=='delete' then
+            line('Delete saved mark?','title')
+            displayName(modal.mark.name)
+            line(api.zoneName(modal.mark.zone)..' | Zone '..modal.mark.zone,'muted')
+            line(('X %.2f   Y %.2f   Z %.2f'):format(modal.mark.x,modal.mark.y,modal.mark.z))
+            line('This removes the saved destination.','muted')
+            cells(button(' Confirm delete ',22,'confirm-delete',commitEdit,true,'stop'),
+                button(' Cancel ',22,'cancel-edit',cancelEdit,true))
+        else
+            line(modal.kind=='create' and 'New mark at current position' or 'Rename saved mark','title')
+            if modal.kind=='rename' then line('Current name','muted');displayName(modal.mark.name) end
+            local text,all=modal.editor.view(cols-2)
+            line(all and 'Name selected (type to replace)' or 'Name (type here)','muted')
+            line(' '..text,all and 'selected' or 'action')
+            line('Letters, numbers, spaces, - and _','muted')
+            line('Enter: save  Esc: cancel  Ctrl+A: select all','muted')
+            cells(button(' Save ',22,'save-edit',commitEdit,true,'good'),
+                button(' Cancel ',22,'cancel-edit',cancelEdit,true))
+        end
+        if modal.error then line(modal.error,'stop') end
+    end
     local function markView(state,marks)
         local total=math.max(1,math.ceil(#marks/perPage))
         page=math.max(1,math.min(page,total))
@@ -103,9 +179,12 @@ return function(api,clock,path)
         for _,m in ipairs(marks) do if m.name:lower()==selected then chosen=m;break end end
         if not chosen then selected=nil end
         line(('Saved destinations (%d)'):format(#marks),'title')
+        line('[ New mark ]',state.busy and 'muted' or 'good',not state.busy and 'new-mark' or nil,
+            not state.busy and function()startEdit('create')end or nil)
+        if notice then line(notice,'muted') end
         if #marks==0 then
             line('No saved marks.','muted')
-            line('Save one with //pn mark <name>','muted')
+            line('Choose New mark to save your location.','muted')
         else
             for i=(page-1)*perPage+1,math.min(page*perPage,#marks) do
                 local m=marks[i];local key=m.name:lower()
@@ -121,6 +200,8 @@ return function(api,clock,path)
                 line(('X %.2f   Y %.2f   Z %.2f'):format(chosen.x,chosen.y,chosen.z))
                 cells(button(' Preview route ',22,'preview:'..selected,run('route',chosen.name),not state.busy),
                     button(' Visit mark ',22,'visit:'..selected,run('visit',chosen.name),not state.busy,'good'))
+                cells(button(' Rename ',22,'rename:'..selected,function()startEdit('rename',chosen)end,not state.busy),
+                    button(' Delete ',22,'delete:'..selected,function()startEdit('delete',chosen)end,not state.busy,'stop'))
             else
                 line('Select a mark to preview or visit.','muted')
             end
@@ -131,7 +212,7 @@ return function(api,clock,path)
             cells(button(' Preview return ',22,'session-preview',run('route'),not state.busy),
                 button(' Return ',22,'session-return',run('return'),not state.busy,'good'))
         end
-        if state.busy then line('Navigation active. Stop before a new visit.','muted') end
+        if state.busy then line('Navigation active. Stop before changes.','muted') end
     end
     local function build(state,marks)
         groups={}
@@ -141,6 +222,7 @@ return function(api,clock,path)
             return
         end
         line('PlayerNav  '..api.version..'  [Minimize]','title','title')
+        if modal then return modalView() end
         local tabs={}
         for _,name in ipairs({'Marks','Travel','Journey','Settings'}) do
             local value=name
@@ -185,6 +267,12 @@ return function(api,clock,path)
             return
         end
         local state=api.state()
+        if modal then
+            local ok,why=inputAvailable()
+            if state.busy or state.zone~=modal.zone or not ok then
+                cancelEdit();notice=why or 'Edit cancelled because state changed.'
+            end
+        end
         local marks=expanded and tab=='Marks' and api.marks() or {}
         build(state,marks)
         local sig={tostring(expanded),tab,tostring(page),selected or ''}
@@ -201,11 +289,11 @@ return function(api,clock,path)
         hidden=false;expanded=true;press=nil;refresh(true)
     end
     local function hide()
-        hidden=true;expanded=false;press=nil;refresh(true)
+        cancelEdit();hidden=true;expanded=false;press=nil;refresh(true)
     end
     local function toggle()
         if hidden or not expanded then return open() end
-        expanded=false;press=nil;refresh(true)
+        cancelEdit();expanded=false;press=nil;refresh(true)
     end
     local function mouse(kind,mx,my,delta,blocked)
         if kind==2 and press then
@@ -229,14 +317,47 @@ return function(api,clock,path)
                 return true
             end
         end
+        -- Clicking outside an edit dialog releases focus immediately.
+        if modal then cancelEdit();refresh(true) end
     end
-    local M={mouse=mouse,toggle=toggle,open=open,hide=hide}
+    local function keyboard(dik,pressed,flags,blocked)
+        if not pressed then
+            local was=captured[dik];captured[dik]=nil
+            if modal and modal.editor then modal.editor.key(dik,false) end
+            return was or nil
+        end
+        if blocked then return end
+        if not modal or not expanded or hidden then captured[dik]=nil;return end
+        local state=api.state()
+        local ok,why=inputAvailable()
+        if not ok or state.busy or state.zone~=modal.zone then
+            cancelEdit();notice=why or 'Edit cancelled because state changed.';refresh(true);return
+        end
+        -- Leave operating system shortcuts alone. An explicit Alt/Win press
+        -- cancels the dialog and releases the keyboard.
+        if dik==56 or dik==184 or dik==219 or dik==220 then cancelEdit();refresh(true);return end
+        if modal.kind=='delete' then
+            if dik==1 then captured[dik]=true;cancelEdit();refresh(true);return true end
+            return
+        end
+        captured[dik]=true
+        local action,err=modal.editor.key(dik,true,windower.get_from_clipboard)
+        if action=='cancel' then cancelEdit()
+        elseif action=='submit' then commitEdit()
+        elseif modal then modal.error=err end
+        refresh(true)
+        return true
+    end
+    local M={mouse=mouse,keyboard=keyboard,toggle=toggle,open=open,hide=hide}
+    function M.cancelEditor()
+        if modal then cancelEdit();refresh(true) end
+    end
     function M.tick()
         local now=clock()
         if now>=nextTick then nextTick=now+.5;refresh(false) end
     end
     function M.destroy()
-        press=nil;hidden=true
+        cancelEdit();press=nil;hidden=true;captured={}
         for _,r in ipairs(widgets) do r.t:destroy() end
         widgets={}
     end

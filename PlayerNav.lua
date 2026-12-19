@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.7-test.1'
+_addon.version = '0.8.7-test.2'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -1436,7 +1436,16 @@ local function mesh_tick(now)
     end
     if not nav.inside(mesh,v.poly,m) then
         if not j.off then j.off=now end
-        if (not running and not onCurrent) or now-j.off>.25 then return finish('PNAV stopped: left route or wrong floor.') end
+        if (not running and not onCurrent) or now-j.off>.25 then
+            stopmove()
+            if journey.enabled() then
+                local hit=nav.probe(mesh,m,function() end)
+                journey.event('ROUTE_EXIT',('zone=%d xyz=%.4f,%.4f,%.4f expected_poly=%d target=%.4f,%.4f,%.4f next_poly=%s remaining=%d actual_poly=%s nearest_poly=%s mesh_z=%s height_delta=%s off_seconds=%.3f'):format(
+                    j.zone,m.x,m.y,m.z,v.poly,v.x,v.y,v.z,tostring(n>1 and route[n-1].poly or nil),n,
+                    tostring(hit.id),tostring(hit.nearest),tostring(hit.z),tostring(hit.delta),now-j.off))
+            end
+            return finish('PNAV stopped: left route or wrong floor.')
+        end
     else j.off=nil end
     if verify_move(j,m,v.x-m.x,v.y-m.y,now) then return end
     if not j.best or d<j.best-.12 then j.best=d;j.at=now end
@@ -1565,6 +1574,20 @@ local function waypoint(cmd,option)
 end
 
 local gui
+-- The chat commands and GUI use the same storage and movement checks.
+local function edit_destination(op,name,new)
+    local ok,why
+    if S then why='Use //pn stop first.'
+    elseif op=='delete' then ok,why=destinations.remove(name)
+    elseif op=='rename' then ok,why=destinations.rename(name,new)
+    elseif op=='create' then
+        local m,z=position(),zone()
+        if not m or not z or z==0 then why='Wait for normal movement and a valid position.'
+        else ok,why=destinations.save(name,{zone=z,x=m.x,y=m.y,z=m.z,mapid=locations.map(m)}) end
+    else why='Unknown mark operation.' end
+    say(ok and ('Named destination '..(op=='create' and 'saved' or op=='rename' and 'renamed' or 'deleted')..'.') or why)
+    return ok,why
+end
 local function command(cmd,name,y,alt,extra,...)
     cmd=(cmd or 'help'):lower()
     if cmd=='gui' then
@@ -1587,19 +1610,13 @@ local function command(cmd,name,y,alt,extra,...)
         return
     end
     if cmd=='unmark' or cmd=='rename' or (cmd=='mark' and name) then
-        if S then return say('Use //pn stop first.') end
-        local ok,why
-        if cmd=='unmark' then ok,why=destinations.remove(namedQuery)
-        elseif cmd=='rename' then
+        if cmd=='unmark' then return edit_destination('delete',namedQuery) end
+        if cmd=='rename' then
             local old,new=namedQuery:match('^(.-)%s+=>%s+(.+)$')
             if not old then old,new=name,y; if alt or extra then return say('Use //pn rename Old Name => New Name.') end end
-            ok,why=destinations.rename(old,new)
-        else
-            local m,z=position(),zone()
-            if not m or not z or z==0 then return say('Wait for normal movement and a valid position.') end
-            ok,why=destinations.save(namedQuery,{zone=z,x=m.x,y=m.y,z=m.z,mapid=locations.map(m)})
+            return edit_destination('rename',old,new)
         end
-        return say(ok and ('Named destination '..(cmd=='mark' and 'saved' or cmd=='rename' and 'renamed' or 'deleted')..'.') or why)
+        return edit_destination('create',namedQuery)
     end
     if cmd=='visit' or (cmd=='return' and name and namedQuery:lower()~='aa' and namedQuery:lower()~='travel') or (cmd=='route' and name and destinations.get(namedQuery)) then
         if S then return say('Use //pn stop first.') end
@@ -1707,7 +1724,8 @@ do
     local ok,result=pcall(function()
         local factory=assert(loadfile(windower.addon_path..'modules/gui.lua'))()
         return factory({
-            version=_addon.version,command=command,marks=destinations.list,zoneName=zoneName,
+            version=_addon.version,command=command,marks=destinations.list,getMark=destinations.get,
+            edit=edit_destination,zoneName=zoneName,
             state=function()
                 return {zone=zone(),busy=S~=nil,status=S and S.name or nil,
                     stage=S and (S.task and S.stage or S.phase) or nil,
@@ -1725,6 +1743,12 @@ windower.register_event('addon command',command)
 windower.register_event('mouse',function(...)
     if not gui then return end
     local ok,result=pcall(gui.mouse,...)
+    if not ok then guiFailed(result);return end
+    return result
+end)
+windower.register_event('keyboard',function(...)
+    if not gui then return end
+    local ok,result=pcall(gui.keyboard,...)
     if not ok then guiFailed(result);return end
     return result
 end)
@@ -1953,6 +1977,7 @@ windower.register_event('prerender',function()
     windower.ffxi.run(dx,dy); running=true
 end)
 windower.register_event('zone change',function(newZone)
+    if gui then pcall(gui.cancelEditor) end
     cache.reset()
     if mark then mark.gap=true;mark.points={} end
     geo_checkpoint=nil;last_seen=nil;stopmove()
@@ -1968,7 +1993,10 @@ windower.register_event('zone change',function(newZone)
         say('Entered zone '..z..'. Waiting for normal movement.')
     elseif S.phase~='travel' and S.phase~='query' then finish('Zone changed; stopped.') end
 end)
-windower.register_event('logout',function() cache.reset(); mark=nil; protection_end={}; finish() end)
+windower.register_event('logout',function()
+    if gui then pcall(gui.cancelEditor) end
+    cache.reset(); mark=nil; protection_end={}; finish()
+end)
 windower.register_event('unload',function()
     if gui then pcall(gui.destroy);gui=nil end
     stopmove();journey.finish('Addon unloaded')
