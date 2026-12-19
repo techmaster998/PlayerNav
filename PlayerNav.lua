@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.7-test.2'
+_addon.version = '0.8.7-test.3'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -1595,7 +1595,8 @@ local function command(cmd,name,y,alt,extra,...)
         if not name or name=='toggle' then gui.toggle()
         elseif name=='show' then gui.open()
         elseif name=='hide' then gui.hide()
-        else say('Use //pn gui [show|hide|toggle].') end
+        elseif name=='size' or name=='scale' then return say(gui.size(y))
+        else say('Use //pn gui [show|hide|toggle|size 10-32|size reset].') end
         return
     end
     if cmd=='log' then return say(journey.command(name)) end

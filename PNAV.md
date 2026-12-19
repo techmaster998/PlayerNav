@@ -5,7 +5,14 @@
 Click the compact `[PN]` button or use `//pn gui` to open PlayerNav's
 panel. Drag the title bar to move it. Click the title to minimize it, or
 use `//pn gui hide` to hide it entirely and `//pn gui show` to reopen it.
-The last dragged position is stored in `data/gui-position.tsv`.
+The default font size is 18 points. Use the title bar's - and + buttons
+or the Smaller and Larger buttons in Settings. You can also type
+`//pn gui size 22` (any whole number from 10 to 32), or
+`//pn gui size reset` to return to 18. Both size and position persist
+in `data/gui-position.tsv`. The panel adapts to the game window and
+provides Up/Down controls and mouse-wheel scrolling on longer views.
+If the requested size cannot fit the window width, the font is reduced
+to fit, without changing your saved preference.
 
 - Marks: browse named destinations, select one to see its coordinates,
   preview its route or visit it. Choose New mark to save your current
@@ -19,7 +26,7 @@ The last dragged position is stored in `data/gui-position.tsv`.
 - Travel: current zone, mesh status and the existing walking travel commands.
 - Journey: navigation status, planning stage, remaining route points when
   available, stop button and latest journey log path in chat.
-- Settings: enable or disable journey logging while idle, or hide the panel.
+- Settings: adjust panel font size, enable or disable journey logging while idle, or hide the panel.
 
 The panel can be opened while walking. Starting another route, editing
 marks or changing logging requires the current task to finish or be stopped.

@@ -10,6 +10,9 @@ return function(api,clock,path)
     local modal,notice,captured=nil,nil,{}
     local width,height=80,22
     local cols,perPage=46,6
+    local defaultSize,minSize,maxSize=18,10,32
+    local requestedSize,fontSize=defaultSize,defaultSize
+    local scrollOffset,scrollLast,scrollCount=1,0,0
     local colors={
         title={128,212,255,17,28,43}, normal={224,233,243,22,34,48},
         muted={156,174,190,22,34,48}, action={150,219,255,27,48,67},
@@ -20,13 +23,20 @@ return function(api,clock,path)
     if file then
         local line=file:read('*l') or ''
         file:close()
-        local px,py=line:match('^(%-?%d+)\t(%-?%d+)$')
-        px,py=tonumber(px),tonumber(py)
+        local px,py,ps=line:match('^(%-?%d+)\t(%-?%d+)\t(%d+)$')
+        if not px then px,py=line:match('^(%-?%d+)\t(%-?%d+)$') end
+        px,py,ps=tonumber(px),tonumber(py),tonumber(ps)
         if px and py and math.abs(px)<10000 and math.abs(py)<10000 then x,y=px,py end
+        if ps and ps>=minSize and ps<=maxSize then requestedSize=ps;fontSize=ps end
     end
     local function savePosition()
         local f=io.open(path,'w')
-        if f then f:write(('%d\t%d\n'):format(math.floor(x),math.floor(y)));f:close() end
+        if f then f:write(('%d\t%d\t%d\n'):format(math.floor(x),math.floor(y),requestedSize));f:close() end
+    end
+    local function changeSize(n)
+        requestedSize=math.max(minSize,math.min(maxSize,n))
+        scrollOffset=1
+        savePosition()
     end
     local function clean(s) return tostring(s or ''):gsub('[%c]',' ') end
     local function fit(s,n)
@@ -46,8 +56,8 @@ return function(api,clock,path)
     end
     local function allocate(i)
         if widgets[i] then return widgets[i] end
-        local t=texts.new(' ',{pos={x=x,y=y},text={font='Consolas',size=11,red=224,green=233,blue=243},
-            bg={visible=true,alpha=235,red=22,green=34,blue=48},flags={draggable=false},padding=3})
+        local t=texts.new(' ',{pos={x=x,y=y},text={font='Consolas',size=fontSize,red=224,green=233,blue=243},
+            bg={visible=true,alpha=235,red=22,green=34,blue=48},flags={draggable=false},padding=math.max(3,math.floor(fontSize/5))})
         local r={t=t};widgets[i]=r
         return r
     end
@@ -61,15 +71,20 @@ return function(api,clock,path)
         groups[#groups+1]={...}
     end
     local function redraw()
-        -- Reuse the same text objects and leave unchanged labels untouched.
-        local i,dy,maxWidth=0,0,0
-        for _,group in ipairs(groups) do
-            local dx,rowHeight=0,0
+        -- Measure real Windower text extents at the requested font size.
+        -- Keep the title/tabs accessible, even on small game resolutions.
+        local sw,sh=screen()
+        local used=0
+        local function measure(group)
+            local row={items={},w=0,h=0}
             for _,spec in ipairs(group) do
-                i=i+1
-                local r=allocate(i)
-                r.active=true;r.dx=dx;r.dy=dy
+                used=used+1
+                local r=allocate(used)
                 r.id,r.action=spec.id,spec.action
+                if r.fontSize~=fontSize then
+                    r.t:size(fontSize);r.t:pad(math.max(3,math.floor(fontSize/5)))
+                    r.fontSize=fontSize
+                end
                 if r.label~=spec.label then r.t:text(spec.label);r.label=spec.label end
                 if r.style~=spec.style then
                     local c=colors[spec.style]
@@ -77,15 +92,70 @@ return function(api,clock,path)
                 end
                 r.t:show()
                 local w,h=r.t:extents()
-                if type(w)~='number' or w<=0 then w=#spec.label*8+6 end
-                if type(h)~='number' or h<=0 then h=22 end
-                dx=dx+w+2;rowHeight=math.max(rowHeight,h)
+                if type(w)~='number' or w<=0 then w=#spec.label*fontSize*.8+6 end
+                if type(h)~='number' or h<=0 then h=fontSize*1.6+6 end
+                row.items[#row.items+1]={widget=r,dx=row.w}
+                row.w=row.w+w+2;row.h=math.max(row.h,h)
             end
-            maxWidth=math.max(maxWidth,dx-2)
-            dy=dy+rowHeight+2
+            row.w=math.max(0,row.w-2)
+            return row
         end
-        for j=i+1,#widgets do
-            local r=widgets[j];r.active=false;r.id=nil;r.action=nil;r.t:hide()
+        local rows,totalHeight,maxWidth
+        fontSize=requestedSize
+        repeat
+            used=0;rows={};totalHeight,maxWidth=0,0
+            for _,group in ipairs(groups) do
+                local row=measure(group)
+                rows[#rows+1]=row
+                totalHeight=totalHeight+row.h+2;maxWidth=math.max(maxWidth,row.w)
+            end
+            if maxWidth<=sw-8 or fontSize<=minSize then break end
+            fontSize=math.max(minSize,math.min(fontSize-1,math.floor(fontSize*(sw-8)/maxWidth)))
+        until false
+        local fixed=expanded and (modal and 1 or 2) or 1
+        local visible={}
+        if #rows>fixed and totalHeight>sh-8 then
+            local fixedHeight=0
+            for i=1,fixed do visible[#visible+1]=rows[i];fixedHeight=fixedHeight+rows[i].h+2 end
+            scrollCount=#rows-fixed
+            scrollOffset=math.max(1,math.min(scrollOffset,scrollCount))
+            local function footerItem(label,n,id,action,enabled)
+                return item(label,n,enabled and 'action' or 'muted',enabled and id or nil,enabled and action or nil)
+            end
+            -- Measure a footer before reserving space for the visible body.
+            local footerIndex=used
+            local footer=measure({item('  Up  ',12,'muted'),item(' ',18,'muted'),item(' Down  ',12,'muted')})
+            local available=math.max(1,sh-8-fixedHeight-footer.h-2)
+            local usedHeight=0
+            scrollLast=scrollOffset-1
+            for i=scrollOffset,scrollCount do
+                local row=rows[fixed+i]
+                if usedHeight+row.h+2>available and scrollLast>=scrollOffset then break end
+                visible[#visible+1]=row
+                usedHeight=usedHeight+row.h+2;scrollLast=i
+            end
+            -- Keep body navigation on screen. Scrolling is separate from
+            -- the named-mark page controls.
+            local stride=math.max(1,scrollLast-scrollOffset)
+            used=footerIndex
+            footer=measure({
+                footerItem(' ^ Up ',12,'scroll-up',function()scrollOffset=math.max(1,scrollOffset-stride)end,scrollOffset>1),
+                item((' %d-%d / %d '):format(scrollOffset,scrollLast,scrollCount),18,'muted'),
+                footerItem(' Down v ',12,'scroll-down',function()scrollOffset=math.min(scrollCount,scrollOffset+stride)end,scrollLast<scrollCount)
+            })
+            visible[#visible+1]=footer
+        else
+            visible=rows;scrollOffset=1;scrollLast=0;scrollCount=0
+        end
+        for _,r in ipairs(widgets) do r.active=false;r.t:hide() end
+        local dy=0
+        maxWidth=0
+        for _,row in ipairs(visible) do
+            for _,cell in ipairs(row.items) do
+                local r=cell.widget
+                r.active=true;r.dx=cell.dx;r.dy=dy;r.t:show()
+            end
+            dy=dy+row.h+2;maxWidth=math.max(maxWidth,row.w)
         end
         width,height=maxWidth,math.max(1,dy-2)
         position()
@@ -115,12 +185,12 @@ return function(api,clock,path)
         if not state.zone or state.zone==0 then notice='Wait for a valid zone.';return end
         local ok,why=inputAvailable()
         if not ok then notice=why;return end
-        notice=nil
+        notice=nil;scrollOffset=1
         modal={kind=kind,mark=mark,zone=state.zone}
         if kind~='delete' then modal.editor=Editor.new(kind=='rename' and mark.name or '') end
     end
     local function cancelEdit()
-        modal=nil;notice=nil
+        modal=nil;notice=nil;scrollOffset=1
     end
     local function commitEdit()
         if not modal then return end
@@ -221,13 +291,15 @@ return function(api,clock,path)
             line(state.busy and ' [PN *] ' or ' [PN] ','title','title')
             return
         end
-        line('PlayerNav  '..api.version..'  [Minimize]','title','title')
+        cells(item('PlayerNav '..api.version..' [Minimize]',36,'title','title'),
+            button(' - ',5,'size-down',function()changeSize(requestedSize-2)end,requestedSize>minSize),
+            button(' + ',5,'size-up',function()changeSize(requestedSize+2)end,requestedSize<maxSize))
         if modal then return modalView() end
         local tabs={}
         for _,name in ipairs({'Marks','Travel','Journey','Settings'}) do
             local value=name
             tabs[#tabs+1]=item(' '..name..' ',10,tab==name and 'selected' or 'action','tab:'..name,
-                function()tab=value end)
+                function()tab=value;scrollOffset=1 end)
         end
         groups[#groups+1]=tabs
         if tab=='Marks' then markView(state,marks)
@@ -251,6 +323,10 @@ return function(api,clock,path)
             line('[ Stop navigation ]',state.busy and 'stop' or 'muted',state.busy and 'stop' or nil,
                 state.busy and run('stop') or nil)
         else
+            line(('GUI size: %d pt'):format(requestedSize),'title')
+            if fontSize<requestedSize then line('Fitted to current window: '..fontSize..' pt','muted') end
+            cells(button(' Smaller ',22,'settings-size-down',function()changeSize(requestedSize-2)end,requestedSize>minSize),
+                button(' Larger ',22,'settings-size-up',function()changeSize(requestedSize+2)end,requestedSize<maxSize,'good'))
             line('Journey recording','title')
             line(state.logging and 'Logging is enabled.' or 'Logging is disabled.')
             cells(button(' Enable logging ',22,'log-on',run('log','on'),not state.busy and not state.logging),
@@ -274,8 +350,17 @@ return function(api,clock,path)
             end
         end
         local marks=expanded and tab=='Marks' and api.marks() or {}
+        local _,sh=screen()
+        local newPerPage=math.max(1,math.min(6,math.floor((sh-8)/(requestedSize*1.6+8))-12))
+        if newPerPage~=perPage then
+            local anchor=(page-1)*perPage+1
+            perPage=newPerPage;page=math.ceil(anchor/perPage)
+            if selected then for i,m in ipairs(marks) do
+                if m.name:lower()==selected then page=math.ceil(i/perPage);break end
+            end end
+        end
         build(state,marks)
-        local sig={tostring(expanded),tab,tostring(page),selected or ''}
+        local sig={tostring(expanded),tab,tostring(page),selected or '',tostring(requestedSize),tostring(scrollOffset)}
         for _,group in ipairs(groups) do
             for _,spec in ipairs(group) do
                 sig[#sig+1]=spec.label;sig[#sig+1]=spec.style;sig[#sig+1]=spec.id or ''
@@ -286,7 +371,7 @@ return function(api,clock,path)
         if force or sig~=signature then signature=sig;redraw() end
     end
     local function open()
-        hidden=false;expanded=true;press=nil;refresh(true)
+        hidden=false;expanded=true;press=nil;scrollOffset=1;refresh(true)
     end
     local function hide()
         cancelEdit();hidden=true;expanded=false;press=nil;refresh(true)
@@ -308,6 +393,12 @@ return function(api,clock,path)
             if math.abs(mx-press.mx)+math.abs(my-press.my)>4 then press.moved=true end
             if press.moved then x,y=mx-press.dx,my-press.dy;position() end
             return true
+        end
+        if kind==10 and not hidden and expanded and not blocked and scrollCount>0 and
+            mx>=x and mx<=x+width and my>=y and my<=y+height then
+            if delta and delta>0 then scrollOffset=math.max(1,scrollOffset-2)
+            elseif delta and delta<0 and scrollLast<scrollCount then scrollOffset=math.min(scrollCount,scrollOffset+2) end
+            refresh(true);return true
         end
         if kind~=1 or hidden or blocked then return end
         for _,r in ipairs(widgets) do
@@ -349,6 +440,17 @@ return function(api,clock,path)
         return true
     end
     local M={mouse=mouse,keyboard=keyboard,toggle=toggle,open=open,hide=hide}
+    function M.size(value)
+        if value then
+            local n=value=='reset' and defaultSize or tonumber(value)
+            if not n or n%1~=0 or n<minSize or n>maxSize then
+                return 'Use //pn gui size 10-32, or //pn gui size reset.'
+            end
+            changeSize(n);open()
+        end
+        return ('PlayerNav GUI size: %d pt%s.'):format(requestedSize,
+            fontSize<requestedSize and (' (fitted to '..fontSize..' pt for the window)') or '')
+    end
     function M.cancelEditor()
         if modal then cancelEdit();refresh(true) end
     end

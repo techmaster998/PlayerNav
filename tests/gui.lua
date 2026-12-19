@@ -7,13 +7,15 @@ end
 local function emit(k,...)
     for _,f in ipairs(events[k] or {}) do if f(...) then return true end end
 end
-package.loaded.texts={new=function()
-    local t={}
+package.loaded.texts={new=function(_,settings)
+    local t={fontSize=settings.text.size,padding=settings.padding}
     function t:show() self.shown=true end
     function t:hide() self.shown=false end
     function t:text(s) self.label=s end
     function t:pos(x,y) self.x=x;self.y=y end
-    function t:extents() return #self.label*8+6,22 end
+    function t:size(n) self.fontSize=n end
+    function t:pad(n) self.padding=n end
+    function t:extents() return #self.label*self.fontSize*.7+self.padding*2,self.fontSize*1.35+self.padding*2 end
     function t:color(...) end
     function t:bg_color(...) end
     function t:hover(x,y)
@@ -38,6 +40,7 @@ local function check(s) assert(find(s),'Missing label '..s) end
 local m={x=-16,y=0,z=0}
 local move
 local clipboard,chatOpen,focused='',false,true
+local screenW,screenH=1024,768
 local trace={}
 package.loaded.resources={zones={[231]={en='Northern San d\'Oria'},[230]={en='Southern San d\'Oria'}}}
 package.loaded.socket={gettime=function()return now end}
@@ -45,7 +48,7 @@ _addon={}
 windower={addon_path='./',register_event=on,add_to_chat=function(_,s)chat[#chat+1]=s end,
     get_from_clipboard=function()return clipboard end,has_focus=function()return focused end,
     chat={is_open=function()return chatOpen end},
-    get_windower_settings=function()return {ui_x_res=1024,ui_y_res=768} end,
+    get_windower_settings=function()return {ui_x_res=screenW,ui_y_res=screenH} end,
     send_command=function()error('GUI must not send external commands')end,
     ffxi={get_info=function()return {zone=231}end,get_player=function()return {status=0}end,
     get_mob_by_target=function()return m end,run=function(x,y)move=x and {x,y} or nil end}}
@@ -53,7 +56,7 @@ local open=io.open
 local saved={}
 for i=1,8 do saved[#saved+1]=('S\tDestination %02d\t231\t16\t0\t0\t1'):format(i) end
 saved[#saved+1]='S\tTest Mark With Spaces\t231\t16\t0\t0\t1'
-local positionFile
+local positionFile='24\t150\n'
 local actual=assert(arg[1])
 io.open=function(path,mode)
     if path=='./data/destinations.tsv' and mode=='r' then
@@ -68,13 +71,16 @@ io.open=function(path,mode)
         return {write=function(_,v)trace[#trace+1]=v;return true end,flush=function()end,close=function()return true end}
     end
     if path=='./data/231.pnav' then return open(actual,mode) end
+    if path=='./data/gui-position.tsv' and mode=='r' and positionFile then
+        return {read=function()return positionFile:gsub('\n$','')end,close=function()end}
+    end
     if path=='./data/gui-position.tsv' and mode=='w' then
         return {write=function(_,v)positionFile=v;return true end,close=function()return true end}
     end
 end
 dofile('PlayerNav.lua')
 local cmd=function(...)emit('addon command',...)end
-check('[PN]')
+check('[PN]');assert(find('[PN]').fontSize==18)
 click('[PN]');check('Saved destinations (9)');check('Destination 01')
 assert(not find('Destination 07'))
 click('Next >');check('Destination 07');check('Test Mark With Spaces')
@@ -83,6 +89,13 @@ click('Preview route');tick(12)
 assert(not move and table.concat(chat,'\n'):find('preview only',1,true))
 click('Visit mark');tick(12);assert(move)
 click('Journey');check('Navigation active');check('Stop navigation')
+-- Scaling while a journey is active must leave movement intact.
+click(' + ');assert(move and find('[Minimize]').fontSize==20)
+cmd('gui','size','22');assert(move and find('[Minimize]').fontSize==22)
+assert(positionFile:match('\t22\n$'))
+click(' - ');assert(move and find('[Minimize]').fontSize==20)
+cmd('gui','size','bad');assert(find('[Minimize]').fontSize==20)
+cmd('gui','size','reset');assert(move and find('[Minimize]').fontSize==18)
 -- UI open/close is permitted mid-route and does not cancel it.
 cmd('gui','hide');assert(not find('PlayerNav') and move)
 cmd('gui','show');check('Navigation active');assert(move)
@@ -136,7 +149,9 @@ assert(not emit('keyboard',30,true,0,false))
 focused=true;assert(not find('New mark at current position'))
 click('New mark');assert(not emit('mouse',1,1000,740,0,false))
 assert(not emit('keyboard',30,true,0,false))
-click('Settings');check('Logging is enabled.')
+click('Settings');check('Logging is enabled.');check('GUI size: 18 pt')
+click(' Larger ');check('GUI size: 20 pt');assert(find('[Minimize]').fontSize==20)
+click(' Smaller ');check('GUI size: 18 pt');assert(find('[Minimize]').fontSize==18)
 click('Disable logging');check('Logging is disabled.')
 click('Enable logging');check('Logging is enabled.')
 -- Dragging the header moves but does not minimize it.
@@ -149,7 +164,43 @@ assert(header.x==hx+50 and header.y==hy+40 and positionFile)
 click('Travel');check('Current area');check('Northern San')
 click('Settings');click('Hide panel');assert(not find('PlayerNav'))
 cmd('gui','show');check('Journey recording')
+-- The full panel must fit the UI viewport at large scale or a smaller
+-- window. All body rows, including actions, should remain reachable.
+local function onScreen()
+    for _,w in ipairs(all) do if w.shown then
+        local width,height=w:extents()
+        assert(w.x>=0 and w.y>=0 and w.x+width<=screenW+.01 and w.y+height<=screenH+.01,
+            'GUI clipped: '..w.label)
+    end end
+end
+cmd('gui','scale','32');assert(positionFile:match('\t32\n$'))
+screenW,screenH=640,480;tick(12);onScreen()
+check('[Minimize]');check('GUI size: 32 pt');assert(find('[Minimize]').fontSize<32)
+screenW,screenH=1024,360;tick(12);onScreen()
+local function scrollTo(label)
+    for i=1,30 do
+        onScreen()
+        if find(label) then return end
+        local down=find('Down v')
+        assert(down,'No scroll control for '..label)
+        click('Down v')
+    end
+    error('Could not reach '..label)
+end
+scrollTo('Hide panel')
+assert(emit('mouse',10,find('[Minimize]').x+5,find('[Minimize]').y+5,120,false))
+scrollTo('Hide panel')
+click('Marks');scrollTo('New mark');click('New mark')
+scrollTo(' Cancel ');click(' Cancel ')
+cmd('gui','size','reset');onScreen();assert(find('[Minimize]').fontSize==18)
+screenW,screenH=1024,768;tick(12);onScreen()
+-- Reload GUI using the real factory and the mock preference file.
+cmd('gui','size','24');assert(positionFile:match('\t24\n$'))
 emit('unload')
+local guiFactory=assert(loadfile('modules/gui.lua'))()
+local reopened=guiFactory({version='test',state=function()return {} end,marks=function()return {} end},function()return now end,'./data/gui-position.tsv')
+assert(find('[PN]').fontSize==24)
+reopened.destroy()
 for _,w in ipairs(all) do assert(w.destroyed and not w.shown) end
 io.open=open
-print('GUI tabs, create/rename/delete, persistence, keyboard focus, exact route-exit trace, route/visit, drag and unload OK')
+print('GUI tabs, mark editing, route/visit, exact route-exit trace, font scaling, responsive scrolling, persistence, keyboard focus, drag and unload OK')
