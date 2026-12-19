@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.6-test.5'
+_addon.version = '0.8.6-test.6'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -1163,6 +1163,7 @@ local function has_mesh(z) return cache.file(z)~=nil end
 local function begin_mesh(z,m,dest,mode,tracking)
     local origin={x=m.x,y=m.y,z=m.z}
     local job={tracking=tracking,dest=dest,zone=z,phase='pnav',name='PNAV '..mode,start=clock()}
+    job.stage='loading';job.stageStart=job.start
     S=job
     if mode~='mesh' and mode~='maps' then
         journey.start(z,origin,dest,mode)
@@ -1175,6 +1176,8 @@ local function begin_mesh(z,m,dest,mode,tracking)
         end
         local mesh=cache.get(z,file,pause,mode=='mesh' or mode=='maps')
         if not mesh then return 'Missing PNAV for zone '..z..'. Export from PlayerNavManager.' end
+        job.stage=mode=='maps' and 'indexing' or 'planning'
+        job.stageStart=clock();job.stageNotice=nil
         if mode=='maps' then return cache.index(mesh,file,pause) end
         job.mesh=mesh
         journey.event('MESH',('zone=%d version=%d polygons=%d bytes=%d load_elapsed=%.2f'):format(z,mesh.version,mesh.count,#mesh.data,clock()-job.start))
@@ -1351,8 +1354,14 @@ local function mesh_tick(now)
     end
     if j.waiting then return end
     if j.task then
-        if now-j.start>(j.name=='PNAV maps' and 180 or 15) then return finish('PNAV planning timed out.') end
-        j.slice=now+.002
+        local limit=j.stage=='planning' and 90 or 180
+        local elapsed=now-j.stageStart
+        if elapsed>limit then return finish('PNAV '..j.stage..' timed out.') end
+        if elapsed>=5 and (not j.stageNotice or now-j.stageNotice>=15) then
+            say(('PNAV %s... %.0fs elapsed. //pn stop cancels.'):format(j.stage,elapsed))
+            j.stageNotice=now
+        end
+        j.slice=clock()+.002
         local ok,result=coroutine.resume(j.task)
         if not ok then return finish('PNAV: '..tostring(result)) end
         if coroutine.status(j.task)~='dead' then return end

@@ -21,12 +21,32 @@ return function(nav,res,clock)
     function M.file(z,force)
         return (not force and current==z and loaded and path) or resolve(z)
     end
-    function M.get(z,file,pause,force)
-        task=nil
-        if not force and loaded and current==z and path==file then return loaded end
+    local function begin(z,file)
         M.reset()
         current,path,checked=z,file,true
-        if file then loaded=nav.load(file,pause) end
+        if file then
+            task=coroutine.create(function()
+                return nav.load(file,function() if clock()>=deadline then coroutine.yield() end end)
+            end)
+        end
+    end
+    local function step(slice)
+        deadline=clock()+slice
+        local ok,result=coroutine.resume(task)
+        if not ok then task=nil;return result end
+        if coroutine.status(task)=='dead' then loaded=result;task=nil end
+    end
+    function M.get(z,file,pause,force)
+        if force or current~=z or path~=file or (not loaded and not task) then
+            begin(z,file)
+        end
+        -- Resume the idle loader. If a route is cancelled, its loader stays
+        -- owned by the cache and can continue on subsequent idle frames.
+        while task do
+            local err=step(.002)
+            if err then error(err,0) end
+            if task then pause() end
+        end
         return loaded
     end
     function M.tick(now)
@@ -35,21 +55,10 @@ return function(nav,res,clock)
         local info=windower.ffxi.get_info()
         local z=info and info.zone
         if not z or z==0 then return end
-        if current~=z then M.reset();current=z end
-        if not checked then
-            checked=true
-            path=resolve(z)
-            if path then
-                task=coroutine.create(function()
-                    loaded=nav.load(path,function() if clock()>=deadline then coroutine.yield() end end)
-                end)
-            end
-        end
+        if current~=z or not checked then begin(z,resolve(z)) end
         if task then
-            deadline=now+.001
-            local ok,err=coroutine.resume(task)
-            if coroutine.status(task)=='dead' then task=nil end
-            if not ok then return 'PNAV load failed: '..tostring(err) end
+            local err=step(.001)
+            if err then return 'PNAV load failed: '..tostring(err) end
         end
     end
     function M.status()

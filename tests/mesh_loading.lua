@@ -1,0 +1,59 @@
+-- Simulate a slow low-FPS load and plan without using installed meshes.
+local events,now,messages={},0,{}
+local m={x=584.03,y=559.42,z=-5.52}
+local function byte(n) return string.char(n%256,math.floor(n/256)) end
+local function vertex(x,y) return byte(0)..byte(x)..byte(0)..byte(y)..byte(0)..byte(0xc0c0) end
+local floor='PNAV'..byte(1)..byte(4)..byte(1)..
+    vertex(0x4411,0x440a)..vertex(0x4415,0x440a)..vertex(0x4415,0x440e)..vertex(0x4411,0x440e)..
+    string.char(4)..byte(0)..byte(1)..byte(2)..byte(3)..string.rep(string.char(255),8)
+local open,load=io.open,loadfile
+io.open=function(path)
+    if path=='./data/104.pnav' or path=='./data/105.pnav' then
+        return {read=function() return floor end,close=function() end}
+    end
+end
+package.loaded.resources={zones={[104]={en='Jugner Forest'},[105]={en='Batallia Downs'}}}
+package.loaded.socket={gettime=function()return now end}
+_addon={}
+windower={addon_path='./',register_event=function(k,f)events[k]=f end,
+    add_to_chat=function(_,s)messages[#messages+1]=s end,
+    ffxi={get_info=function()return {zone=104}end,get_player=function()return {status=0}end,
+    get_mob_by_target=function()return m end,run=function(x)assert(not x,'Unexpected movement')end}}
+local loads,steps=0,0
+loadfile=function(path,...)
+    local f=assert(load(path,...))
+    if path~='./modules/pnav.lua' then return f end
+    return function()
+        local nav=f()
+        local realLoad,realStart=nav.load,nav.start
+        local function slow(pause)
+            for i=1,600 do now=now+.003;steps=steps+1;pause() end
+        end
+        nav.load=function(file,pause)loads=loads+1;slow(pause);return realLoad(file,pause) end
+        nav.start=function(g,pos,pause)slow(pause);return realStart(g,pos,pause) end
+        return nav
+    end
+end
+dofile('PlayerNav.lua')
+local cmd=events['addon command']
+local function tick(n)
+    for i=1,n do now=now+.06;events.prerender() end
+end
+tick(10)
+assert(loads==1 and steps==10)
+cmd('route','105')
+tick(10)
+assert(loads==1 and steps==20)
+cmd('stop')
+tick(10)
+assert(loads==1 and steps==30,'Cancelling a route discarded the cache load')
+cmd('route','105')
+tick(1300)
+local log=table.concat(messages,'\n')
+assert(log:find('PNAV loading...',1,true) and log:find('PNAV planning...',1,true),log)
+assert(log:find('preview only',1,true) and not log:find('timed out',1,true),log)
+assert(loads==1)
+cmd('status')
+assert(messages[#messages]:find('Loaded 104.pnav',1,true),messages[#messages])
+io.open,loadfile=open,load
+print('Slow loading, cancellation, planning and cache reuse OK')
