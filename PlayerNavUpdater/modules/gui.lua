@@ -16,11 +16,11 @@ local info=make(' Installed: not verified               ',25,{230,230,230})
 local stable=make(' [ ] Stable releases                   ',50,{180,230,190})
 local experimental=make(' [ ] Feature-Testing                   ',75,{240,200,130})
 local actions=make(' [Install]     [Rollback]    [Refresh] ',100,{150,200,255})
-local footer=make(' Preview only - no files changed       ',125,{230,230,230})
+local footer=make(' Ready       ',125,{230,230,230})
 local function refresh()
  local i=controller.state().installation
  info:text(' Installed: '..controller.summary():sub(1,48)..' ')
- stable:text((controller.state().selected=='Stable' and ' [*]' or ' [ ]')..' Stable release v0.7.6             ')
+ stable:text((controller.state().selected=='Stable' and ' [*]' or ' [ ]')..' Latest stable release             ')
  experimental:text((controller.state().selected=='Feature-Testing' and ' [*]' or ' [ ]')..' Feature-Testing                   ')
  footer:text(' '..controller.state().status..' | Rollback: '..(i.rollback and 'yes' or 'no')..' ')
 end
@@ -47,7 +47,7 @@ local function mouse(kind,mx,my,delta,blocked)
  elseif experimental:hover(mx,my) then controller.select('Feature-Testing'); refresh(); return true
  elseif actions:hover(mx,my) then
   local rel=mx-x
-  if rel<125 then controller.action('Install '..controller.state().selected) elseif rel<255 then controller.action('Rollback') else controller.action('Refresh') end
+  if rel<125 then controller.action('update') elseif rel<255 then controller.action('rollback') else controller.action('Refresh') end
   refresh()
   return true
  end

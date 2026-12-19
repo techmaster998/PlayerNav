@@ -9,6 +9,7 @@ param(
  [Parameter(Mandatory=$true,ParameterSetName='Rollback')][switch]$Rollback,
  [Parameter(Mandatory=$true,ParameterSetName='Check')][switch]$Check,
  [ValidateSet('Public','Development')][string]$Transport='Public',
+ [switch]$Confirmed,
  [string]$AddonPath
 )
 $ErrorActionPreference='Stop'
@@ -42,7 +43,7 @@ $hadLive=Test-Path -LiteralPath $live
 if ($hadLive -and !(Test-Path (Join-Path $live 'PlayerNav.lua') -PathType Leaf)) { throw 'Incomplete live installation; recover it before updating.' }
 if ($Rollback -and !$hadLive) { throw 'Rollback requires a live installation.' }
 if (!(Test-Path -LiteralPath $parent -PathType Container)) { throw 'Addon parent directory does not exist.' }
-if ((Read-Host 'Unload PlayerNav in Windower first. Type YES to continue') -cne 'YES') { return }
+if (!$Confirmed -and (Read-Host 'Unload PlayerNav in Windower first. Type YES to continue') -cne 'YES') { return }
 $work=Join-Path $parent ('.playernav-stage-'+[guid]::NewGuid().ToString('N'))
 $old=Join-Path $work 'old'
 $stage=Join-Path $work 'new'
@@ -143,6 +144,12 @@ try {
    RenameDirectory $old $backup
    $oldPromoted=$true
   }
+  # Check the installed copy while failure can still reverse the swap.
+  if (!(Test-Path -LiteralPath (Join-Path $live 'PlayerNav.lua') -PathType Leaf)) { throw 'Installed entry point missing.' }
+  if (!$Rollback) {
+   $installed=Get-Content -LiteralPath $metadata -Raw | ConvertFrom-Json
+   if ($installed.commit -cne $sha -or $installed.ref -cne $ref) { throw 'Installed metadata mismatch.' }
+  }
   $committed=$true
  } catch {
   $failure=$_
@@ -157,7 +164,7 @@ try {
   }
   throw $failure
  }
- Write-Output 'Installation complete. Reload PlayerNav manually when ready.'
+ if (!$Confirmed) { Write-Output 'Installation complete. Reload PlayerNav manually when ready.' }
 } finally {
  try {
   if (Test-Path -LiteralPath $work) {

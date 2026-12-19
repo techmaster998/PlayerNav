@@ -1,9 +1,13 @@
 return function(controller,gui,say)
- return function(cmd,...)
+ return function(cmd,arg,extra)
   cmd=(cmd or 'gui'):lower()
-  if cmd=='gui' then gui.toggle()
-  elseif cmd=='status' or cmd=='check' or cmd=='list' or cmd=='update' or cmd=='version' or cmd=='branch' or cmd=='rollback' or cmd=='verify' then
-   controller.action(cmd); gui.refresh()
-  else say('gui | status | check | list | update | version | branch | rollback | verify (preview)') end
+  if extra or (arg and cmd~='branch') then return say('Unexpected arguments.') end
+  if cmd=='gui' then return gui.toggle() end
+  if cmd=='branch' then
+   local channel=({stable='Stable',['feature-testing']='Feature-Testing'})[(arg or ''):lower()]
+   if not channel then return say('Use //pnu branch Stable or //pnu branch Feature-Testing') end
+   controller.select(channel)
+  else controller.action(cmd) end
+  gui.refresh()
  end
 end
