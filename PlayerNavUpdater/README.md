@@ -1,8 +1,18 @@
-# PlayerNavUpdater 0.2.1
+# PlayerNavUpdater 0.3.0
 
 This development build uses the signed-in GitHub CLI for techmaster998/PlayerNav.
 Use one client at a time. Stop any movement before updating. Close other clients
 using the same addon directory. Do not reload the updater during a job.
+
+## Mouse controls
+
+Click [PNU] to open the panel. Drag the launcher or title to move it during
+this session. Click the title to minimize it. Use `//pnu hide` to hide the
+launcher and `//pnu gui` to bring the panel back. The developer profile's
+Feature-Testing button Update now starts the same job as `//pnu update`.
+Check connection only tests access. Other updates and all rollbacks show
+Confirm and Cancel for 30 seconds. Closing the panel never cancels a running job.
+Long messages also appear in chat.
 
 ## One-time installation
 
@@ -26,7 +36,7 @@ The Lua updater, launcher and PowerShell tools are staged with PlayerNav from
 the same commit. After installation the worker requests reload of both addons.
 A matching installed commit and updater stamp skip the swap to preserve rollback.
 Rollback restores only PlayerNav, keeping the newer updater available.
-GUI actions, rollback and explicitly selected Stable still require confirmation.
+Rollback and explicitly selected Stable still require confirmation.
 Running the installer without -Developer removes the marker. Never distribute
 a live developer folder or credentials. This is a private development workflow.
 
@@ -37,7 +47,7 @@ a live developer folder or credentials. This is a private development workflow.
 2. Select `//pnu branch Feature-Testing` or `//pnu branch Stable` (latest release).
    The selection resets to Stable when the updater loads.
 3. Run `//pnu update` then `//pnu confirm` within 30 seconds. The GUI
-   (`//pnu gui`) also queues Install or Rollback. Type `//pnu cancel` to clear
+   (`//pnu gui`) supports clickable confirmation. Type `//pnu cancel` to clear
    a pending confirmation. Once confirmed, wait for completion.
 4. Check `//pnu status` for the installed ref and commit, then `//pn status`
    to confirm the loaded addon responds. To swap back use `//pnu rollback`

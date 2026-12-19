@@ -9,7 +9,28 @@ io.open=function(path,mode)
  if files[path] then return {read=function() return files[path] end,close=function() end} end
 end
 package.loaded.socket={gettime=function() return now end}
-package.loaded.texts={new=function() return setmetatable({},{__index=function() return function() end end}) end}
+local widgets={}
+package.loaded.texts={new=function()
+ local t={}
+ function t:show() self.shown=true end
+ function t:hide() self.shown=false end
+ function t:text(s) self.label=s end
+ function t:pos(x,y) self.x=x;self.y=y end
+ function t:hover(x,y) return self.shown and x>=self.x and x<self.x+#self.label*8 and y>=self.y and y<self.y+20 end
+ function t:destroy() self.shown=false end
+ widgets[#widgets+1]=t
+ return t
+end}
+local function click(label)
+ for _,w in ipairs(widgets) do
+  if w.shown and w.label:find(label,1,true) then
+   assert(ev.mouse(1,w.x+3,w.y+4,0,false))
+   assert(ev.mouse(2,w.x+3,w.y+4,0,false))
+   return
+  end
+ end
+ error('Missing button '..label)
+end
 _addon={}
 windower={addon_path=root,register_event=function(k,f) ev[k]=f end,
  add_to_chat=function(_,s) msg=s;print(s) end,
@@ -61,5 +82,30 @@ count=launch
 cmd('rollback');assert(launch==count)
 cmd('cancel');cmd('branch','Stable');cmd('update');assert(launch==count)
 cmd('confirm');base=job('Stable');assert(launch==count+1)
+ev.unload()
+dofile(root..'PlayerNavUpdater.lua')
+count=launch
+click('[PNU]')
+click('Update now');assert(launch==count+1)
+base=job('Feature-Testing')
+files[base..'.result']='CURRENT';tick()
+click('Rollback...');click('Cancel');assert(launch==count+1)
+click('Stable');click('Update...');click('Confirm Stable')
+base=job('Stable');assert(launch==count+2)
+files[base..'.result']='ERROR unavailable';tick()
+click('Minimize')
+ev['addon command']('hide')
+assert(not ev.mouse(1,203,154,0,false))
+ev['addon command']('gui')
+click('Check connection');base=job('Check')
+files[base..'.result']='CHECKED';tick()
+ev.unload()
+files[root..'developer.txt']=nil
+dofile(root..'PlayerNavUpdater.lua')
+count=launch
+click('[PNU]');click('( ) Feature-Testing');click('Update...')
+assert(launch==count);tick(31);assert(msg:find('expired'))
+click('Update...');click('Confirm Feature-Testing');assert(launch==count+1)
+ev.unload()
 io.open=open
 print('Updater OK')

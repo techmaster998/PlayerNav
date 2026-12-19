@@ -1,5 +1,5 @@
 _addon.name = 'PlayerNavUpdater'
-_addon.version = '0.2.1'
+_addon.version = '0.3.0'
 _addon.commands = {'pnu','playernavupdater'}
 local function load_module(name)
  return assert(loadfile(windower.addon_path..'modules/'..name..'.lua'))()
@@ -22,4 +22,4 @@ windower.register_event('prerender',function()
  controller.tick()
  if prior~=controller.state().status then gui.refresh() end
 end)
-say('Updater 0.2.1 ready. '..(developer and 'Developer: //pnu update (Feature-Testing)' or '//pnu gui | //pnu status'))
+say('Updater 0.3.0 ready. Click [PNU] or use //pnu gui.')

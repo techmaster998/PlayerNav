@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.7.8-test.3'
+_addon.version = '0.7.8-test.4'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -1181,7 +1181,7 @@ local function begin_mesh(z,m,dest,mode)
             return ('PNAV zone %d | %d polygons | '):format(z,mesh.count)..
                 (a.entry and 'near edge' or a.id and 'floor matched' or 'no floor match')
         end
-        local b=nav.probe(mesh,dest,pause)
+        local b=nav.goal(mesh,dest,pause)
         local first,goal=nav.pair(mesh,a,b,pause)
         if not first or mode=='route' then
             say(nav.report(mesh,'Here',origin,a,pause))
@@ -1192,8 +1192,13 @@ local function begin_mesh(z,m,dest,mode)
                 not b.id and 'goal outside mesh or wrong Z' or 'separate mesh regions'
             return 'PNAV: '..why..'. No movement.'
         end
-        local route=nav.plan(mesh,first,goal,dest,pause)
+        local route=nav.plan(mesh,first,goal,b.approach or dest,pause)
         if not route then return 'PNAV: disconnected floors. No movement.' end
+        if b.approach then
+            say(('PNAV: goal %.2f yalms off mesh. Approaching edge at %.2f %.2f.'):format(
+                b.approach.gap,b.approach.x,b.approach.y))
+            job.requested=dest
+        end
         local total,prev=0,origin
         for k=#route,1,-1 do
             local v=route[k]
@@ -1252,7 +1257,13 @@ local function mesh_tick(now)
         route[n]=nil; n=n-1; v=route[n]; j.best=nil
         d=distance(m.x,m.y,v.x,v.y)
     end
-    if n==1 and d<=.7 and math.abs(m.z-v.z)<1.25 then
+    if n==1 and j.requested then
+        local target=j.requested
+        local remaining=distance(m.x,m.y,target.x,target.y)
+        if nav.inside(mesh,v.poly,m) and (remaining<=.7 or d<=.60) and math.abs(m.z-target.z)<1.25 then
+            return finish(('PNAV reached edge | %.2f yalms from requested goal.'):format(remaining))
+        end
+    elseif n==1 and d<=.7 and math.abs(m.z-v.z)<1.25 then
         return finish(('PNAV arrived | %.2f yalms | %.1fs'):format(d,now-j.start))
     end
     if not nav.inside(mesh,v.poly,m) then

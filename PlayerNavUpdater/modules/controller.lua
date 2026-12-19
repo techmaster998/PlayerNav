@@ -2,6 +2,8 @@ return function(say,read_installation,worker,clock,developer)
  local state={selected=developer and 'Feature-Testing' or 'Stable',status='Ready'}
  local M={}
  local pending
+ function M.pending() return pending and pending.action end
+ function M.direct() return developer and state.selected=='Feature-Testing' end
  function M.state() return state end
  local function report(s)
   state.status=s
@@ -32,7 +34,7 @@ return function(say,read_installation,worker,clock,developer)
    if unloaded then say('PlayerNav may be unloaded. Inspect //pnu status before loading it.') end
   end
  end
- function M.action(name,typed)
+ function M.action(name,direct)
   if name=='status' or name=='Refresh' then
    M.refresh()
    say('Installed: '..M.summary()..' | rollback: '..(state.installation.rollback and 'available' or 'unavailable')..' | '..state.status)
@@ -61,8 +63,8 @@ return function(say,read_installation,worker,clock,developer)
   if name=='rollback' and not state.installation.rollback then return report('No rollback available.') end
   local action=name=='rollback' and 'Rollback' or state.selected
   pending={action=action,untilTime=clock()+30}
-  if typed and developer and name=='update' and action=='Feature-Testing' then return M.action('confirm') end
-  report(action..': //pnu confirm within 30s or //pnu cancel')
+  if direct and name=='update' and M.direct() then return M.action('confirm') end
+  report(action..': confirm within 30s in PNU or use //pnu confirm.')
  end
  function M.tick()
   if pending and clock()>pending.untilTime then pending=nil; report('Confirmation expired.') end

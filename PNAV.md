@@ -35,11 +35,14 @@ PNAV never automatically switches to the trail after a planning failure.
 
 Optional third test argument is the Northern San d'Oria 13,459 polygon bake.
 
-### Corner starts
+### Corner starts and destinations
 
 When there is no polygon at the starting XY, the addon can enter a single
 nearby boundary polygon within 0.55 horizontal and 0.45 vertical yalms.
 It first plans the full route. Preview never runs, and a blocked entry stops
-after one second. Goals still require an exact XY match. This cannot prove
+after one second. For return, route and goto, a destination just beyond the
+edge uses the same horizontal and vertical limits. The endpoint is slightly
+inside the single eligible polygon. The original mark is preserved. Arrival
+reports horizontal distance to the requested point. This cannot prove
 that the small gap is free of live obstacles. Use //pn stop to cancel.
 The fourth test argument is the filtered 2,180 polygon Northern San d'Oria bake.
