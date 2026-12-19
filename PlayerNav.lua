@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.7.8-test.1'
+_addon.version = '0.7.8-test.2'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -1174,14 +1174,23 @@ local function begin_mesh(z,m,dest,mode)
             if not mesh then return 'Missing data/'..z..'.pnav. Export from PlayerNavManager.' end
             meshZone=z
         end
-        local first=nav.locate(mesh,origin,pause)
+        local a=nav.probe(mesh,origin,pause)
         if mode=='mesh' then
+            say(nav.report(mesh,'Here',origin,a,pause))
             return ('PNAV zone %d | %d polygons | '):format(z,mesh.count)..
-                (first and 'standing on polygon '..first or 'no floor match here. Try open ground.')
+                (a.id and 'floor matched' or 'no floor match')
         end
-        if not first then return 'PNAV: no floor under player. Try the middle of a walkable area.' end
-        local goal=nav.locate(mesh,dest,pause)
-        if not goal then return 'PNAV: destination outside mesh or wrong Z.' end
+        local b=nav.probe(mesh,dest,pause)
+        local first,goal=nav.pair(mesh,a,b,pause)
+        if not first or mode=='route' then
+            say(nav.report(mesh,'Here',origin,a,pause))
+            say(nav.report(mesh,'Goal',dest,b,pause))
+        end
+        if not first then
+            local why=not a.id and 'player outside mesh or wrong Z' or
+                not b.id and 'goal outside mesh or wrong Z' or 'separate mesh regions'
+            return 'PNAV: '..why..'. No movement.'
+        end
         local route=nav.plan(mesh,first,goal,dest,pause)
         if not route then return 'PNAV: disconnected floors. No movement.' end
         local total,prev=0,origin
@@ -1250,7 +1259,7 @@ local function record_step(m)
     local dz=math.abs(prev.z-m.z)
     if diff>3 or dz>1.25 or n>=600 then
         mark.gap=true
-        say('Trail interrupted or full. Set a new mark before returning.')
+        if not mark.pnav then say('Trail interrupted or full. Set a new mark before returning.') end
         return
     end
     if diff<.45 and dz<.3 then return end
@@ -1308,15 +1317,17 @@ local function waypoint(cmd)
     if cmd=='mark' then
         mark={x=m.x,y=m.y,z=m.z,zone=z,pnav=has_mesh(z),points={{x=m.x,y=m.y,z=m.z}}}
         return say('Marked '..describe(mark)..(mark.pnav and ' | PNAV' or ''))
-    elseif cmd=='return' or cmd=='route' then
+    elseif cmd=='return' or cmd=='route' or cmd=='retrace' then
+        if cmd=='retrace' and z==190 then return say('Tomb uses the grid or PNAV. Use //pn return.') end
         if not mark or z~=mark.zone then return say('Use //pn mark in this zone first.') end
         if cmd=='route' and not has_mesh(z) then return say('Missing data/'..z..'.pnav.') end
-        if mark.pnav or has_mesh(z) then
+        if cmd~='retrace' and (mark.pnav or has_mesh(z)) then
             mark.pnav=true
             return begin_mesh(z,m,mark,cmd)
         end
         if z~=190 then
-            if distance(m.x,m.y,mark.x,mark.y)>30 then return say('Start within 30 yalms of the mark.') end
+            local limit=cmd=='retrace' and 120 or 30
+            if distance(m.x,m.y,mark.x,mark.y)>limit then return say('Start within '..limit..' yalms of the mark.') end
             record_step(m)
             if mark.gap then return say('No continuous trail. Set a new mark and walk the route again.') end
         end
@@ -1341,7 +1352,7 @@ windower.register_event('addon command',function(cmd,name,y,alt,extra)
         end
         return begin_mesh(z,m,{x=x,y=b,z=c},cmd)
     end
-    if cmd=='mark' or cmd=='return' or cmd=='route' then return waypoint(cmd) end
+    if cmd=='mark' or cmd=='return' or cmd=='route' or cmd=='retrace' then return waypoint(cmd) end
     if S and S.phase=='return' and cmd~='status' and cmd~='stop' and cmd~='pos' then
         return say('Return active. Use //pn stop first.')
     end
@@ -1376,7 +1387,7 @@ windower.register_event('addon command',function(cmd,name,y,alt,extra)
     elseif cmd=='stop' then if S and (S.phase=='travel') then aa('nav cancel') end; finish('Stopped.')
     elseif cmd=='status' then say(S and (S.name..': '..S.phase..' (zone '..tostring(S.zone or '?')..')') or ('Idle. Saved player: '..(last_player or 'none')))
         waypoint('status')
-    else say('//pn mesh | mark | route | return | goto X Y Z | find <name> | search [free|fresh|quiet|legacy] | follow <name> | farm [name] | handoff [name] | stop | status | pos | quiet [on|off|status|debug]') end
+    else say('//pn mesh | mark | route | return | retrace | goto X Y Z | find <name> | search [free|fresh|quiet|legacy] | follow <name> | farm [name] | handoff [name] | stop | status | pos | quiet [on|off|status|debug]') end
 end)
 windower.register_event('prerender',function()
     quiet.tick()
@@ -1384,11 +1395,15 @@ windower.register_event('prerender',function()
     -- existing 200 ms player search and Tomb planner cadence.
     local now=clock()
     if S and S.phase=='pnav' then
+        if mark and mark.zone~=190 and now-trailClock>=.055 then
+            trailClock=now
+            record_step(position())
+        end
         local ok,err=pcall(mesh_tick,now)
         if not ok then finish('PNAV stopped: '..tostring(err)) end
         return
     end
-    if mark and not mark.pnav and mark.zone~=190 and now-trailClock>=.055 then
+    if mark and mark.zone~=190 and now-trailClock>=.055 then
         trailClock=now
         if S and S.phase=='return' then
             local ok,err=pcall(return_tick,now)

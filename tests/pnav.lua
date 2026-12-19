@@ -43,6 +43,64 @@ cmd('goto','-16','0','0');tick();assert(r);cmd('stop');assert(not r)
 cmd('goto','-16','0','0');tick();tick(2.1);assert(not r and msg:find('blocked'))
 cmd('goto','-16','0','0');tick();ev['zone change']();assert(not r)
 active='PlayerNav.lua';cmd('mesh');tick();assert(not r and msg:find('Invalid PNAV'))
+if arg[3] then
+    active=arg[3]
+    local city=assert(nav.load(active,pause))
+    assert(city.count==13459)
+    local function road(x,y) return nav.probe(city,{x=x,y=y,z=0},pause) end
+    local here,across=road(60.734,25.630),road(55,35)
+    assert(here.id==7033 and math.abs(here.z+1.2)<.01)
+    assert(not road(60,20).id)
+    local cancelled=coroutine.create(function()
+        nav.pair(city,here,across,coroutine.yield)
+    end)
+    assert(coroutine.resume(cancelled) and not next(city.regions))
+    assert(not nav.pair(city,here,road(65,11),pause))
+    local start,goal=nav.pair(city,here,across,pause)
+    assert(start==7033 and goal==6657)
+    local pick={id=7616,z=0,options={[7616]=0,[7033]=.09}}
+    assert(nav.pair(city,pick,across,pause)==7033)
+    pick.options[7033]=.2
+    assert(not nav.pair(city,pick,across,pause))
+    m.x,m.y,m.z=60.734,25.630,0
+    cmd('mesh');tick();assert(msg:find('13459 polygons'))
+    cmd('mark')
+    m.x,m.y=65,11
+    cmd('return');tick();assert(not r and msg:find('separate'))
+    cmd('retrace');assert(not r and msg:find('continuous'))
+    -- Reproduce the reported endpoints. Simulated samples exercise the
+    -- recorded walk only, without claiming a straight road exists in-game.
+    m.x,m.y,m.z=101.02,-7.41,-.2
+    cmd('mark')
+    for i=1,90 do
+        m.x,m.y,m.z=101.02-40.286*i/90,-7.41+33.04*i/90,-.2+.2*i/90
+        tick()
+    end
+    cmd('route');tick();assert(not r and msg:find('separate'))
+    cmd('retrace');tick();assert(r)
+    for i=89,0,-1 do
+        m.x,m.y,m.z=101.02-40.286*i/90,-7.41+33.04*i/90,-.2+.2*i/90
+        tick()
+    end
+    assert(not r and msg:find('Reached'))
+    m.x,m.y,m.z=60,20,0
+    cmd('mark')
+    for i=1,10 do m.y=20+i*.6;tick() end
+    cmd('route');tick();assert(not r and msg:find('wrong Z'))
+    cmd('retrace');tick();assert(r and r[2]<0)
+    for i=1,10 do m.y=26-i*.6;tick() end
+    assert(not r and msg:find('Reached'))
+    m.x,m.y=60.734,25.63
+    cmd('goto','55','35','0');tick()
+    assert(r)
+    for i=1,60 do
+        if not r then break end
+        local d=math.sqrt(r[1]^2+r[2]^2)
+        m.x=m.x+.4*r[1]/d;m.y=m.y+.4*r[2]/d
+        tick()
+    end
+    assert(not r and msg:find('arrived'))
+end
 io.open=open
 if arg[2] then
     local mesh=assert(nav.load(arg[2],pause))

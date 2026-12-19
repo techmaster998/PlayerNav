@@ -21,3 +21,16 @@ AutoAttack, player search or farm changes are included in this test.
 
 For offline tests run `lua tests/pnav.lua demo.pnav tomb.pnav` from the repo root
 using default Manager exports. The second file is optional.
+
+### Floor diagnostics and manual recovery
+
+`//pn route` prints Here and Goal with live XYZ, interpolated mesh Z, polygon,
+and region (polygon count). Different regions lack a baked connection.
+Only near-identical overlapping surfaces at the exact XY can substitute for
+one another. Endpoints still require a height error below 1.25 yalms.
+If a bake misses part of the road, `//pn retrace` explicitly follows your
+recorded walk back to the mark outside zone 190. This is a separate test,
+limited to a continuous trail of up to 600 points and a start within 120 yalms.
+PNAV never automatically switches to the trail after a planning failure.
+
+Optional third test argument is the Northern San d'Oria 13,459 polygon bake.

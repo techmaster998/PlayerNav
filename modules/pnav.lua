@@ -33,6 +33,8 @@ function M.load(path,pause)
     check(nv>=3 and np>0 and #s>=10+12*nv+13*np)
     local x,y,z,ox,oy,oz,offset={},{},{},{},{},{},{}
     local g={data=s,x=x,y=y,z=z,cx=ox,cy=oy,cz=oz,offset=offset,count=np}
+    local xmin,xmax,ymin,ymax={},{},{},{}
+    g.xmin,g.xmax,g.ymin,g.ymax=xmin,xmax,ymin,ymax
     local p=11
     for i=0,nv-1 do
         x[i],y[i],z[i]=float(s,p),float(s,p+4),float(s,p+8)
@@ -44,12 +46,18 @@ function M.load(path,pause)
         local n=byte(s,p)
         check(n and n>=3 and n<=6 and p+4*n<=#s)
         local a,b,c=0,0,0
+        local left,right,bottom,top=math.huge,-math.huge,math.huge,-math.huge
         for k=0,n-1 do
             local j=corner(g,i,k)
             local adj=link(g,i,k)
             check(j<nv and (adj==65535 or (adj<np and adj~=i)))
+            if x[j]<left then left=x[j] end
+            if x[j]>right then right=x[j] end
+            if y[j]<bottom then bottom=y[j] end
+            if y[j]>top then top=y[j] end
             a,b,c=a+x[j],b+y[j],c+z[j]
         end
+        xmin[i],xmax[i],ymin[i],ymax[i]=left-.001,right+.001,bottom-.001,top+.001
         ox[i],oy[i],oz[i]=a/n,b/n,c/n
         p=p+4*n+1
         if i%128==0 then pause() end
@@ -76,14 +84,81 @@ local function height(g,i,x,y)
         end
     end
 end
-function M.locate(g,m,pause)
-    local best,d=nil,1.25
+-- Keep the closest height even on a miss for in-game diagnostics.
+function M.probe(g,m,pause)
+    local hit={delta=math.huge,options={}}
+    local x,y=m.x,m.y
     for i=0,g.count-1 do
-        local h=height(g,i,m.x,m.y)
-        if h and abs(h-m.z)<d then best,d=i,abs(h-m.z) end
-        if i%128==0 then pause() end
+        if x>=g.xmin[i] and x<=g.xmax[i] and y>=g.ymin[i] and y<=g.ymax[i] then
+            local h=height(g,i,x,y)
+            if h then
+                local d=abs(h-m.z)
+                if d<hit.delta then hit.delta,hit.z,hit.nearest=d,h,i end
+                if d<1.25 then hit.options[i]=h end
+            end
+        end
+        if i%256==0 then pause() end
     end
-    return best
+    if hit.delta<1.25 then hit.id=hit.nearest end
+    return hit
+end
+function M.locate(g,m,pause)
+    return M.probe(g,m,pause).id
+end
+
+-- Lazily label islands only when a route needs them. Never add new links.
+local function island(g,id,pause)
+    g.regions=g.regions or {}
+    g.sizes=g.sizes or {}
+    local regions=g.regions
+    if regions[id] then return regions[id] end
+    local q={id}
+    local seen={[id]=true}
+    local n,root=1,id
+    while n<=#q do
+        local i=q[n]
+        if i<root then root=i end
+        for k=0,byte(g.data,g.offset[i])-1 do
+            local j=link(g,i,k)
+            if j~=65535 and not seen[j] then
+                seen[j]=true
+                q[#q+1]=j
+            end
+        end
+        if n%128==0 then pause() end
+        n=n+1
+    end
+    -- Publish only completed searches. A cancelled coroutine must not
+    -- leave a partial region cached for the next route.
+    for _,i in ipairs(q) do regions[i]=root end
+    g.sizes[root]=#q
+    return root
+end
+function M.report(g,label,m,hit,pause)
+    local pos=('%s %.2f %.2f %.2f | '):format(label,m.x,m.y,m.z)
+    if not hit.nearest then return pos..'no coverage at XY' end
+    local r=island(g,hit.nearest,pause)
+    return pos..('mesh Z %.2f | poly %d | region %d (%d)'):format(hit.z,hit.nearest,r,g.sizes[r])
+end
+-- At shared boundaries allow only a coincident floor within one vertical cell.
+function M.pair(g,a,b,pause)
+    if not a.id or not b.id then return end
+    if island(g,a.id,pause)==island(g,b.id,pause) then return a.id,b.id end
+    local goals={}
+    for i,z in pairs(b.options) do
+        if abs(z-b.z)<=.10001 then
+            local r=island(g,i,pause)
+            if not goals[r] or i==b.id then goals[r]=i end
+        end
+    end
+    local start,goal
+    for i,z in pairs(a.options) do
+        if abs(z-a.z)<=.10001 then
+            local j=goals[island(g,i,pause)]
+            if j and (not start or i==a.id) then start,goal=i,j end
+        end
+    end
+    return start,goal
 end
 local function length(x,y,z) return sqrt(x*x+y*y+z*z) end
 local function portal(g,i,k)
