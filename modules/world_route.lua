@@ -55,41 +55,35 @@ return function(exits,nav,has,load,notice,pause,meshfile)
         end
     end
     local checked={}
-    local function indexed(z,prev,e)
-        if not prefer or not meshfile or not prev or not preferred[z..':'..prev.key..':'..e.key] then return false end
-        if checked[z]==nil then
-            local path=meshfile(z)
-            local file=path and io.open(path,'rb')
-            if file then
-                local bytes=file:read('*a');file:close()
-                checked[z]=fingerprint(bytes)==hashes[z]
-            else checked[z]=false end
-        end
-        return checked[z]
-    end
-    -- Corrections must be validated before changing the journey graph.
-    if prefer and meshfile then
-        for z,rows in pairs(heights) do
-            local path=meshfile(z)
-            local file=path and io.open(path,'rb')
-            if file then
-                local bytes=file:read('*a');file:close()
-                checked[z]=fingerprint(bytes)==hashes[z]
-                if checked[z] then
-                    for _,edge in ipairs(incoming[z] or {}) do
-                        local h=rows[edge.key..':entry']
-                        if h and edge.auto and edge.arrival then edge.arrival.z=h end
-                    end
-                    for _,list in pairs(graph[z] or {}) do
-                        for _,edge in ipairs(list) do
-                            local h=rows[edge.key..':exit']
-                            if h and edge.auto then edge.a.z=h;edge.b.z=h end
-                        end
-                    end
+    local function verify(z)
+        if not meshfile or not catalogHash or not hashes[z] then return false end
+        if checked[z]~=nil then return checked[z] end
+        local path=meshfile(z)
+        local file=path and io.open(path,'rb')
+        if not file then checked[z]=false;return false end
+        notice('WORLD_INDEX',('Verifying mesh for zone %d.'):format(z))
+        local bytes=file:read('*a');file:close()
+        checked[z]=fingerprint(bytes)==hashes[z]
+        if checked[z] and heights[z] then
+            local rows=heights[z]
+            for _,edge in ipairs(incoming[z] or {}) do
+                local h=rows[edge.key..':entry']
+                if h and edge.auto and edge.arrival then edge.arrival.z=h end
+            end
+            for _,list in pairs(graph[z] or {}) do
+                for _,edge in ipairs(list) do
+                    local h=rows[edge.key..':exit']
+                    if h and edge.auto then edge.a.z=h;edge.b.z=h end
                 end
             end
         end
+        return checked[z]
     end
+    local catalogValid=prefer
+    local function indexed(z,prev,e)
+        return prefer and prev and preferred[z..':'..prev.key..':'..e.key] and verify(z)
+    end
+    notice('WORLD_INDEX',catalogValid and 'Catalog index accepted; verifying zones on demand.' or 'No matching catalog index; using live connectivity.')
     local function overlap(a,b)
         for r in pairs(a or {}) do if b and b[r] then return true end end
         return false
@@ -102,6 +96,7 @@ return function(exits,nav,has,load,notice,pause,meshfile)
     local function summary(z,start,goal,origin,dest)
         if summaries[z] then return summaries[z] end
         notice('WORLD_CHECK',('Checking gate connectivity in zone %d.'):format(z))
+        if catalogValid and heights[z] then verify(z) end
         local g=load(z,pause)
         local s={entry={},exit={}}
         if g then
