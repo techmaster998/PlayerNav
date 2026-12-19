@@ -11,7 +11,7 @@ io.open=function(path,mode)
     if path=="./data/crossings.tsv" then
         return {write=function(_,s) saved=saved..s;return true end,lines=function()return saved:gmatch("[^\n]+")end,close=function()return true end}
     end
-    if native and path:match("^%./data/23[02]%.pnav$") then return open(file,mode) end
+    if native and path:match("^%./data/33[02]%.pnav$") then return open(file,mode) end
     if path=='./data/231.pnav' then return open(file,mode) end
     if mode=='wb' then
         return {write=function(_,s) snapshot=s;return true end,close=function() return true end}
@@ -77,18 +77,18 @@ local function cross(n)
 end
 m.x=-20;m.y=0
 cmd('mark')
-change(230)
-cmd('return','travel');assert(chat:find('No learned') and not move,chat)
-teach(232);teach(231)
-change(230)
-cmd('route');assert(chat:find('230 %-> 232 %-> 231') and not move,chat)
+change(330)
+cmd('return','travel');assert(chat:find('No walking') and not move,chat)
+teach(332);teach(231)
+change(330)
+cmd('route');assert(chat:find('330 %-> 332 %-> 231') and not move,chat)
 cmd('return');tick();cmd('stop');assert(not move)
 cmd('return');cross(231);assert(chat:find('Unexpected') and not move,chat)
-change(230)
-cmd('return','travel');cross(232);cross(231);tick();tick(3.5);walk()
+change(330)
+cmd('return','travel');cross(332);cross(231);tick();tick(3.5);walk()
 assert(chat:find('arrived') and #commands==0,chat)
 cmd('learn');m.x=m.x+10;tick();assert(chat:find('Training stopped'),chat)
-change(232);cmd('return');tick();tick(2);assert(not move);tick(51);assert(chat:find('timed out'),chat)
+change(332);cmd('return');tick();tick(2);assert(not move);tick(51);assert(chat:find('timed out'),chat)
 ev.logout();cmd('return');assert(chat:find('first'))
 io.open=open
 print('Locations OK')

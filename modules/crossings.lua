@@ -43,42 +43,103 @@ function C.save(s,z,now)
     if not f:close() or not ok then return 'Exit save failed.' end
     return ('Learned walking exit %d -> %d (%.1f yalms).'):format(s.zone,z,d)
 end
-function C.route(start,goal,has)
-    local f=io.open(path,'r')
-    if not f then return end
+-- Local training overrides a catalog pair. Keep parallel catalog exits separate.
+local catalog
+function C.route(start,goal,has,origin,target)
+    if not catalog then catalog=assert(loadfile(windower.addon_path..'modules/zone_lines.lua'))() end
     local edges={}
-    for line in f:lines() do
-        local v={}
-        for word in line:gmatch('%S+') do
-            local n=tonumber(word)
-            if not n or not (math.abs(n)<100000) then v={};break end
-            v[#v+1]=n
-        end
-        if #v==8 then
-            local e={from=v[1],to=v[2],a={x=v[3],y=v[4],z=v[5]},b={x=v[6],y=v[7],z=v[8]}}
-            if valid(e) then
-                edges[e.from]=edges[e.from] or {}
-                edges[e.from][e.to]=e
-            end
-        end
+    for _,v in ipairs(catalog) do
+        local row=edges[v[1]] or {}
+        edges[v[1]]=row
+        local list=row[v[2]] or {}
+        row[v[2]]=list
+        list[#list+1]={from=v[1],to=v[2],auto=true,a={x=v[3],y=v[4],z=v[5]},
+            b={x=v[6],y=v[7],z=v[5]},arrival={x=v[8],y=v[9]}}
     end
-    f:close()
-    local q,prev={start},{[start]=true}
-    local i=1
-    while q[i] do
-        for z,e in pairs(edges[q[i]] or {}) do
-            if not prev[z] and has(z) then
-                prev[z]=e
-                if z==goal then
-                    local r={}
-                    while z~=start do table.insert(r,1,prev[z]);z=prev[z].from end
-                    return r
+    local f=io.open(path,'r')
+    if f then
+        for line in f:lines() do
+            local v={}
+            for word in line:gmatch('%S+') do
+                local n=tonumber(word)
+                if not n or not (math.abs(n)<100000) then v={};break end
+                v[#v+1]=n
+            end
+            if #v==8 then
+                local e={from=v[1],to=v[2],a={x=v[3],y=v[4],z=v[5]},b={x=v[6],y=v[7],z=v[8]}}
+                if valid(e) then
+                    edges[e.from]=edges[e.from] or {}
+                    edges[e.from][e.to]={e}
                 end
-                q[#q+1]=z
             end
         end
-        i=i+1
+        f:close()
     end
+    -- Breadth first by zone count. Keep each possible arrival at that depth,
+    -- using walking distances to break ties between parallel gates.
+    local levels,available={[start]=0},{}
+    local front={{to=start,arrival=origin,cost=0}}
+    local depth=0
+    while #front>0 do
+        depth=depth+1
+        local nexts,best={}
+        for _,prev in ipairs(front) do
+            for z,list in pairs(edges[prev.to] or {}) do
+                if not levels[z] or levels[z]==depth then
+                    if available[z]==nil then available[z]=not not has(z) end
+                    if available[z] then
+                        levels[z]=depth
+                        for _,e in ipairs(list) do
+                            local cost=prev.cost+(prev.arrival and dist(prev.arrival,e.a) or 0)
+                            if z==goal and target and e.arrival then cost=cost+dist(e.arrival,target) end
+                            if not e.cost or cost<e.cost then
+                                if not e.cost then nexts[#nexts+1]=e end
+                                e.cost=cost;e.prev=prev
+                                if z==goal and (not best or cost<best.cost) then best=e end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        if best then
+            local trip={}
+            while best.from do
+                local prev=best.prev
+                best.prev=nil
+                local list=edges[best.from][best.to]
+                if #list>1 then
+                    best.alternatives={}
+                    for _,e in ipairs(list) do
+                        if e~=best then best.alternatives[#best.alternatives+1]=e end
+                    end
+                end
+                table.insert(trip,1,best)
+                best=prev
+            end
+            return trip
+        end
+        front=nexts
+    end
+end
+
+-- Trigger centers are above the ground. Estimate the floor from the paired
+-- landing box, then sample actual PNAV heights out to the crossing.
+function C.bind(nav,g,start,e,pause)
+    local a=nav.probe(g,e.a,pause)
+    if not nav.pair(g,start,a,pause) then return false end
+    local n=math.ceil(dist(e.a,e.b)/.6)
+    local h=a.z
+    for i=1,n do
+        local t=i/n
+        local p={x=e.a.x+(e.b.x-e.a.x)*t,y=e.a.y+(e.b.y-e.a.y)*t,z=h}
+        local hit=nav.probe(g,p,pause)
+        if not nav.pair(g,a,hit,pause) or math.abs(hit.z-h)>.75 then return false end
+        h=hit.z
+    end
+    if math.abs(a.z-h)>2 then return false end
+    e.a.z=a.z;e.b.z=h
+    return true
 end
 function C.steer(e,m)
     local a,b=e.a,e.b

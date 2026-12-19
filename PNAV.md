@@ -6,28 +6,47 @@ A mark lasts until logout, addon reload or replacement. Check `//pn status`
 for zone, coordinates and map ID when available. Zoning clears the trail.
 Within a zone, `//pn return` can cross connected map boundaries.
 
-### Train a walking exit
+### Native travel
 
-1. Stand on the walkable floor about 4–8 yalms before a zone line.
-2. Run `//pn learn` and walk straight across within a minute. Use ordinary
-   walking exits only. Avoid warps, menus, doors requiring interaction and
-   one-way drops. Wait for the learned exit message.
-3. Teach the opposite direction separately if needed. Training is directional.
-   For a return from Southern to Northern San d'Oria, train 230 → 231 first.
-   The latest successful walk for a zone pair replaces the earlier choice.
-4. Set `//pn mark` in Northern, walk into Southern and check `//pn route`.
-   Across zones this previews the shortest known sequence of zone crossings.
-   It does not prevalidate the individual floor paths.
-5. Use `//pn return` or `//pn return travel`. Both use native walking only.
-   PlayerNav routes to the trained approach, walks the short straight segment,
-   checks the zone change and waits for normal movement before the next leg.
-   Every zone including the destination needs a PNAV. Missing or disconnected
-   floors can stop the trip. Use `//pn stop` to cancel training or travel.
+Run `//pn route 231` to preview a zone sequence, then `//pn travel 231`
+to walk there and stop on arrival. Exact English zone names also work.
+To reach a saved position, use `//pn mark`, leave the zone, then
+`//pn route` and `//pn return`. The alias `//pn return travel` also uses
+native walking. Cancel with `//pn stop`. Only `//pn return aa` explicitly
+delegates the zone portion of a return to AutoAttack.
 
-The local file `data/crossings.tsv` stores the source and destination zone
-IDs and the start and end XYZ of the approach. It persists across reloads.
-Training never infers a reverse exit from a spawn point. To explicitly try
-the older AutoAttack travel handoff instead, use `//pn return aa`.
+The offline index contains 748 directed candidates across 192 zones. It
+matches reciprocal zone lines to landing points and excludes same-zone
+transfers, unpaired lines and unusually short or long approaches. These
+are possible connections, not verification that an exit is open. There is
+no automatic door, event, warp or ferry interaction.
+
+The planner considers installed zones only. It minimizes the number of
+zone changes, using estimated horizontal distances to break ties. The
+preview shows zone IDs. At the start of each leg PlayerNav checks the
+approach and samples the crossing against the current PNAV. It tries
+other catalog exits to the same zone if needed. It stops if the named
+connection fails these checks, travel stalls, or the wrong zone loads.
+A* handles the walk to the approach and the final mark. Existing PNAV
+files work without modification. The addon needs no online lookup.
+
+### Optional manual override
+
+If a link is missing or inaccurate, stand 4–8 yalms before a walking
+exit, run `//pn learn`, and walk straight through within one minute.
+The most recent recording in `data/crossings.tsv` overrides that direction
+only. Avoid warps, menus and drops. No training is needed for catalog
+links that pass the checks.
+
+### Data provenance
+
+`modules/zone_lines.lua` is an adapted data table generated with
+`tools/build_zone_lines.py` from Xenonsmurf/FFXI-DATS, Info/Zone Lines.json,
+revision 20fc53f44e86a4cf1b533e1e75858447ad591955, blob
+2cdb751547d99df84d58ba7c78b2093eb43d6409. The source link is in the table.
+See THIRD_PARTY/FFXI-DATS-LICENSE for the GPL v3 text.
+
+### Local approaches
 
 Target a nearby NPC and run `//pn npc`, or specify its exact name after npc.
 The approach does not interact. With a detected player and a zone mesh,

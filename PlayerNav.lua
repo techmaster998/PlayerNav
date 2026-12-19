@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.1-test.1'
+_addon.version = '0.8.2-test.1'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -1178,6 +1178,22 @@ local function begin_mesh(z,m,dest,mode,tracking)
             return ('PNAV zone %d | %d polygons | '):format(z,mesh.count)..
                 (a.entry and 'near edge' or a.id and 'floor matched' or 'no floor match')
         end
+        if job.trip and job.trip[1].auto then
+            local edge=job.trip[1]
+            if not exits.bind(nav,mesh,a,edge,pause) then
+                local fallback
+                for _,other in ipairs(edge.alternatives or {}) do
+                    if exits.bind(nav,mesh,a,other,pause) then fallback=other;break end
+                end
+                if not fallback then
+                    say(nav.report(mesh,'Here',origin,a,pause))
+                    return ('Exit %d -> %d near %.1f %.1f has no connected floor. Stopped.'):format(z,edge.to,edge.a.x,edge.a.y)
+                end
+                edge=fallback;job.trip[1]=edge
+            end
+            dest=edge.a;job.dest=dest
+            say(('Catalog exit %d -> %d | approach %.1f %.1f | line %.1f %.1f'):format(z,edge.to,dest.x,dest.y,edge.b.x,edge.b.y))
+        end
         local b=nav.goal(mesh,dest,pause)
         local first,goal=nav.pair(mesh,a,b,pause)
         if not first or mode=='route' then
@@ -1213,7 +1229,10 @@ local function begin_mesh(z,m,dest,mode,tracking)
 end
 local function next_leg(trip,m)
     local edge=trip[1]
-    if not edge then return begin_mesh(mark.zone,m,mark,'return') end
+    if not edge then
+        if not trip.dest then return finish('Entered destination zone '..zone()..'.') end
+        return begin_mesh(trip.dest.zone,m,trip.dest,'return')
+    end
     if edge.from~=zone() then return finish('Wrong departure zone.') end
     begin_mesh(edge.from,m,edge.a,'exit')
     S.trip=trip
@@ -1319,8 +1338,18 @@ local function mesh_tick(now)
     local v=route[n]
     local onCurrent=nav.inside(mesh,v.poly,m)
     local d=distance(m.x,m.y,v.x,v.y)
-    while n>1 and ((d<.48 and math.abs(m.z-v.z)<1.2) or nav.inside(mesh,route[n-1].poly,m)) do
+    while n>1 and (nav.inside(mesh,route[n-1].poly,m) or
+        (n>2 and d<.75 and nav.inside(mesh,route[n-2].poly,m))) do
         route[n]=nil; n=n-1; v=route[n]; j.best=nil
+        d=distance(m.x,m.y,v.x,v.y)
+    end
+    -- Turning before entering the next polygon can strand us on the old
+    -- side of a long shared edge. Aim just across it, then advance on entry.
+    if n>1 and d<.48 and math.abs(m.z-v.z)<1.2 then
+        local to=route[n-1].poly
+        local dx,dy=mesh.cx[to]-v.x,mesh.cy[to]-v.y
+        local scale=math.min(1,.35/math.max(.001,math.sqrt(dx*dx+dy*dy)))
+        v={x=v.x+scale*dx,y=v.y+scale*dy,z=v.z,poly=v.poly}
         d=distance(m.x,m.y,v.x,v.y)
     end
     if n==1 and track and d<=1.65 and math.abs(m.z-v.z)<1.25 then
@@ -1329,7 +1358,7 @@ local function mesh_tick(now)
         if now-j.nearAt>1.5 then return finish('At mesh edge. Target still out of reach.') end
         return
     end
-    if n==1 and j.trip and d<=.6 and math.abs(m.z-v.z)<1.25 then
+    if n==1 and j.trip and d<=.7 and math.abs(m.z-v.z)<1.25 then
         if distance(m.x,m.y,j.dest.x,j.dest.y)>1 or not exits.steer(j.trip[1],m) then
             return finish('Cannot reach the recorded exit safely. Retrain it farther inside the mesh.')
         end
@@ -1414,6 +1443,19 @@ local function return_tick(now)
     running=true
     windower.ffxi.run(goal.x-m.x,goal.y-m.y)
 end
+local function go_zone(z,m,goal,dest,preview)
+    if z==goal then return say('Already in zone '..z..'.') end
+    if not has_mesh(z) then return say('Missing PNAV for current zone '..z..'.') end
+    if not has_mesh(goal) then return say('Missing PNAV for destination zone '..goal..'.') end
+    local trip=exits.route(z,goal,has_mesh,m,dest)
+    if not trip then return say('No walking route with installed meshes from '..z..' to '..goal..'.') end
+    trip.dest=dest
+    local names={tostring(z)}
+    for _,e in ipairs(trip) do names[#names+1]=tostring(e.to) end
+    say('Walking route: '..table.concat(names,' -> '))
+    if preview then return end
+    return next_leg(trip,m)
+end
 local function waypoint(cmd,option)
     local m,z=position(),zone()
     if cmd=='status' then
@@ -1436,14 +1478,7 @@ local function waypoint(cmd,option)
             if not has_mesh(mark.zone) then return say('Missing PNAV for marked zone. No travel started.') end
             if option~='aa' or cmd~='return' then
                 if option and option~='travel' then return say('Use //pn return, //pn route or //pn return aa.') end
-                if not has_mesh(z) then return say('Missing PNAV for current zone '..z..'.') end
-                local trip=exits.route(z,mark.zone,has_mesh)
-                if not trip then return say('No learned walking route with meshes from '..z..' to '..mark.zone..'. Use //pn learn before walking through an exit.') end
-                local names={tostring(z)}
-                for _,e in ipairs(trip) do names[#names+1]=tostring(e.to) end
-                say('Walking route: '..table.concat(names,' -> '))
-                if cmd=='route' then return end
-                return next_leg(trip,m)
+                return go_zone(z,m,mark.zone,mark,cmd=='route')
             end
             S={phase='travel',zone=mark.zone,name='Return to mark',returnMark=true,deadline=os.time()+900}
             say('Using AutoAttack for zone travel. PlayerNav will resume on arrival. //pn stop cancels.')
@@ -1469,6 +1504,23 @@ windower.register_event('addon command',function(cmd,name,y,alt,extra,...)
     cmd=(cmd or 'help'):lower()
     if S and (S.phase=='pnav' or S.trip or S.phase=='learn' or S.returnMark) and cmd~='status' and cmd~='stop' and cmd~='pos' then
         return say('PNAV active. Use //pn stop first.')
+    end
+    if cmd=='travel' or (cmd=='route' and name) then
+        if S then return say('Use //pn stop first.') end
+        local m,z=position(),zone()
+        if not m or not z or z==0 then return say('Wait for normal movement.') end
+        local query=table.concat({name,y,alt,extra,...},' '):lower()
+        local goal=tonumber(query)
+        if not goal then
+            for id,r in pairs(res.zones or {}) do
+                if type(r)=='table' and r.en and r.en:lower()==query then
+                    if goal then return say('Multiple zones match. Use the numeric zone ID.') end
+                    goal=id
+                end
+            end
+        end
+        if not goal or goal<=0 or not res.zones[goal] then return say('Use //pn travel <zone ID or exact name>.') end
+        return go_zone(z,m,goal,nil,cmd=='route')
     end
     if cmd=='learn' then
         if S then return say('Use //pn stop first.') end
@@ -1534,7 +1586,7 @@ windower.register_event('addon command',function(cmd,name,y,alt,extra,...)
     elseif cmd=='status' then say(S and (S.name..': '..S.phase..' (zone '..tostring(S.zone or '?')..')') or ('Idle. Saved player: '..(last_player or 'none')))
         waypoint('status')
         if cache.status() then say(cache.status()) end
-    else say('//pn npc [name] | snapshot | mesh | maps | mark | route | learn | return [travel|aa] | retrace | goto X Y Z | find <name> | search [free|fresh|quiet|legacy] | follow <name> | farm [name] | handoff [name] | stop | status | pos | quiet [on|off|status|debug]') end
+    else say('//pn npc [name] | snapshot | mesh | maps | mark | route [zone] | travel <zone> | learn | return [travel|aa] | retrace | goto X Y Z | find <name> | search [free|fresh|quiet|legacy] | follow <name> | farm [name] | handoff [name] | stop | status | pos | quiet [on|off|status|debug]') end
 end)
 windower.register_event('prerender',function()
     quiet.tick()
