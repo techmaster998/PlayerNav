@@ -1,4 +1,4 @@
--- PlayerNavManager PNAV v1. Keep topology packed and index only the current zone.
+-- PlayerNavManager PNAV v1/v2. Keep topology packed and index only the current zone.
 -- Pure Lua 5.1: no native modules or string.unpack required.
 local M={}
 local byte,abs,sqrt=string.byte,math.abs,math.sqrt
@@ -16,8 +16,10 @@ local function float(s,i)
     return d>=128 and -v or v
 end
 local function check(ok)
-    if not ok then error('Invalid PNAV v1 data. Re-export the zone.',0) end
+    if not ok then error('Invalid PNAV data. Re-export the zone.',0) end
 end
+local moduleDir=debug.getinfo(1,'S').source:sub(2):match('^(.*[/\\])') or 'modules/'
+local detail=assert(loadfile(moduleDir..'pnav_detail.lua'))()
 local function corner(g,i,k) return u16(g.data,g.offset[i]+1+2*k) end
 local function link(g,i,k)
     local p=g.offset[i]
@@ -26,13 +28,15 @@ end
 function M.load(path,pause)
     local f=io.open(path,'rb')
     if not f then return nil end
-    local s=f:read(2000001)
+    local s=f:read(64000001)
     f:close()
-    check(s and #s>=10 and #s<=2000000 and s:sub(1,4)=='PNAV' and u16(s,5)==1)
+    check(s and #s>=10 and #s<=64000000 and s:sub(1,4)=='PNAV')
+    local version=u16(s,5)
+    check(version==2 or (version==1 and #s<=2000000))
     local nv,np=u16(s,7),u16(s,9)
     check(nv>=3 and np>0 and #s>=10+12*nv+13*np)
     local x,y,z,ox,oy,oz,offset={},{},{},{},{},{},{}
-    local g={data=s,x=x,y=y,z=z,cx=ox,cy=oy,cz=oz,offset=offset,count=np}
+    local g={data=s,x=x,y=y,z=z,cx=ox,cy=oy,cz=oz,offset=offset,count=np,version=version}
     local xmin,xmax,ymin,ymax={},{},{},{}
     g.xmin,g.xmax,g.ymin,g.ymax=xmin,xmax,ymin,ymax
     local p=11
@@ -62,6 +66,7 @@ function M.load(path,pause)
         p=p+4*n+1
         if i%128==0 then pause() end
     end
+    if version==2 then p=detail.load(g,p,u16,float,check,pause) end
     check(p==#s+1)
     return g
 end
@@ -69,6 +74,7 @@ end
 -- Barycentric height lookup distinguishes overlapping floors. A point outside
 -- the baked surface is rejected instead of snapping through a wall.
 local function height(g,i,x,y)
+    if g.detail then return detail.height(g,i,x,y,float) end
     local a=corner(g,i,0)
     local dx,dy=x-g.x[a],y-g.y[a]
     for k=2,byte(g.data,g.offset[i])-1 do
@@ -122,8 +128,9 @@ local function boundary(g,m,pause,goal)
                     if len>1e-8 then
                         local t=math.max(0,math.min(1,((m.x-g.x[a])*u+(m.y-g.y[a])*v)/len))
                         local px,py,pz=g.x[a]+t*u,g.y[a]+t*v,g.z[a]+t*(g.z[b]-g.z[a])
+                        if g.detail then pz=height(g,i,px,py) end
                         local d=(px-m.x)^2+(py-m.y)^2
-                        if d<=limit*limit and abs(pz-m.z)<=.45 then
+                        if pz and d<=limit*limit and abs(pz-m.z)<=.45 then
                             if id and id~=i then return hit end
                             if d<=best then best,id,x,y,z=d,i,px,py,pz end
                         end
@@ -184,7 +191,7 @@ function M.report(g,label,m,hit,pause)
     local pos=('%s %.2f %.2f %.2f | '):format(label,m.x,m.y,m.z)
     if not hit.nearest then return pos..'no coverage at XY' end
     local r=island(g,hit.nearest,pause)
-    return pos..('mesh Z %.2f | poly %d | region %d (%d)'):format(hit.z,hit.nearest,r,g.sizes[r])
+    return pos..('mesh Z %.2f | poly %d | region %d (%d) | v%d | delta %.2f'):format(hit.z,hit.nearest,r,g.sizes[r],g.version,hit.delta)
 end
 -- At shared boundaries allow only a coincident floor within one vertical cell.
 function M.pair(g,a,b,pause)
@@ -210,7 +217,10 @@ local function length(x,y,z) return sqrt(x*x+y*y+z*z) end
 local function portal(g,i,k)
     local a=corner(g,i,k)
     local b=corner(g,i,(k+1)%byte(g.data,g.offset[i]))
-    return (g.x[a]+g.x[b])*.5,(g.y[a]+g.y[b])*.5,(g.z[a]+g.z[b])*.5
+    local x,y=(g.x[a]+g.x[b])*.5,(g.y[a]+g.y[b])*.5
+    local z=(g.z[a]+g.z[b])*.5
+    if g.detail then z=height(g,i,x,y) or z end
+    return x,y,z
 end
 -- Same centroid/portal costs as Manager. Binary min-heap with lazy duplicates.
 function M.plan(g,start,goal,target,pause)
