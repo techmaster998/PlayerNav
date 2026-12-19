@@ -1,0 +1,59 @@
+# One-time repair for the original updater that cannot rename a loaded addon.
+[CmdletBinding()]
+param([string]$WindowerRoot=(Join-Path ${env:ProgramFiles(x86)} 'Windower'),[switch]$TestOnly)
+$ErrorActionPreference='Stop'
+$backend=Join-Path $PSScriptRoot 'Update-PlayerNav.ps1'
+$temp=Join-Path ([IO.Path]::GetTempPath()) ('pn-smoke-'+[guid]::NewGuid().ToString('N'))
+$liveTest=Join-Path $temp 'PlayerNav'
+$backupTest=Join-Path $temp 'PlayerNav.rollback'
+function AssertText($path,$expected) {
+ if ([IO.File]::ReadAllText($path) -cne $expected) { throw "Unexpected contents: $path" }
+}
+New-Item -ItemType Directory -Path $temp | Out-Null
+try {
+ foreach ($dir in @($liveTest,$backupTest)) {
+  New-Item -ItemType Directory -Path "$dir\data" -Force | Out-Null
+  foreach ($name in @('geometry.lua','data\geometry190.txt','data\tomb_entry.txt')) {
+   [IO.File]::WriteAllText((Join-Path $dir $name),'test')
+  }
+ }
+ [IO.File]::WriteAllText("$liveTest\PlayerNav.lua",'current')
+ [IO.File]::WriteAllText("$backupTest\PlayerNav.lua",'previous')
+ [IO.File]::WriteAllText("$liveTest\data\last_player.txt",'local')
+ [IO.File]::WriteAllText("$liveTest\README.md",'keep')
+ [IO.File]::WriteAllText("$backupTest\INSTALL.txt",'add')
+ # A locked last file must leave both copies and the saved name intact.
+ $handle=[IO.File]::Open("$liveTest\PlayerNav.lua",'Open','Read','Read')
+ $failed=$false
+ try {
+  try { & $backend -Rollback -Confirmed -AddonPath $liveTest -WarningAction SilentlyContinue } catch { $failed=$true }
+ } finally { $handle.Dispose() }
+ if (!$failed) { throw 'Expected a sharing violation during the test.' }
+ AssertText "$liveTest\PlayerNav.lua" 'current'
+ AssertText "$liveTest\README.md" 'keep'
+ AssertText "$backupTest\PlayerNav.lua" 'previous'
+ if (Test-Path "$liveTest\INSTALL.txt") { throw 'Undo did not remove added file.' }
+ & $backend -Rollback -Confirmed -AddonPath $liveTest
+ AssertText "$liveTest\PlayerNav.lua" 'previous'
+ AssertText "$liveTest\INSTALL.txt" 'add'
+ AssertText "$liveTest\data\last_player.txt" 'local'
+ AssertText "$backupTest\PlayerNav.lua" 'current'
+ & $backend -Rollback -Confirmed -AddonPath $liveTest
+ AssertText "$liveTest\PlayerNav.lua" 'current'
+ AssertText "$liveTest\README.md" 'keep'
+ AssertText "$liveTest\data\last_player.txt" 'local'
+ Write-Output 'Temporary file recovery and rollback tests passed.'
+} finally {
+ Remove-Item -LiteralPath $temp -Recurse -Force
+}
+if ($TestOnly) { return }
+$dest=Join-Path $WindowerRoot 'addons\PlayerNavUpdater\tools\Update-PlayerNav.ps1'
+if (!(Test-Path -LiteralPath $dest -PathType Leaf)) { throw 'Install the developer updater first.' }
+$tag=[guid]::NewGuid().ToString('N')
+$copy="$dest.$tag.tmp"
+$prior="$dest.$tag.bak"
+Copy-Item -LiteralPath $backend -Destination $copy
+if ((Get-FileHash -LiteralPath $backend).Hash -ne (Get-FileHash -LiteralPath $copy).Hash) { throw 'Backend copy mismatch.' }
+[IO.File]::Replace($copy,$dest,$prior)
+Write-Output "Backend repaired. Previous script saved at $prior"
+Write-Output 'Use //pnu update from Windower.'

@@ -73,6 +73,45 @@ function CopyWithoutGit($source,$destination) {
   else { Copy-Item -LiteralPath $item.FullName -Destination $target -Force }
  }
 }
+# Windower can keep the addon directory open after Lua unload. Leave it
+# in place during in-game installs. Keep both a full snapshot and an undo log.
+function InstallManagedFiles {
+ $managed='^(PlayerNav\.lua|geometry\.lua|INSTALL\.txt|README\.md|ARCHITECTURE\.md|modules/.*\.lua|data/(geometry190|tomb_entry)\.txt|\.playernav-version\.json)$'
+ $names=@{}
+ foreach ($dir in @($stage,$old)) {
+  foreach ($entry in Get-ChildItem -LiteralPath $dir -File -Recurse -Force) {
+   $rel=$entry.FullName.Substring($dir.Length+1).Replace('\','/')
+   if ($rel -match $managed) { $names[$rel]=$true }
+  }
+ }
+ # Publish metadata last. The previous backup stays in place until all edits succeed.
+ foreach ($rel in ($names.Keys | Sort-Object { if ($_ -eq '.playernav-version.json') { 2 } elseif ($_ -eq 'PlayerNav.lua') { 1 } else { 0 } })) {
+  $src=Join-Path $stage $rel
+  $dst=Join-Path $live $rel
+  $undo=Join-Path $undoDir $rel
+  $exists=Test-Path -LiteralPath $dst -PathType Leaf
+  $incoming=Test-Path -LiteralPath $src -PathType Leaf
+  if ($exists -and $incoming -and ((Get-FileHash -LiteralPath $src).Hash -eq (Get-FileHash -LiteralPath $dst).Hash)) { continue }
+  if ($exists) {
+   New-Item -ItemType Directory -Force -Path (Split-Path $undo -Parent) | Out-Null
+   if ($incoming) { [IO.File]::Replace($src,$dst,$undo) }
+   else { [IO.File]::Move($dst,$undo) }
+  } elseif ($incoming) {
+   New-Item -ItemType Directory -Force -Path (Split-Path $dst -Parent) | Out-Null
+   [IO.File]::Move($src,$dst)
+  } else { continue }
+  [void]$edits.Add($rel)
+ }
+}
+function GetBlobId([byte[]]$Content) {
+ $header=[Text.Encoding]::ASCII.GetBytes("blob $($Content.Length)"+[char]0)
+ $algorithm=[Security.Cryptography.SHA1]::Create()
+ try {
+  [void]$algorithm.TransformBlock($header,0,$header.Length,$header,0)
+  [void]$algorithm.TransformFinalBlock($Content,0,$Content.Length)
+  return [BitConverter]::ToString($algorithm.Hash).Replace('-','').ToLowerInvariant()
+ } finally { $algorithm.Dispose() }
+}
 function PreserveLocal($source,$destination) {
  # Preserve files not shipped by the selected version, except managed code.
  foreach ($name in @('last_player.txt','chat_debug.txt','settings.xml')) {
@@ -108,14 +147,25 @@ try {
   }
   foreach ($file in $files) {
    if ($file.path -cmatch '^(PlayerNavUpdater/|tools/)') {
-    $target=Join-Path $upStage ($file.path -creplace '^PlayerNavUpdater/','')
-   } else { $target=Join-Path $stage $file.path }
+    $rel=$file.path -creplace '^PlayerNavUpdater/',''
+    $target=Join-Path $upStage $rel
+    $localFile=Join-Path $updater $rel
+   } else {
+    $target=Join-Path $stage $file.path
+    $localFile=Join-Path $live $file.path
+   }
    New-Item -ItemType Directory -Force -Path (Split-Path $target -Parent) | Out-Null
-   $blob=Get-PlayerNavGitHub "repos/$repo/git/blobs/$($file.sha)"
-   $bytes=[Convert]::FromBase64String($blob.content)
-   $header=[Text.Encoding]::ASCII.GetBytes("blob $($bytes.Length)"+[char]0)
-   $hash=[BitConverter]::ToString([Security.Cryptography.SHA1]::Create().ComputeHash([byte[]]($header+$bytes))).Replace('-','').ToLowerInvariant()
-   if ($hash -ne $file.sha) { throw "Integrity check failed: $($file.path)" }
+   # Avoid one gh process and HTTP request per unchanged blob.
+   $bytes=$null
+   if (Test-Path -LiteralPath $localFile -PathType Leaf) {
+    $candidate=[IO.File]::ReadAllBytes($localFile)
+    if ((GetBlobId $candidate) -eq $file.sha) { $bytes=$candidate }
+   }
+   if ($null -eq $bytes) {
+    $blob=Get-PlayerNavGitHub "repos/$repo/git/blobs/$($file.sha)"
+    $bytes=[Convert]::FromBase64String($blob.content)
+    if ((GetBlobId $bytes) -ne $file.sha) { throw "Integrity check failed: $($file.path)" }
+   }
    [IO.File]::WriteAllBytes($target,$bytes)
   }
   @{ref=$ref;commit=$sha;installed=(Get-Date).ToString('o')} | ConvertTo-Json | Set-Content (Join-Path $stage '.playernav-version.json') -Encoding UTF8
@@ -154,17 +204,24 @@ try {
  New-Item -ItemType Directory -Path $probe | Out-Null
  RenameDirectory $probe $probeMoved
  RenameDirectory $probeMoved $probe
+ $edits=New-Object System.Collections.ArrayList
+ $undoDir=Join-Path $work 'undo'
  $liveMoved=$false
  $newMoved=$false
  $backupMoved=$false
  $oldPromoted=$false
  try {
-  if ($hadLive) {
-   RenameDirectory $live $old
-   $liveMoved=$true
+  if ($hadLive -and $Confirmed) {
+   CopyWithoutGit $live $old
+   InstallManagedFiles
+  } else {
+   if ($hadLive) {
+    RenameDirectory $live $old
+    $liveMoved=$true
+   }
+   RenameDirectory $stage $live
+   $newMoved=$true
   }
-  RenameDirectory $stage $live
-  $newMoved=$true
   if ($hadLive) {
    if (Test-Path -LiteralPath $backup) {
     RenameDirectory $backup $previous
@@ -197,6 +254,19 @@ try {
   $committed=$true
  } catch {
   $failure=$_
+  for ($i=$edits.Count-1; $i -ge 0; $i--) {
+   $rel=$edits[$i]
+   try {
+    $dst=Join-Path $live $rel
+    $undo=Join-Path $undoDir $rel
+    if (!(Test-Path -LiteralPath $undo)) { [IO.File]::Delete($dst) }
+    elseif (Test-Path -LiteralPath $dst) { [IO.File]::Replace($undo,$dst,(Join-Path $stage $rel)) }
+    else { [IO.File]::Move($undo,$dst) }
+   } catch {
+    $recoveryFailed=$true
+    Write-Warning "Restore $rel manually from $undoDir : $_"
+   }
+  }
   foreach ($relative in $changed) {
    try {
     $dest=Join-Path $updater $relative
