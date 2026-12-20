@@ -321,7 +321,7 @@ function M.atlas(view,mode,name,pause,provider)
             end
         end
         local status=leg.completed and 'COMPLETE' or leg.source=='arrival' and 'ARRIVAL' or
-            current and leg.source=='mesh' and 'CURRENT LEG' or leg.source=='preview' and 'MESH PREVIEW' or
+            current and leg.source=='mesh' and 'CURRENT LEG' or leg.source=='offline' and 'CACHED ROUTE' or leg.source=='preview' and 'MESH PREVIEW' or
             leg.previewFailed and (leg.origin and leg.goal and 'ESTIMATE ONLY' or 'PATH UNKNOWN') or 'AWAITING PATH'
         if gameMode then status=game and (leg.completed and "MAP - COMPLETE" or current and "MAP - CURRENT" or "MAP - PLANNED") or ("MESH - "..status) end
         label(C,x+7,y+cardH-footH+4,status,scale,leg.completed and 3 or current and 2 or 9,floor((cardW-14)/(scale*6)))

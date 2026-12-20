@@ -544,9 +544,11 @@ return function(api,clock,path)
                     local time=leg.completed and duration(leg.elapsed) or (leg.eta and '~'..duration(leg.eta) or '?')
                     local d=leg.completed and leg.travelled or leg.remaining
                     local name=fit(api.zoneName(leg.zone),23)
-                    local rough=(leg.source=='direct' or leg.source=='preview') and not leg.completed and '*' or ''
+                    local rough=(leg.source=='direct' or leg.source=='preview' or leg.source=='offline') and not leg.completed and '*' or ''
                     line(prefix..name..' '..time..rough..' '..yards(d),leg.completed and 'good' or i==view.index and 'selected' or 'normal')
                 end
+                local offline=0;for _,leg in ipairs(view.legs) do if leg.source=='offline' then offline=offline+1 end end
+                if offline>0 then line(('Static routes ready: %d'):format(offline),'good') end
                 line(('Speed %.2f y/s (%s)'):format(view.speed,view.measured and 'observed' or 'assumed'))
                 line('Sampled idle '..duration(view.stationary)..' | Leg '..duration(view.legElapsed),'muted')
                 line(('Reroutes %d | Recoveries %d | Catch-ups %d'):format(view.detours,view.recoveries,view.catchups),'muted')

@@ -3,23 +3,10 @@
 return function(exits,nav,has,load,notice,pause,meshfile)
     local preferred,hashes,heights={},{},{}
     local catalogHash,extendedHash
-    -- Four base-31 digits at once. All intermediate integers fit exactly in
-    -- a Lua double (31^4 * (2^31-2) < 2^53). Same PNWorld2 fingerprint.
-    local function fingerprint(data)
-        local h,i,n=0,1,#data
-        local byte=string.byte
-        while i+3<=n do
-            local last=math.min(n-3,i+16383)
-            for j=i,last,4 do
-                local a,b,c,d=byte(data,j,j+3)
-                h=(h*923521+a*29791+b*961+c*31+d)%2147483647
-            end
-            i=i+4*math.floor((last-i)/4+1)
-            pause()
-        end
-        while i<=n do h=(h*31+byte(data,i))%2147483647;i=i+1 end
-        return h
-    end
+    local routeCosts={}
+    local moduleDir=debug.getinfo(1,'S').source:sub(2):match('^(.*[/\\])') or 'modules/'
+    local gateRoutes=assert(loadfile(moduleDir..'gate_routes.lua'))()
+    local function fingerprint(data) return gateRoutes.fingerprint(data,pause) end
     local f=windower and io.open(windower.addon_path..'data/world-index.tsv','r')
     if f then
         if (f:read('*l') or ''):match('^PNWORLD2%s*$') then
@@ -37,6 +24,9 @@ return function(exits,nav,has,load,notice,pause,meshfile)
                 if ex then extendedHash=tonumber(ex) end
                 local mz,mh=line:match('^mesh%s+(%d+)%s+(%d+)%s*$')
                 if mz then hashes[tonumber(mz)]=tonumber(mh) end
+                local rz,ra,rb,rc=line:match('^route%s+(%d+)%s+(c%d+)%s+(c%d+)%s+(%S+)%s*$')
+                local cost=tonumber(rc)
+                if rz and cost and cost>=0 and cost<10000000 then routeCosts[rz..':'..ra..':'..rb]=cost end
                 local z,a,b=line:match('^(%d+)%s+(c%d+)%s+(c%d+)%s*$')
                 if z then preferred[z..':'..a..':'..b]=true end
             end
@@ -69,6 +59,7 @@ return function(exits,nav,has,load,notice,pause,meshfile)
         local checks,live,accepted,rejected,stale=0,0,0,0,0
         local lastBlock
         local prefer=catalogValid
+        local weighted=catalogValid and next(routeCosts)~=nil and exits.cost_route~=nil
         for _,row in pairs(graph) do
             for z,list in pairs(row) do
                 incoming[z]=incoming[z] or {}
@@ -125,6 +116,19 @@ return function(exits,nav,has,load,notice,pause,meshfile)
         local function indexed(prev,e)
             return preferred[e.from..':'..prev.key..':'..e.key]
         end
+        local function routeCost(prev,e)
+            if audited(prev,e) and checked[e.from]~=false and indexed(prev,e) then
+                return routeCosts[e.from..':'..prev.key..':'..e.key]
+            end
+        end
+        local function d(a,b)
+            return a and b and math.sqrt((a.x-b.x)^2+(a.y-b.y)^2) or 0
+        end
+        local function liveCost(prev,e)
+            -- Scale a zone load/settle allowance into walking yalms.
+            -- Unknown legs use straight-line estimates until live validation.
+            return (prev.key=='origin' and summaries[start] and summaries[start].startCosts[e.key] or routeCost(prev,e) or d(prev.arrival,e.a))+d(e.a,e.b)+60
+        end
         local function overlap(a,b)
             for r in pairs(a or {}) do if b and b[r] then return true end end
             return false
@@ -134,19 +138,43 @@ return function(exits,nav,has,load,notice,pause,meshfile)
             local hit=nav[kind](g,p,pause)
             return nav.region_set(g,hit,pause),hit
         end
+        local function endpointPath(g,a,b,origin,target,budget)
+            if not weighted or not nav.pair or not nav.plan or not origin or not target then return end
+            local first,last=nav.pair(g,a,b,pause)
+            if not first then return end
+            local route=nav.plan(g,first,last,b.approach or target,pause)
+            if not route then return end
+            local prev=origin;local cost=0
+            for i=#route,1,-1 do cost=cost+d(prev,route[i]);prev=route[i];if i%64==0 then pause() end end
+            local saved
+            if #route<=8191 and #route<=budget.left and g.data then
+                budget.left=budget.left-#route
+                if not g.routeFingerprint then g.routeFingerprint=fingerprint(g.data) end
+                saved={route=route,origin=origin,distance=cost,hash=g.routeFingerprint,live=true}
+            end
+            return cost,saved
+        end
         local function summary(z)
             if summaries[z] then return summaries[z] end
             notice('WORLD_CHECK',('Checking gate connectivity in zone %d.'):format(z))
             local g=load(z,pause)
             live=live+1
-            local s={entry={},exit={}}
+            local s={entry={},exit={},startCosts={},goalCosts={},startPaths={},goalPaths={}}
+            local budget={left=20000}
             if g then
                 if catalogValid and hashes[z] then verify(z,g.data) end
-                if z==start then s.origin=regions(g,origin,'start') end
-                if z==goal and dest then s.goal=regions(g,dest,'goal') end
+                local originHit,goalHit
+                if z==start then s.origin,originHit=regions(g,origin,'start') end
+                if z==goal and dest then s.goal,goalHit=regions(g,dest,'goal') end
                 for _,edge in ipairs(incoming[z] or {}) do
                     if installed(edge.from) then
-                        s.entry[edge.key]=regions(g,correction(z,edge,'entry',edge.arrival),'start')
+                        local arrival=correction(z,edge,'entry',edge.arrival)
+                        local rs,hit=regions(g,arrival,'start')
+                        s.entry[edge.key]=rs
+                        if weighted and goalHit and overlap(rs,s.goal) then
+                            s.goalCosts[edge.key],s.goalPaths[edge.key]=endpointPath(g,hit,goalHit,arrival,dest,budget)
+                            if nav.plan and nav.pair and not s.goalCosts[edge.key] then s.entry[edge.key]={} end
+                        end
                     end
                     pause()
                 end
@@ -165,6 +193,10 @@ return function(exits,nav,has,load,notice,pause,meshfile)
                                 end
                             end
                             s.exit[edge.key]=rs
+                            if weighted and originHit and overlap(s.origin,rs) then
+                                s.startCosts[edge.key],s.startPaths[edge.key]=endpointPath(g,originHit,hit,origin,candidate.a,budget)
+                                if nav.plan and nav.pair and not s.startCosts[edge.key] then s.exit[edge.key]={} end
+                            end
                         end
                         pause()
                     end
@@ -188,6 +220,12 @@ return function(exits,nav,has,load,notice,pause,meshfile)
             if deniedGoal[e.key] then return false end
             local s=summaries[goal]
             return not dest or not s or overlap(s.entry[e.key],s.goal)
+        end
+        local function search()
+            if weighted then return exits.cost_route(start,goal,installed,origin,dest,allowed,accept,graph,pause,liveCost,function(e)
+                return summaries[goal] and summaries[goal].goalCosts[e.key]
+            end) end
+            return exits.route(start,goal,installed,origin,dest,allowed,accept,graph,pause)
         end
         local function describe(trip)
             local ids={tostring(start)}
@@ -222,15 +260,21 @@ return function(exits,nav,has,load,notice,pause,meshfile)
             done()
             return nil,('No validated walking exit from the player\'s current mesh region in zone %d.'):format(start)
         end
+        if weighted and dest then
+            local final=summary(goal)
+            if next(final.goal or {})==nil then
+                done();return nil,'PNAV: no matching floor at the saved destination. Check its coordinates and mesh.'
+            end
+        end
         -- Prefer audited connections, then search optimistically through
         -- unknown/stale zones. A verified negative is a real rejection,
         -- not an invitation to reload the mesh and repeat the Manager audit.
         while true do
-            local trip=exits.route(start,goal,installed,origin,dest,allowed,accept,graph,pause)
+            local trip=search()
             if not trip and prefer then
                 prefer=false
                 notice('WORLD_INDEX','No wholly indexed candidate; checking whether stale or unaudited zones allow a route.')
-                trip=exits.route(start,goal,installed,origin,dest,allowed,accept,graph,pause)
+                trip=search()
             end
             if not trip then
                 done()
@@ -239,6 +283,10 @@ return function(exits,nav,has,load,notice,pause,meshfile)
             end
             notice('WORLD_CANDIDATE','Checking walking route: '..describe(trip))
             local ok=true
+            local estimated={}
+            if weighted then
+                for i=2,#trip do if routeCost(trip[i-1],trip[i]) then estimated[trip[i].from]=true end end
+            end
             -- Check likely blockers before hashing positive connections or
             -- loading the destination. One confirmed negative excludes all
             -- missing catalog pairs in that zone on later searches.
@@ -279,12 +327,35 @@ return function(exits,nav,has,load,notice,pause,meshfile)
                     pause()
                 end
             end
+            if ok and weighted then
+                for z in pairs(estimated) do
+                    if checked[z]==false then
+                        notice('WORLD_INDEX','Stale route costs excluded; selecting again.')
+                        ok=false;break
+                    end
+                end
+            end
             if ok then
                 -- C.route returns clones before fingerprints are checked.
                 -- Apply verified corrections to the actual result, including
                 -- intermediate exits and arrivals in the destination zone.
                 for i,e in ipairs(trip) do trip[i]=corrected(e) end
                 trip.dest=dest
+                local cached=0
+                if weighted then
+                    for i=2,#trip do
+                        local e,prev=trip[i],trip[i-1]
+                        local cost=checked[e.from] and routeCost(prev,e)
+                        if cost then
+                            e.cached=gateRoutes.load(windower.addon_path..'data/',e.from,hashes[e.from],
+                                catalogHash,extendedHash,prev.key,e.key,cost,prev.arrival,e.a,pause)
+                            if e.cached then cached=cached+1 end
+                        end
+                    end
+                    trip[1].cached=initial.startPaths[trip[1].key]
+                    trip.finalCached=summaries[goal] and summaries[goal].goalPaths[trip[#trip].key]
+                    notice('WORLD_INDEX',('Live cost-based selection; %d/%d intermediate cached corridors.'):format(cached,math.max(0,#trip-1)))
+                end
                 done()
                 return trip,describe(trip)
             end

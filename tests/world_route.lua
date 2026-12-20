@@ -90,7 +90,7 @@ do
                 return (z and opts.meshbytes and opts.meshbytes[z]) or bytes
             end,lines=function() return function() local v=rows[n];n=n+1;return v end end,close=no}
         end
-        local api={graph=function()return g end,route=C.route,bind=opts.bind}
+        local api={graph=function()return g end,route=C.route,bind=opts.bind,cost_route=opts.weighted and C.cost_route}
         local function hit(_,m)return {id=m.z}end
         local mock={start=hit,probe=hit,goal=hit,region_set=function(_,h)return {[h.id]=true}end}
         if opts.compressed then mock.read_payload=nav.read_payload end
@@ -101,6 +101,15 @@ do
         return planner,loads,reads,events
     end
     local function run()
+        -- Persisted costs choose a longer itinerary, while existing
+        -- floor/crossing validation continues to govern every candidate.
+        local g=graph(edge("c1",1,2,1,1,0,1),edge("c2",2,4,1,1,0,1),
+            edge("c3",1,3,1,1,0,1),edge("c4",3,5,1,1,0,1),edge("c5",5,4,1,1,0,1))
+        local planner,loads=fixture(g,{weighted=true,hashes={[1]=fingerprint,[2]=fingerprint,[3]=fingerprint,[5]=fingerprint},
+            rows={"2\tc1\tc2","3\tc3\tc4","5\tc4\tc5",
+                "route\t2\tc1\tc2\t900","route\t3\tc3\tc4\t5","route\t5\tc4\tc5\t5"}})
+        local weightedTrip=assert(planner.plan(1,4,p(0,1)))
+        assert(#weightedTrip==3 and weightedTrip[1].key=='c3' and not loads[3] and not loads[5])
         -- Lazy verification must deliver corrected intermediate entry/exit
         -- heights (not just corrections made before C.route clones gates).
         local g=graph(edge("c1",1,2,1,3,0,3),edge("c2",2,3,1,3,0,3),edge("c3",3,4,1,3,0,3))

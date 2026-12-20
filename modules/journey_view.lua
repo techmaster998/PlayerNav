@@ -38,13 +38,22 @@ return function(clock)
         local origin=trip.origin
         for i,e in ipairs(edges) do
             legs[i]=roughLeg(e.from,origin,e.a,e)
+            if e.cached then
+                legs[i].source=e.cached.live and 'preview' or 'offline'
+                legs[i].distance=e.cached.distance+(legs[i].crossing or 0)
+                legs[i].map=e.cached.map
+            end
             origin=e.arrival
         end
         if #edges>0 then
             local z=edges[#edges].to
             local target=trip.destination.point
             local last=roughLeg(z,origin,target)
-            if not target then last.distance=0;last.source='arrival' end
+            if not target then last.distance=0;last.source='arrival'
+            elseif edges.finalCached then
+                last.distance=edges.finalCached.distance
+                last.source='preview';last.map=edges.finalCached.map
+            end
             legs[#legs+1]=last
         end
         if #legs>0 then trip.legs=legs;trip.index=1;changed() end
@@ -205,7 +214,7 @@ return function(clock)
             index=trip.index,legs={},remaining=0,eta=0,rough=false,unknown=false,complete=0}
         for i,leg in ipairs(trip.legs) do
             local d=i==trip.index and remaining(leg,j,m) or (leg.completed and 0 or leg.distance)
-            local rough=(leg.source=='direct' or leg.source=='preview') and not leg.completed
+            local rough=(leg.source=='direct' or leg.source=='preview' or leg.source=='offline') and not leg.completed
             local eta=d and d/speed+(not leg.completed and leg.nextZone and trip.transition or 0) or nil
             if eta and trip.active and i==trip.index and trip.enteredAt and leg.source~='mesh' then
                 eta=eta+math.max(0,trip.transition-(now-(trip.transitionStart or trip.enteredAt))+(trip.transitionWalking or 0))

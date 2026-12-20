@@ -355,3 +355,33 @@ and payload. All integer fields are little endian. Equal raw/stored lengths
 mean uncompressed bytes (high bit clear). Shorter blocks without the high
 bit contain RFC 1951 raw DEFLATE. No trailing bytes or expanding blocks are
 allowed. World routing hashes the decoded PNAV, never the container.
+
+## Offline gate routes (0.8.9-test.1)
+
+Manager 0.3.16 adds **World Connectivity → Precompute gate-to-gate routes**
+(enabled by default). Validate All Zones reads existing raw or compressed
+PNAV meshes; no geometry rebake is required. It exports catalog/mesh-bound
+directional corridors under `data/gate-routes/` and cost rows in the
+existing `world-index.tsv`. Keep the two together when replacing the data
+directory. The old index reader ignores the extra rows.
+
+PlayerNav selects the itinerary live using a weighted graph of incoming
+gates. The cost combines stored horizontal corridor distances, current
+position-to-exit and estimated arrival-to-destination walking paths computed
+from the live mesh, and a zone transition allowance (60 equivalent yalms).
+Unknown legs use rough estimates and the original region validation; stale
+selected costs are excluded and selection is repeated. This is an estimated
+travel cost, not a guarantee of the globally fastest journey in a changing
+world.
+
+Chosen cached middle legs supply map waypoints and distance without loading
+and searching their full meshes again. The current and final legs are also
+planned from actual/predicted positions before departure when a matching
+index is present. A cached corridor is reconstructed from the live mesh only
+if the fingerprint, actual start/goal polygons and all reciprocal links
+match. The usual live crossing checks, movement readiness, stuck recovery,
+detours and A* fallback remain in force. Stale hashes, missing routes, novel
+learned crossings and different arrival polygons use normal planning.
+Cache generation and cost-based routing are independent of the opt-in map
+image feature. A separate begin/cancel journey confirmation UI remains
+future work.

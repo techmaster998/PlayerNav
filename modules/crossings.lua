@@ -111,6 +111,72 @@ local function clone(e)
         arrival=e.arrival and copy(e.arrival)}
 end
 
+-- Dijkstra over incoming gates, not zones. A stored corridor cost is a
+-- static estimate; the caller supplies live endpoint/transition costs.
+function C.cost_route(start,goal,has,origin,target,allowed,accept,graph,pause,cost,finishCost)
+    local edges=graph or C.graph()
+    local frontier={{key='origin',to=start,arrival=origin,cost=0}}
+    local nodes={origin=frontier[1]}
+    local closed,available={},{}
+    local best,bestScore
+    local function push(node)
+        local i=#frontier+1
+        while i>1 do
+            local p=math.floor(i/2)
+            if frontier[p].cost<=node.cost then break end
+            frontier[i]=frontier[p];i=p
+        end
+        frontier[i]=node
+    end
+    local function pop()
+        local node=frontier[1];local last=table.remove(frontier)
+        if #frontier>0 then
+            local i=1
+            while i*2<=#frontier do
+                local j=i*2
+                if j<#frontier and frontier[j+1].cost<frontier[j].cost then j=j+1 end
+                if last.cost<=frontier[j].cost then break end
+                frontier[i]=frontier[j];i=j
+            end
+            frontier[i]=last
+        end
+        return node
+    end
+    while #frontier>0 do
+        local prev=pop()
+        if bestScore and prev.cost>=bestScore then break end
+        if nodes[prev.key]==prev and not closed[prev.key] then
+            closed[prev.key]=true
+            if prev.edge and prev.to==goal and (not accept or accept(prev.edge)) then
+                local score=prev.cost+(finishCost and finishCost(prev.edge) or (target and prev.arrival and dist(prev.arrival,target) or 0))
+                if not bestScore or score<bestScore then best,bestScore=prev,score end
+            end
+            for z,list in pairs(edges[prev.to] or {}) do
+                if available[z]==nil then available[z]=not not has(z) end
+                if available[z] then
+                    for _,e in ipairs(list) do
+                        if not closed[e.key] and (not allowed or allowed(prev,e)) then
+                            local increment=cost(prev,e)
+                            if increment and increment>=0 and increment<math.huge then
+                                local total=prev.cost+increment
+                                if not nodes[e.key] or total<nodes[e.key].cost then
+                                    local node={edge=e,key=e.key,to=z,arrival=e.arrival,cost=total,prev=prev}
+                                    nodes[e.key]=node;push(node)
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            if pause then pause() end
+        end
+    end
+    if not best then return end
+    local trip={}
+    while best.edge do table.insert(trip,1,clone(best.edge));best=best.prev end
+    return trip
+end
+
 -- Search by incoming gate rather than by zone. Re-entering a zone on a
 -- different side can be essential when the zone has disconnected regions.
 -- The optional predicates reject only specific arrival/departure pairs and

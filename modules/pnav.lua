@@ -21,6 +21,7 @@ end
 local moduleDir=debug.getinfo(1,'S').source:sub(2):match('^(.*[/\\])') or 'modules/'
 local detail=assert(loadfile(moduleDir..'pnav_detail.lua'))()
 local codec=assert(loadfile(moduleDir..'pnav_codec.lua'))()
+local gateRoutes=assert(loadfile(moduleDir..'gate_routes.lua'))()
 M.read_payload=codec.read
 local function corner(g,i,k) return u16(g.data,g.offset[i]+1+2*k) end
 local function link(g,i,k)
@@ -303,6 +304,42 @@ function M.plan(g,start,goal,target,pause,avoid)
         end
         pause()
     end
+end
+-- Reconstruct a stored corridor from the current mesh, not from the
+-- serialized waypoint coordinates. A mismatched arrival, missing link,
+-- or changed payload returns nil and the caller runs normal live A*.
+function M.cached_plan(g,start,goal,target,cached,pause,avoid)
+    local stored=cached and cached.route
+    if not stored or #stored==0 or stored[#stored].poly~=start or stored[1].poly~=goal then return end
+    if (target.x-stored[1].x)^2+(target.y-stored[1].y)^2>.001 or math.abs(target.z-stored[1].z)>=1.25 then return end
+    if not g.routeFingerprint then g.routeFingerprint=gateRoutes.fingerprint(g.data,pause) end
+    if g.routeFingerprint~=cached.hash then return end
+    local route={{x=target.x,y=target.y,z=target.z,poly=goal}}
+    local seen={[goal]=true}
+    for i=2,#stored do
+        local from,to=stored[i].poly,stored[i-1].poly
+        if from<0 or from>=g.count or to<0 or to>=g.count or seen[from] or (avoid and avoid[from] and avoid[from][to]) then return end
+        seen[from]=true
+        local valid
+        local n=byte(g.data,g.offset[from])
+        for k=0,n-1 do
+            if link(g,from,k)==to then
+                local a,b=corner(g,from,k),corner(g,from,(k+1)%n)
+                local nn=byte(g.data,g.offset[to])
+                for j=0,nn-1 do
+                    if link(g,to,j)==from and corner(g,to,j)==b and corner(g,to,(j+1)%nn)==a then
+                        local x,y,z=portal(g,from,k)
+                        route[#route+1]={x=x,y=y,z=z,poly=from}
+                        valid=true;break
+                    end
+                end
+                if valid then break end
+            end
+        end
+        if not valid then return end
+        if i%64==0 then pause() end
+    end
+    return route
 end
 -- A short lookahead may cross two adjacent portals without following
 -- their midpoints. Convex coarse polygons guarantee the XY corridor when

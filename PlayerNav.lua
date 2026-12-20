@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.8-test.6'
+_addon.version = '0.8.9-test.1'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -1261,7 +1261,15 @@ local function begin_mesh(z,m,dest,mode,tracking,carry)
                 not b.id and 'goal outside mesh or wrong Z' or 'separate mesh regions'
             return 'PNAV: '..why..'. No movement.'
         end
-        local route=nav.plan(mesh,first,goal,b.approach or dest,pause)
+        local target=b.approach or dest
+        local stored=job.trip and job.trip[1] and job.trip[1].cached or job.cachedPlan
+        local route
+        if stored and not a.entry then
+            route=nav.cached_plan(mesh,first,goal,target,stored,pause,job.avoid)
+            journey.event('STATIC_ROUTE',route and 'Validated cached corridor from actual start polygon.' or 'Cached corridor does not match live arrival; using A*.')
+        end
+        local reused=route~=nil
+        if not route then route=nav.plan(mesh,first,goal,target,pause) end
         if not route then return 'PNAV: disconnected floors. No movement.' end
         if b.approach then
             say(('PNAV: goal %.2f yalms off mesh. Approaching edge at %.2f %.2f.'):format(
@@ -1277,7 +1285,7 @@ local function begin_mesh(z,m,dest,mode,tracking,carry)
         journey.route(z,route,total,clock()-job.start,pause)
         local map=preview_map(mesh,route,origin,pause)
         journeyView.plan(z,route,total,origin,job.trip and job.trip[1],map)
-        local info=('PNAV A* | %d crossings | %.1f horizontal yalms'):format(#route-1,total)
+        local info=('PNAV %s | %d crossings | %.1f horizontal yalms'):format(reused and 'cached' or 'A*',#route-1,total)
         if mode=='route' then return info..' | preview only.' end
         job.entry=a.entry
         job.route=route
@@ -1293,7 +1301,9 @@ local function next_leg(trip,m)
     local edge=trip[1]
     if not edge then
         if not trip.dest then return finish('Entered destination zone '..zone()..'.') end
-        return begin_mesh(trip.dest.zone,m,trip.dest,'return',nil,true)
+        begin_mesh(trip.dest.zone,m,trip.dest,'return',nil,true)
+        S.cachedPlan=trip.finalCached
+        return
     end
     if edge.from~=zone() then return finish('Wrong departure zone.') end
     begin_mesh(edge.from,m,edge.a,'exit',nil,true)
@@ -1725,6 +1735,17 @@ local function go_zone(z,m,goal,dest,preview)
         local planner=worldPlanner(exits,nav,has_mesh,load,notice,pause,function(id) return cache.file(id) end)
         local trip,detail=planner.plan(z,goal,origin,dest)
         if not trip then return detail end
+        -- Every Manager-certified intermediate route is immediately available
+        -- for analytics and map rendering, without loading another mesh.
+        for _,e in ipairs(trip) do
+            if e.cached then
+                e.cached.map=preview_map(nil,e.cached.route,e.cached.origin,pause)
+            end
+            pause()
+        end
+        if trip.finalCached then
+            trip.finalCached.map=preview_map(nil,trip.finalCached.route,trip.finalCached.origin,pause)
+        end
         journeyView.itinerary(trip)
         job.tripReady,job.routeName=trip,detail
     end)

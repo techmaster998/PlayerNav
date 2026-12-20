@@ -79,3 +79,13 @@ assert(view.snapshot().unknown and not view.snapshot().eta)
 view.finish('Stopped')
 assert(not view.snapshot().success)
 print('Journey analytics: ordered/repeated zones, mesh and rough ETAs, motion sampling, transitions, preview, failure OK')
+
+view.begin(1,p(0),{zone=3,x=40,y=0,z=0},false)
+local legs={{from=1,to=2,a=p(8),b=p(10),arrival=p(1000)},
+            {from=2,to=3,a=p(1030),b=p(1032),arrival=p(5),cached={distance=55,map=map}}}
+legs.finalCached={distance=48,map=map,live=true}
+view.itinerary(legs)
+s=view.snapshot()
+assert(s.legs[2].source=='offline' and s.legs[2].distance==57 and s.legs[2].map==map)
+assert(s.legs[3].source=='preview' and s.legs[3].distance==48 and not view.preview_request())
+print('Static intermediate and live final routes already available before departure')

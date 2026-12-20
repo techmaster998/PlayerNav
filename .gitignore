@@ -21,3 +21,6 @@ PreviewCache/
 
 # Local game textures (never distributed)
 /data/map-images/
+
+# Locally generated static gate paths
+/data/gate-routes/
