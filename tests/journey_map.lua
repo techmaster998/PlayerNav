@@ -41,3 +41,23 @@ io.open=old
 local n=0;for _,v in pairs(written) do n=n+1;assert(#v==#ab) end
 assert(n==4)
 print('Journey atlas: valid BMP, colors, repeat-zone cards, full and local views, bounded texture cache OK')
+
+-- A three-zone atlas contains independent imported maps, full paths and a
+-- fallback card, even when two visits share a zone ID.
+local gameAtlas=assert(loadfile('modules/game_atlas.lua'))()
+local projected=gameAtlas.offline({[0]={map=0,scale=5,x=-256,y=-256,count=1}},{x=20,y=40})
+assert(projected.x==276 and projected.y==216)
+assert(not gameAtlas.offline({[0]={map=0,scale=5,x=-256,y=-256,count=2}},{x=20,y=40}))
+local pts={{x=0,y=0,z=0},{x=20,y=0,z=0},{x=20,y=20,z=0}}
+local id,qs=gameAtlas.project(pts,function(q)return {map=0,x=q.x+256,y=256-q.y}end,no)
+assert(id==0 and #qs==3 and qs[3].y==236)
+assert(not gameAtlas.project(pts,function(q)return {map=q.x>10 and 1 or 0,x=q.x+256,y=256-q.y}end,no))
+local tile={id=0,points=qs,size=192,pixels=string.rep(string.char(13,67,155),192*192)}
+local game,gb=map.atlas(view,'game-atlas',name,no,function(leg,current)
+    if leg.zone~=3 and (leg.completed or current) then return tile end
+end)
+assert(game.gameCount==2 and game.boxes[1].game and game.boxes[2].game and not game.boxes[3].game)
+assert(game.boxes[2].mapId==0 and #gb==54+game.width*game.height*3)
+assert(gb:find(string.char(13,67,155),55,true),'Imported BGR map background')
+assert(gb:find(string.char(255,216,101),55,true),'Current route overlay')
+print('Game atlas: offline projection, floor rejection, multiple imported cards and fallback passed')

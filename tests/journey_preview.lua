@@ -44,7 +44,7 @@ view.plan(2,{p(130)},30,p(100),{a=p(130),b=p(131),arrival=p(10)},{pixels='live'}
 tick('atlas',true,100);assert(worker.get().revision==view.snapshot().mapRevision)
 -- Route cancellation and failed previews retain honest rough estimates.
 start();worker.clear();fail=true
-tick('atlas',true,200)
+tick('game-atlas',true,200)
 s=view.snapshot();assert(s.legs[2].previewFailed and s.legs[3].previewFailed and s.legs[2].source=='direct')
 local n=loads;tick('atlas',true,100);assert(loads==n,'Failed previews should not retry every frame')
 start();worker.clear();tick('atlas',true,4);view.finish('Stopped')

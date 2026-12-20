@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.8-test.5'
+_addon.version = '0.8.8-test.6'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -1936,7 +1936,11 @@ local function zoneName(id)
 end
 local function render_journey_map()
     local dir=windower.addon_path..'cache/'
-    local normal=journeyMap.open(dir,ensure_diagnostics)
+    local provider=assert(loadfile(windower.addon_path..'modules/game_atlas.lua'))().open(
+        windower.addon_path..'data/map-images/',function(z,p)
+            return ffxidbMaps.point(windower.ffxi.get_map_data,z,p)
+        end,zone)
+    local normal=journeyMap.open(dir,ensure_diagnostics,provider)
     local real=ffxidbMaps.open(windower,dir,ensure_diagnostics,zone)
     return function(view,mode,name,pause)
         if mode:match('^ffxidb:') then

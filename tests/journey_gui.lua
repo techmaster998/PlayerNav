@@ -68,20 +68,27 @@ click('Journey');assert(image.shown and loads==4)
 click('Hide route map');assert(not image.shown)
 click('Show route map');assert(image.shown)
 click('Settings');check('Game map images: Off');click('Enable game maps');check('Game map images: On')
-click('Journey');click('Current zone')
+click('Journey');assert(gui.mapRequest()=='game-atlas')
+atlas.mode='game-atlas';atlas.gameCount=1;atlas.generation=5
+atlas.boxes[1]={game=true,mapId=0,x=20,y=20,w=100,h=100}
+tick();check('Game maps: 1/3');assert(image.shown and marker.shown)
+local before=marker.x;realX=180;tick();assert(marker.x>before)
+floor=1;tick();assert(not marker.shown,'Do not mark a different floor')
+floor=0;realX=128
+click('Current zone')
 assert(gui.mapRequest()=='ffxidb:0')
-atlas.mode='ffxidb:0';atlas.generation=5;atlas.width=256;atlas.height=256
+atlas.mode='ffxidb:0';atlas.generation=6;atlas.width=256;atlas.height=256
 atlas.asset='W:/Windower/addons/PlayerNav/data/map-images/1_0.png';atlas.assetSource='game';atlas.mapId=0;atlas.pixelSize=512;tick();check('Imported game map')
 local asset=assert(rects.PlayerNav_gui_ffxidb_asset)
 assert(asset.shown and image.shown and marker.shown and asset.w==image.w and asset.h==image.h)
 local prior=marker.x
 realX=260;tick();assert(marker.x>prior)
 floor=1;tick();assert(gui.mapRequest()=='ffxidb:1' and not image.shown and not asset.shown)
-atlas.asset=nil;atlas.mode='ffxidb:1';atlas.fallback='No compatible FFXIDB map image.';atlas.width=512;atlas.height=278;atlas.generation=6;tick()
+atlas.asset=nil;atlas.mode='ffxidb:1';atlas.fallback='No compatible FFXIDB map image.';atlas.width=512;atlas.height=278;atlas.generation=7;tick()
 assert(image.shown and not asset.shown);check('No compatible FFXIDB')
 click('Settings');click('Disable game maps');check('Game map images: Off')
 click('Journey');assert(gui.mapRequest()=='local')
-atlas.mode='local';atlas.fallback=nil;atlas.generation=7;tick();image=assert(rects.PlayerNav_gui_route_map);marker=assert(rects.PlayerNav_gui_route_marker);asset=assert(rects.PlayerNav_gui_ffxidb_asset);assert(image.shown and not asset.shown)
+atlas.mode='local';atlas.fallback=nil;atlas.generation=8;tick();image=assert(rects.PlayerNav_gui_route_map);marker=assert(rects.PlayerNav_gui_route_marker);asset=assert(rects.PlayerNav_gui_ffxidb_asset);assert(image.shown and not asset.shown)
 screenW,screenH=640,480;tick()
 -- Changing tabs and minimizing must hide map even when scrolled.
 click('Minimize');assert(not image.shown and not marker.shown)

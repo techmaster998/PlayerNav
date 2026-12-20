@@ -202,6 +202,11 @@ return function(api,clock,path)
         if map.asset and mapData.realPoint and mapData.realPoint.map==map.mapId then
             u,v=mapData.realPoint.x/map.pixelSize,mapData.realPoint.y/map.pixelSize
             bx,by,bw,bh=0,0,map.width,map.height
+        elseif box and box.game then
+            if mapData.realPoint and mapData.realPoint.map==box.mapId then
+                u,v=mapData.realPoint.x/512,mapData.realPoint.y/512
+                bx,by,bw,bh=box.x,box.y,box.w,box.h
+            end
         elseif not map.asset and p and box and view.legs[view.index] and view.legs[view.index].source=='mesh' then
             u=(p.x-box.minX)/(box.maxX-box.minX)
             v=(box.maxY-p.y)/(box.maxY-box.minY)
@@ -507,9 +512,10 @@ return function(api,clock,path)
                         local realPoint
                         mapRequestMode=mapMode
                         local enabled=api.ffxidbEnabled and api.ffxidbEnabled()
-                        if mapMode=='local' and enabled and not assetFailed and api.ffxidbPosition and view.legs[view.index] then
+                        if enabled and mapMode=='atlas' then mapRequestMode='game-atlas' end
+                        if enabled and api.ffxidbPosition and view.legs[view.index] and (mapMode=='atlas' or not assetFailed) then
                             realPoint=api.ffxidbPosition(view.legs[view.index].zone,view.player)
-                            if realPoint then mapRequestMode='ffxidb:'..realPoint.map end
+                            if mapMode=='local' and realPoint then mapRequestMode='ffxidb:'..realPoint.map end
                         end
                         local atlas=api.journeyMap()
                         if atlas and atlas.id==view.id and atlas.mode==mapRequestMode and atlas.path then
@@ -517,6 +523,7 @@ return function(api,clock,path)
                             if mapFocus or lastMapLayout~=layout then scrollOffset=toggleOffset;mapFocus=false;lastMapLayout=layout end
                             local legend=mapMode=='atlas' and 'White: you | Cyan: current | Green: done' or 'Cyan: route | White: you | Gold: goal'
                             if atlas.asset then line((atlas.assetSource=='game' and 'Imported game map' or 'FFXIDB override')..' | Map '..atlas.mapId,'title')
+                            elseif atlas.mode=='game-atlas' then line(('Game maps: %d/%d | mesh fallback'):format(atlas.gameCount or 0,#view.legs),'title')
                             elseif atlas.fallback then line(atlas.fallback..' Mesh view.','muted')
                             elseif mapMode=='local' and enabled then line(assetFailed and 'FFXIDB texture failed; mesh view.' or 'No live map coordinates; mesh view.','muted') end
                             line(legend,'muted')

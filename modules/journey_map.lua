@@ -68,14 +68,40 @@ local function canvas(w,h,pause)
             if dy%8==0 then pause() end
         end
     end
+    function C.blitGame(tile,x,y,size)
+        for dy=0,size-1 do
+            local src=floor(dy*tile.size/size)*tile.size
+            local dst=(y+dy)*w+x
+            for dx=0,size-1 do
+                local i=(src+floor(dx*tile.size/size))*3+1
+                pixels[dst+dx]=tile.pixels:sub(i,i+2)
+            end
+            if dy%8==0 then pause() end
+        end
+    end
+    function C.bgrRows()
+        local rows={}
+        local pad=string.rep('\0',ceil(w*3/4)*4-w*3)
+        for y=h-1,0,-1 do
+            local row={}
+            for x=0,w-1 do
+                local c=pixels[y*w+x] or 0
+                row[x+1]=type(c)=='string' and c or bgr[packed[c]]
+            end
+            rows[#rows+1]=table.concat(row)..pad
+            if y%8==0 then pause() end
+        end
+        return table.concat(rows)
+    end
     return C
 end
-local function bmp(map,pause)
+local function bmp(map,pause,canvasBgr)
     local w,h=map.width,map.height
     local stride=ceil(w*3/4)*4
     local size=stride*h
     local header='BM'..pack(size+54,4)..pack(0,4)..pack(54,4)..pack(40,4)..
         pack(w,4)..pack(h,4)..pack(1,2)..pack(24,2)..pack(0,4)..pack(size,4)..string.rep('\0',16)
+    if canvasBgr then return header..canvasBgr end
     local rows={header}
     for y=h-1,0,-1 do
         local row=map.pixels:sub(y*w+1,(y+1)*w):gsub('.',bgr)
@@ -198,11 +224,12 @@ local function short(name)
 end
 -- Serpentine cards keep consecutive zones adjacent even when coordinates
 -- differ, a route re-enters the same zone, or the route wraps onto a new row.
-function M.atlas(view,mode,name,pause)
+function M.atlas(view,mode,name,pause,provider)
     local legs=view.legs
     local n=#legs
     if n==0 then return end
     local localMode=mode=='local'
+    local gameMode=mode=='game-atlas' and provider
     local count=localMode and 1 or n
     local cols=count==1 and 1 or count<=6 and 2 or count<=15 and 3 or min(6,max(4,ceil(count/6)))
     local rows=ceil(count/cols)
@@ -210,9 +237,10 @@ function M.atlas(view,mode,name,pause)
     local gap=12
     local cardW=floor((width-gap*(cols+1))/cols)
     local cardH=count==1 and 254 or max(74,min(172,floor(cardW*.72)))
+    if gameMode then cardH=min(cardW-8,240)+(cardW>=190 and 44 or 30)+4 end
     local height=rows*(cardH+gap)+gap
     local C=canvas(width,height,pause)
-    local map={width=width,height=height,id=view.id,revision=view.mapRevision,mode=mode,boxes={}}
+    local map={width=width,height=height,id=view.id,revision=view.mapRevision,mode=mode,boxes={},gameCount=0}
     local positions={}
     for k=1,count do
         local i=localMode and view.index or k
@@ -250,7 +278,24 @@ function M.atlas(view,mode,name,pause)
         local contentW,contentH=cardW-8,cardH-titleH-footH-4
         C.rect(x+2,y+2,cardW-4,titleH,current and 14 or leg.completed and 10 or 6)
         label(C,x+7,y+5,('%02d %s'):format(i,short(name(leg.zone))),scale,8,floor((cardW-14)/(scale*6)))
-        if tile and tile.pixels then
+        local game=gameMode and provider(leg,current,pause)
+        if game then
+            local size=min(contentW,contentH)
+            local tx=contentX+floor((contentW-size)/2);local ty=contentY+floor((contentH-size)/2)
+            C.blitGame(game,tx,ty,size)
+            local function xy(q)return tx+q.x*(size-1)/512,ty+q.y*(size-1)/512 end
+            for _,style in ipairs({{0,2},{leg.completed and 3 or 2,1}}) do
+                for j=2,#game.points do
+                    local ax,ay=xy(game.points[j-1]);local bx,by=xy(game.points[j])
+                    C.line(ax,ay,bx,by,style[1],style[2])
+                    if j%32==0 then pause() end
+                end
+            end
+            local ax,ay=xy(game.points[1]);local bx,by=xy(game.points[#game.points])
+            C.dot(ax,ay,4,0);C.dot(ax,ay,2,3);C.dot(bx,by,4,0);C.dot(bx,by,2,4)
+            map.boxes[i]={x=tx,y=ty,w=size,h=size,game=true,mapId=game.id}
+            map.gameCount=map.gameCount+1
+        elseif tile and tile.pixels then
             local ratio=min(contentW/tile.width,contentH/tile.height)
             local tw,th=max(1,floor(tile.width*ratio)),max(1,floor(tile.height*ratio))
             local tx=contentX+floor((contentW-tw)/2);local ty=contentY+floor((contentH-th)/2)
@@ -278,19 +323,20 @@ function M.atlas(view,mode,name,pause)
         local status=leg.completed and 'COMPLETE' or leg.source=='arrival' and 'ARRIVAL' or
             current and leg.source=='mesh' and 'CURRENT LEG' or leg.source=='preview' and 'MESH PREVIEW' or
             leg.previewFailed and (leg.origin and leg.goal and 'ESTIMATE ONLY' or 'PATH UNKNOWN') or 'AWAITING PATH'
+        if gameMode then status=game and (leg.completed and "MAP - COMPLETE" or current and "MAP - CURRENT" or "MAP - PLANNED") or ("MESH - "..status) end
         label(C,x+7,y+cardH-footH+4,status,scale,leg.completed and 3 or current and 2 or 9,floor((cardW-14)/(scale*6)))
         pause()
     end
-    map.pixels=C.bytes()
-    local data=bmp(map,pause)
+    if not gameMode then map.pixels=C.bytes() end
+    local data=bmp(map,pause,gameMode and C.bgrRows() or nil)
     map.pixels=nil
     return map,data
 end
-function M.open(dir,ensure)
+function M.open(dir,ensure,provider)
     local generation=0
     return function(view,mode,name,pause)
         if not ensure(dir) then return end
-        local map,data=M.atlas(view,mode,name,pause)
+        local map,data=M.atlas(view,mode,name,pause,provider)
         if not map then return end
         generation=generation+1
         local path=dir..('journey-atlas-%d.bmp'):format((generation-1)%4+1)

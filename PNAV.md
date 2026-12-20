@@ -298,9 +298,28 @@ same coordinate source. If the image or coordinates are missing, the
 existing mesh visualization displays automatically. Client-side alignment
 and texture rendering still require in-game verification.
 
-The full multi-zone journey atlas remains schematic: map coordinate queries
-are valid for the active zone only, so we do not invent future-zone map
-transforms. This is not an overlay on the native circular FFXIDB minimap.
+### Entire journey with imported maps (0.8.8-test.6)
+
+With Manager 0.3.15 or newer, run **Game maps** once more (no Refresh
+needed). Manager backfills compact 192-pixel map tiles and extracts
+coordinate transforms from the installed client's map metadata, matching
+many independent catalog file IDs before accepting the table. Reload the
+addon and select **Journey → Show route map → Entire journey**. Each area
+gets its own map panel in travel order; green routes are completed, cyan
+routes are planned/current, white marks the player, and gold marks leg
+destinations. Upcoming routes fill in as the budgeted preview worker
+calculates their mesh paths. No additional mesh bake or world index is needed.
+
+The atlas uses locally imported stock thumbnails; the Current zone view
+still supports optional FFXIDB image overrides. The active leg uses live
+Windower projections; completed legs retain those when available. Offline
+projection is restricted to single-map zones; missing or ambiguous
+multi-floor maps fall back to mesh cards. A map count shows how many legs
+have actual game maps. The display is an ordered route, not a geographically
+stitched world map or an overlay on the native circular FFXIDB minimap.
+
+Offline map metadata layout reference:
+https://github.com/loonsies/boussole/blob/main/src/map.lua
 
 References:
 - https://docs.windower.net/plugins/ffxidb/

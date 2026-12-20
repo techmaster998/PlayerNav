@@ -22,7 +22,7 @@ return function(view,nav,map,load,clock,render,name,notice)
             prev=p
             if i%32==0 then pause() end
         end
-        local tile=map.tile(nav,mesh,route,req.origin,pause)
+        local tile=map.tile(nav,mesh,route,req.origin,pause,true)
         if tile then return {map=tile,distance=distance} end
     end
     function M.get() return result end
@@ -33,7 +33,7 @@ return function(view,nav,map,load,clock,render,name,notice)
         local id,revision=view.identity()
         if not id then drop();result=nil;return end
         local wanted=('%s:%s:%s'):format(id,revision,mode)
-        if task and ((kind=='render' and key~=wanted) or (kind=='preview' and (mode~='atlas' or not view.preview_valid(request)))) then drop() end
+        if task and ((kind=='render' and key~=wanted) or (kind=='preview' and ((mode~='atlas' and mode~='game-atlas') or not view.preview_valid(request)))) then drop() end
         if not allow then
             -- Do not retain a second zone mesh while the live planner loads.
             if kind=='preview' then drop() end
@@ -46,7 +46,7 @@ return function(view,nav,map,load,clock,render,name,notice)
             drop();kind='render';key=wanted
             local snapshot=view.snapshot()
             task=coroutine.create(function()return render(snapshot,mode,name,pause)end)
-        elseif not task and mode=='atlas' and failedKey~=wanted then
+        elseif not task and (mode=='atlas' or mode=='game-atlas') and failedKey~=wanted then
             local req=view.preview_request()
             if req then request=req;kind='preview';task=coroutine.create(function()return nextLeg(req)end) end
         end
