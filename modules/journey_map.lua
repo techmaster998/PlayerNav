@@ -20,16 +20,54 @@ local function pack(n,count)
     for i=1,count do s[i]=string.char(n%256);n=floor(n/256) end
     return table.concat(s)
 end
-local function canvas(w,h,pause)
-    local pixels={}
+-- Compact scanlines rather than a large Lua table entry for every pixel.
+-- Preserve line ordering via sparse per-row edits and bulk-copy solid spans.
+-- This also lets the atlas copy cached cards without decoding their pixels.
+local function canvas(w,h,pause,game)
+    local unit=game and 3 or 1
+    local colors={}
+    for k,v in pairs(packed) do colors[k]=game and bgr[v] or v end
+    local blank=string.rep(colors[0],w)
+    local rows,edits={},{}
     local C={}
+    local function flush(y)
+        local row=rows[y] or blank
+        local e=edits[y]
+        if e then
+            local keys={}
+            for x in pairs(e) do keys[#keys+1]=x end
+            table.sort(keys)
+            local parts,pos={},1
+            for _,x in ipairs(keys) do
+                local i=x*unit+1
+                if i>pos then parts[#parts+1]=row:sub(pos,i-1) end
+                parts[#parts+1]=e[x];pos=i+unit
+            end
+            parts[#parts+1]=row:sub(pos)
+            row=table.concat(parts);rows[y]=row;edits[y]=nil
+        end
+        return row
+    end
+    local function span(y,x,n,data)
+        if n<=0 then return end
+        local row=flush(y)
+        rows[y]=row:sub(1,x*unit)..data..row:sub((x+n)*unit+1)
+    end
     function C.set(x,y,c)
         x,y=floor(x+.5),floor(y+.5)
-        if x>=0 and x<w and y>=0 and y<h then pixels[y*w+x]=c end
+        if x>=0 and x<w and y>=0 and y<h then
+            local e=edits[y]
+            if not e then e={};edits[y]=e end
+            e[x]=colors[c]
+        end
     end
     function C.rect(x,y,ww,hh,c)
+        local l,r=max(0,floor(x)),min(w-1,floor(x+ww-1))
+        if l>r then return end
+        local n=r-l+1
+        local data=string.rep(colors[c],n)
         for yy=max(0,floor(y)),min(h-1,floor(y+hh-1)) do
-            for xx=max(0,floor(x)),min(w-1,floor(x+ww-1)) do pixels[yy*w+xx]=c end
+            span(yy,l,n,data)
             if yy%16==0 then pause() end
         end
     end
@@ -40,6 +78,7 @@ local function canvas(w,h,pause)
                 local x,y=ax+(bx-ax)*i/n,ay+(by-ay)*i/n
                 for dy=-r,r do for dx=-r,r do C.set(x+dx,y+dy,c) end end
             end
+            if i%64==0 then pause() end
         end
     end
     function C.dot(x,y,r,c)
@@ -48,50 +87,59 @@ local function canvas(w,h,pause)
         end end
     end
     function C.bytes()
-        local rows={}
-        for y=0,h-1 do
-            local row={}
-            for x=0,w-1 do row[x+1]=packed[pixels[y*w+x] or 0] end
-            rows[y+1]=table.concat(row)
-            if y%8==0 then pause() end
-        end
-        return table.concat(rows)
+        local out={}
+        for y=0,h-1 do out[y+1]=flush(y);if y%8==0 then pause() end end
+        return table.concat(out)
     end
     function C.blit(tile,x,y,ww,hh,recolor)
+        local offsets={}
+        for dx=0,ww-1 do offsets[dx+1]=floor(dx*tile.width/ww)+1 end
+        local prev,data=-1
         for dy=0,hh-1 do
             local src=floor(dy*tile.height/hh)*tile.width
-            local dst=(y+dy)*w+x
-            for dx=0,ww-1 do
-                local c=tile.pixels:byte(src+floor(dx*tile.width/ww)+1)
-                pixels[dst+dx]=recolor and recolor[c] or c
+            if src~=prev then
+                local parts={}
+                for dx=1,ww do
+                    local c=tile.pixels:byte(src+offsets[dx])
+                    parts[dx]=colors[recolor and recolor[c] or c]
+                end
+                data=table.concat(parts);prev=src
             end
+            span(y+dy,x,ww,data)
             if dy%8==0 then pause() end
         end
     end
     function C.blitGame(tile,x,y,size)
+        local offsets={}
+        for dx=0,size-1 do offsets[dx+1]=floor(dx*tile.size/size)*3+1 end
+        local prev,data=-1
         for dy=0,size-1 do
-            local src=floor(dy*tile.size/size)*tile.size
-            local dst=(y+dy)*w+x
-            for dx=0,size-1 do
-                local i=(src+floor(dx*tile.size/size))*3+1
-                pixels[dst+dx]=tile.pixels:sub(i,i+2)
+            local src=floor(dy*tile.size/size)*tile.size*3
+            if src~=prev then
+                local parts={}
+                for dx=1,size do local i=src+offsets[dx];parts[dx]=tile.pixels:sub(i,i+2) end
+                data=table.concat(parts);prev=src
             end
+            span(y+dy,x,size,data)
             if dy%8==0 then pause() end
         end
     end
+    function C.copy(data,x,y,ww,hh)
+        local stride=ww*unit
+        for dy=0,hh-1 do
+            span(y+dy,x,ww,data:sub(dy*stride+1,(dy+1)*stride))
+            if dy%16==0 then pause() end
+        end
+    end
     function C.bgrRows()
-        local rows={}
+        local out={}
         local pad=string.rep('\0',ceil(w*3/4)*4-w*3)
         for y=h-1,0,-1 do
-            local row={}
-            for x=0,w-1 do
-                local c=pixels[y*w+x] or 0
-                row[x+1]=type(c)=='string' and c or bgr[packed[c]]
-            end
-            rows[#rows+1]=table.concat(row)..pad
+            local row=flush(y)
+            out[#out+1]=(game and row or row:gsub('.',bgr))..pad
             if y%8==0 then pause() end
         end
-        return table.concat(rows)
+        return table.concat(out)
     end
     return C
 end
@@ -235,7 +283,7 @@ local function short(name)
 end
 -- Serpentine cards keep consecutive zones adjacent even when coordinates
 -- differ, a route re-enters the same zone, or the route wraps onto a new row.
-function M.atlas(view,mode,name,pause,provider)
+function M.atlas(view,mode,name,pause,provider,cardCache)
     local legs=view.legs
     local n=#legs
     if n==0 then return end
@@ -250,7 +298,7 @@ function M.atlas(view,mode,name,pause,provider)
     local cardH=count==1 and 254 or max(74,min(172,floor(cardW*.72)))
     if gameMode then cardH=min(cardW-8,240)+(cardW>=190 and 44 or 30)+4 end
     local height=rows*(cardH+gap)+gap
-    local C=canvas(width,height,pause)
+    local C=canvas(width,height,pause,gameMode)
     local map={width=width,height=height,id=view.id,revision=view.mapRevision,mode=mode,boxes={},gameCount=0}
     local positions={}
     for k=1,count do
@@ -275,8 +323,10 @@ function M.atlas(view,mode,name,pause,provider)
             C.line(x-3,y+gap-6,x,y+gap-2,color,0);C.line(x+3,y+gap-6,x,y+gap-2,color,0)
         end
     end
-    for _,p in ipairs(positions) do
-        local i,x,y=p.i,p.x,p.y
+    local function drawCard(i)
+        local C=canvas(cardW,cardH,pause,gameMode)
+        local x,y=0,0
+        local box,isGame
         local leg=legs[i]
         local current=i==view.index and not leg.completed
         local border=leg.completed and 11 or current and 2 or 7
@@ -316,8 +366,8 @@ function M.atlas(view,mode,name,pause,provider)
             end
             local ax,ay=xy(game.points[1]);local bx,by=xy(game.points[#game.points])
             C.dot(ax,ay,4,0);C.dot(ax,ay,2,3);C.dot(bx,by,4,0);C.dot(bx,by,2,4)
-            map.boxes[i]={x=tx,y=ty,w=size,h=size,game=true,mapId=game.id}
-            map.gameCount=map.gameCount+1
+            box={x=tx,y=ty,w=size,h=size,game=true,mapId=game.id}
+            isGame=true
         elseif tile and tile.pixels then
             local ratio=min(contentW/tile.width,contentH/tile.height)
             local tw,th=max(1,floor(tile.width*ratio)),max(1,floor(tile.height*ratio))
@@ -325,7 +375,7 @@ function M.atlas(view,mode,name,pause,provider)
             local colors=leg.completed and {[2]=11,[3]=11,[4]=11,[14]=10} or
                 not current and {[2]=12,[3]=11,[4]=13,[14]=6} or nil
             C.blit(tile,tx,ty,tw,th,colors)
-            map.boxes[i]={x=tx,y=ty,w=tw,h=th,minX=tile.minX,maxX=tile.maxX,minY=tile.minY,maxY=tile.maxY}
+            box={x=tx,y=ty,w=tw,h=th,minX=tile.minX,maxX=tile.maxX,minY=tile.minY,maxY=tile.maxY}
         else
             local cx,cy=contentX+contentW/2,contentY+contentH/2
             if leg.source=='arrival' then
@@ -348,18 +398,66 @@ function M.atlas(view,mode,name,pause,provider)
             leg.previewFailed and (leg.origin and leg.goal and 'ESTIMATE ONLY' or 'PATH UNKNOWN') or 'AWAITING PATH'
         if gameMode then status=game and (leg.completed and "MAP - COMPLETE" or current and "MAP - CURRENT" or "MAP - PLANNED") or ("MESH - "..status) end
         label(C,x+7,y+cardH-footH+4,status,scale,leg.completed and 3 or current and 2 or 9,floor((cardW-14)/(scale*6)))
+        return {pixels=C.bytes(),box=box,game=isGame}
+    end
+    for _,p in ipairs(positions) do
+        local i,x,y=p.i,p.x,p.y
+        local leg=legs[i]
+        -- An unchanged future card remains valid across revisions. Current
+        -- and completed cards have distinct styles; a new tile is a new key.
+        local key=table.concat({mode,cardW,cardH,i,leg.zone,tostring(leg.map),
+            tostring(leg.source),tostring(leg.completed),tostring(i==view.index),
+            tostring(leg.previewFailed),tostring(leg.origin and leg.origin.x),tostring(leg.origin and leg.origin.y),
+            tostring(leg.goal and leg.goal.x),tostring(leg.goal and leg.goal.y)},':')
+        local card=cardCache and cardCache.get(key,view.id,leg.map)
+        if not card then
+            card=drawCard(i)
+            if cardCache then cardCache.put(key,view.id,leg.map,card) end
+        end
+        C.copy(card.pixels,x,y,cardW,cardH)
+        if card.box then
+            local box={}
+            for k,v in pairs(card.box) do box[k]=v end
+            box.x=box.x+x;box.y=box.y+y
+            map.boxes[i]=box
+        end
+        if card.game then map.gameCount=map.gameCount+1 end
         pause()
     end
-    if not gameMode then map.pixels=C.bytes() end
-    local data=bmp(map,pause,gameMode and C.bgrRows() or nil)
+    local data=bmp(map,pause,C.bgrRows())
     map.pixels=nil
     return map,data
 end
 function M.open(dir,ensure,provider)
     local generation=0
-    return function(view,mode,name,pause,slot,pathOverride)
+    -- Bounded LRU of completed cards. Strong tile references avoid reuse
+    -- if Lua recycles the address; no mesh references are retained.
+    local cards,bytes,serial,journeyId={},0,0,nil
+    local cardCache={}
+    local function selectJourney(id)
+        if journeyId~=id then cards={};bytes=0;journeyId=id end
+    end
+    function cardCache.get(key,id,tile)
+        selectJourney(id)
+        local e=cards[key]
+        if e and e.tile==tile then serial=serial+1;e.age=serial;return e.card end
+    end
+    function cardCache.put(key,id,tile,card)
+        selectJourney(id)
+        local size=#card.pixels
+        if size>4*1024*1024 then return end
+        if cards[key] then bytes=bytes-#cards[key].card.pixels;cards[key]=nil end
+        while bytes+size>4*1024*1024 do
+            local oldest,age
+            for k,e in pairs(cards) do if not age or e.age<age then oldest,age=k,e.age end end
+            if not oldest then break end
+            bytes=bytes-#cards[oldest].card.pixels;cards[oldest]=nil
+        end
+        serial=serial+1;cards[key]={card=card,tile=tile,age=serial};bytes=bytes+size
+    end
+    local function render(view,mode,name,pause,slot,pathOverride)
         if not ensure(dir) then return end
-        local map,data=M.atlas(view,mode,name,pause,provider)
+        local map,data=M.atlas(view,mode,name,pause,provider,cardCache)
         if not map then return end
         generation=generation+1
         local path=pathOverride or (dir..('journey-atlas-%d.bmp'):format(slot or (generation-1)%4+1))
@@ -369,5 +467,6 @@ function M.open(dir,ensure,provider)
         map.path=path;map.generation=generation
         return map
     end
+    return render,function()cards={};bytes=0;journeyId=nil end
 end
 return M

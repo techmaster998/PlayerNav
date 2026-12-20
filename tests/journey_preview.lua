@@ -75,3 +75,17 @@ assert(view.preview_publish(req,{map={pixels='future'},distance=30}))
 tick('local',true,100)
 assert(renders==before and worker.get('local')==localImage and localImage.revision==view.snapshot().mapRevision)
 print('Companion pre-render and per-leg texture invalidation passed')
+
+-- Interrupt a visible render with its companion, hide the panel, and
+-- temporarily prioritize live movement. Both workers resume, no restart.
+start();worker.clear();before=renders
+tick('atlas',true,1);tick('local',true,1)
+tick(nil,true,10);tick('atlas',false,10)
+tick('atlas',true,2)
+local completedAtlas=worker.get('atlas')
+tick('local',true,20)
+assert(completedAtlas and worker.get('local') and renders==before+2,'Interrupted render restarted unnecessarily')
+-- An old local map must not be displayed as the new current zone.
+view.enter(2,now)
+assert(not worker.get('local'),'Previous zone texture shown as new zone')
+print('Interrupted view workers resume and old-zone local textures are rejected')

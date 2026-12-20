@@ -2,10 +2,10 @@
 -- it never enters the movement cache or changes the itinerary/steering.
 return function(view,nav,map,load,clock,render,name,notice)
     local M={}
-    local task,kind,key,request,deadline,result,renderMode
+    local deadline,result,preview,request
     local nextTick=0
     local visible=false
-    local entries,slots,serial,currentId={}, {},0,nil
+    local entries,slots,jobs,serial,currentId={}, {},{},0,nil
     local function slot_for(mode)
         if slots[mode] then return slots[mode] end
         local used={}
@@ -16,10 +16,10 @@ return function(view,nav,map,load,clock,render,name,notice)
             if not age or e.age<age then oldest,age=m,e.age end
         end
         if not oldest then for m in pairs(slots) do oldest=m;break end end
-        local slot=slots[oldest];entries[oldest]=nil;slots[oldest]=nil
+        local slot=slots[oldest];entries[oldest]=nil;slots[oldest]=nil;jobs[oldest]=nil
         slots[mode]=slot;return slot
     end
-    local function drop() task=nil;kind=nil;key=nil;request=nil;renderMode=nil end
+    local function dropPreview() preview=nil;request=nil end
     local function pause() if clock()>=deadline then coroutine.yield() end end
     local function nextLeg(req)
         local mesh=load(req.zone,pause)
@@ -37,88 +37,104 @@ return function(view,nav,map,load,clock,render,name,notice)
             prev=p
             if i%32==0 then pause() end
         end
-        local tile=map.tile(nav,mesh,route,req.origin,pause,true)
+        local tile=map.capture and map.capture(route,req.origin,pause) or map.tile(nav,mesh,route,req.origin,pause,true)
         if tile then return {map=tile,distance=distance} end
     end
     local function wanted(mode)
         local id,rev,signature=view.identity(mode)
         if not id then return end
-        return ('%s:%s:%s'):format(id,signature or rev,mode),id,rev
+        return ('%s:%s:%s'):format(id,signature or rev,mode),id,rev,signature and signature:match('^%d+:%d+:')
     end
     function M.get(mode)
         if not mode then return result end
         local e=entries[mode]
         if e then
             serial=serial+1;e.age=serial
-            local k,_,rev=wanted(mode)
+            local k,id,rev,leg=wanted(mode)
+            if e.value.id~=id or (leg and leg~=e.leg) then return end
             if e.value.key==k then e.value.revision=rev end
             return e.value
         end
     end
-    function M.cancel() drop() end
-    function M.busy() return visible and task~=nil end
-    function M.clear() drop();result=nil;entries={};slots={};currentId=nil end
+    function M.cancel() dropPreview();jobs={} end
+    -- Only future mesh planning blocks the warm cache. Texture-only work
+    -- is independent and can share alternate frames with mesh preloading.
+    function M.busy() return visible and preview~=nil end
+    function M.clear() M.cancel();result=nil;entries={};slots={};currentId=nil end
     local function ready(mode)
         local e=entries[mode]
         return e and e.value.key==wanted(mode)
     end
     local function startRender(mode)
-        drop();kind='render';renderMode=mode;key=wanted(mode)
+        local k,_,_,leg=wanted(mode)
         local snapshot=view.snapshot()
         local slot=slot_for(mode)
-        task=coroutine.create(function()return render(snapshot,mode,name,pause,slot)end)
+        -- Retain the visible and companion jobs. If the user jumps to a
+        -- third mode, evict the oldest suspended render, not its image.
+        local count,oldest,age=0
+        for m,j in pairs(jobs) do
+            count=count+1
+            if not age or j.age<age then oldest,age=m,j.age end
+        end
+        if count>=2 then jobs[oldest]=nil end
+        serial=serial+1
+        jobs[mode]={key=k,leg=leg,age=serial,started=clock(),work=0,task=coroutine.create(function()
+            return render(snapshot,mode,name,pause,slot)
+        end)}
+        return jobs[mode]
     end
-    function M.tick(mode,allow,now,companion)
+    function M.tick(mode,allow,now,companion,idle)
         visible=not not mode
-        if not mode then
-            -- Tab changes do not invalidate a texture. Pause an in-flight
-            -- texture render, but never retain a hidden extra zone mesh.
-            if kind=='preview' or not allow then drop() end
-            return
-        end
-        local id,revision=view.identity()
+        local id=view.identity()
         if not id then M.clear();return end
-        if currentId~=id then M.clear();currentId=id end
-        if task and ((kind=='render' and key~=wanted(renderMode)) or
-            (kind=='preview' and ((mode~='atlas' and mode~='game-atlas') or not view.preview_valid(request)))) then drop() end
-        if not allow then
-            if task then drop() end
-            return
-        end
-        if now<nextTick then return end
-        nextTick=now+.025
+        if currentId~=id then M.clear();currentId=id;nextTick=0 end
+        for m,j in pairs(jobs) do if j.key~=wanted(m) then jobs[m]=nil end end
+        if preview and ((mode~='atlas' and mode~='game-atlas') or not allow or not view.preview_valid(request)) then dropPreview() end
+        -- A hidden window or live planning pauses pure image work without
+        -- destroying completed pixels or the in-progress render.
+        if not mode or not allow or now<nextTick then return end
+        nextTick=now+.016
         local visibleReady=ready(mode)
         if visibleReady then result=M.get(mode) end
-        if not visibleReady and not (kind=='render' and renderMode==mode) then
-            startRender(mode)
-        elseif not task and companion and companion~=mode and not ready(companion) then
-            -- Render the other tab once, ahead of a click; use the same
-            -- captured route tiles and projections as the visible atlas.
-            startRender(companion)
-        elseif not task and (mode=='atlas' or mode=='game-atlas') then
-            local req=view.preview_request()
-            if req then request=req;kind='preview';task=coroutine.create(function()return nextLeg(req)end) end
+        local job,renderMode
+        if not visibleReady then renderMode=mode
+        elseif companion and companion~=mode and not ready(companion) then renderMode=companion end
+        if renderMode then
+            job=jobs[renderMode] or startRender(renderMode)
+            serial=serial+1;job.age=serial
+        elseif mode=='atlas' or mode=='game-atlas' then
+            if not preview then
+                local req=view.preview_request()
+                if req then request=req;preview=coroutine.create(function()return nextLeg(req)end) end
+            end
         end
+        local task=job and job.task or (not renderMode and preview)
         if not task then return end
         local started=clock()
-        deadline=started+.001
+        deadline=started+(idle and .004 or .0015)
         local ok,value=coroutine.resume(task)
+        if job then job.work=job.work+clock()-started end
+        local completed
         if not ok or coroutine.status(task)=='dead' then
             if not ok and notice then notice('MAP_PREVIEW_FAILED',tostring(value)) end
-            if kind=='render' then
+            if job then
                 local _,_,rev=wanted(renderMode)
                 local v
-                if ok and value then value.key=key;value.slot=slots[renderMode];value.revision=rev;v=value
-                else v={id=id,revision=rev,mode=renderMode,failed=true,key=key} end
-                serial=serial+1;entries[renderMode]={value=v,age=serial}
+                if ok and value then value.key=job.key;value.slot=slots[renderMode];value.revision=rev;v=value
+                else v={id=id,revision=rev,mode=renderMode,failed=true,key=job.key} end
+                serial=serial+1;entries[renderMode]={value=v,age=serial,leg=job.leg}
                 if renderMode==mode then result=v end
-            elseif kind=='preview' then
+                jobs[renderMode]=nil
+                completed=renderMode
+                if notice then notice('MAP_TIMING',('mode=%s seconds=%.3f callback_seconds=%.3f success=%s'):format(renderMode,clock()-job.started,job.work,tostring(ok and value~=nil))) end
+            else
                 view.preview_publish(request,ok and value or nil)
+                dropPreview()
             end
-            drop()
         end
         local duration=clock()-started
         if duration>.012 then nextTick=now+math.min(.5,duration*4) end
+        return completed,true
     end
     return M
 end

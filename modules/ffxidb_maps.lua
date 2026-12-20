@@ -88,6 +88,7 @@ local function slowXor(a,b)
     return n
 end
 local xor=slowXor
+local xorByte=slowXor
 local bitlib=type(bit)=='table' and bit.bxor and bit or nil
 local bitChecked=false
 local function prepareBit(pause)
@@ -96,11 +97,13 @@ local function prepareBit(pause)
     if not bitlib then local ok,v=pcall(require,'bit');if ok and type(v)=='table' and v.bxor then bitlib=v end end
     if bitlib then
         xor=function(a,b) local n=bitlib.bxor(a,b);return n<0 and n+4294967296 or n end
+        xorByte=bitlib.bxor
     else
         -- A tiny nibble lookup replaces 32 individual bit operations per
         -- CRC byte on plain Lua, without a large bitwise dependency.
         local t={}
         for a=0,15 do for b=0,15 do t[a*16+b]=slowXor(a,b) end end
+        xorByte=function(a,b)return t[a%16*16+b%16]+16*t[floor(a/16)*16+floor(b/16)] end
         xor=function(a,b)
             local v,m=0,1
             while a>0 or b>0 do
@@ -124,7 +127,7 @@ local function crc(s,pause)
     end
     local c=4294967295
     for i=1,#s do
-        c=xor(floor(c/256),crcTable[xor(c%256,s:byte(i))])
+        c=xor(floor(c/256),crcTable[xorByte(c%256,s:byte(i))])
         if i%512==0 then pause() end
     end
     return xor(c,4294967295)
@@ -189,10 +192,10 @@ function M.overlay(points,z,mapId,get,currentZone,pause,shared)
         end
     end
     if count==0 then return end
-    local pixels={}
+    local pixels,usedRows={},{}
     local function set(x,y,c)
         x,y=floor(x+.5),floor(y+.5)
-        if x>=0 and x<SIZE and y>=0 and y<SIZE then pixels[y*SIZE+x]=c end
+        if x>=0 and x<SIZE and y>=0 and y<SIZE then pixels[y*SIZE+x]=c;usedRows[y]=true end
     end
     local function line(a,b,c,r)
         local n=max(1,math.ceil(max(abs(b.x-a.x),abs(b.y-a.y))))
@@ -221,17 +224,23 @@ function M.overlay(points,z,mapId,get,currentZone,pause,shared)
     local segment=false
     for i=2,#projected do if projected[i-1] and projected[i] then segment=true;break end end
     if not segment and #projected>1 then return end
-    local rows={}
-    local chars={[0]='\0','\1','\2','\3','\4'}
+    -- Five palette entries fit into four bits. PNG permits indexed
+    -- four-bit scanlines; transparent rows can be emitted as one string.
+    local rows,chars={},{}
+    for a=0,4 do for b=0,4 do chars[a*16+b]=string.char(a*16+b) end end
+    local empty=string.rep('\0',1+SIZE/2)
     for y=0,SIZE-1 do
-        -- Most pixels are transparent; generate one row at a time.
-        local t={'\0'}
-        for x=0,SIZE-1 do t[#t+1]=chars[pixels[y*SIZE+x] or 0] end
-        rows[#rows+1]=table.concat(t)
+        if usedRows[y] then
+            local t={'\0'}
+            for x=0,SIZE-1,2 do
+                t[#t+1]=chars[(pixels[y*SIZE+x] or 0)*16+(pixels[y*SIZE+x+1] or 0)]
+            end
+            rows[#rows+1]=table.concat(t)
+        else rows[#rows+1]=empty end
         if y%4==0 then pause() end
     end
     local data=table.concat(rows)
-    local png='\137PNG\r\n\26\n'..chunk('IHDR',be(SIZE,4)..be(SIZE,4)..string.char(8,3,0,0,0),pause)..
+    local png='\137PNG\r\n\26\n'..chunk('IHDR',be(SIZE,4)..be(SIZE,4)..string.char(4,3,0,0,0),pause)..
         chunk('PLTE',string.char(0,0,0,10,24,37,86,220,255,109,239,168,255,184,73),pause)..
         chunk('tRNS',string.char(0,255,255,255,255),pause)..
         chunk('IDAT',deflate(data,pause),pause)..chunk('IEND','',pause)

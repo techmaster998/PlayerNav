@@ -145,7 +145,23 @@ function M.rejoin(j,nav,g,m,hit)
        not hit.delta or not (hit.delta<1.25) or not nav.neighbor then return end
     local route=j.route
     local expected=route[#route].poly
-    if expected==hit.id or not nav.neighbor(g,expected,hit.id,m) then return end
+    if expected==hit.id or not nav.inside(g,hit.id,m) then return end
+    local adjacent=nav.neighbor(g,expected,hit.id,m)
+    -- Observed progress on a steep or thin sequence of polygons may fail
+    -- the older proximity check against an earlier portal. Stop and replan
+    -- from the exact upcoming polygon, never issue a shortcut across that
+    -- unverified earlier portal. Require reciprocal topology and proximity
+    -- to the *last* portal; unrelated polygons still require direct adjacency.
+    if not adjacent and nav.reciprocal then
+        local n=#route
+        for i=n-1,math.max(1,n-3),-1 do
+            if not nav.reciprocal(g,route[i+1].poly,route[i].poly) then break end
+            if route[i].poly==hit.id and nav.near_portal(g,route[i+1].poly,hit.id,m,2.5) then
+                adjacent=true;break
+            end
+        end
+    end
+    if not adjacent then return end
     for _,p in ipairs(j.recentRoute or {}) do
         if p.poly==hit.id then return end -- exhausted rollback is a detour, not a rejoin
     end

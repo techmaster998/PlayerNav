@@ -70,3 +70,25 @@ assert(lazy.lazy and not lazy.pixels,'Game image unnecessarily rasterized the me
 assert(map.atlas(v,'atlas',name,no).boxes[1])
 assert(not lazy.lazy and lazy.pixels,'Fallback schematic did not rasterize on demand')
 print('Lazy route tile shares captured points and rasterizes only on demand')
+
+-- Every unchanged future card in a revised atlas reuses its raster.
+local visits=0
+local function provider()visits=visits+1;return tile end
+local oldOpen=io.open
+io.open=function(path,mode)
+    assert(mode=='wb')
+    return {write=function(_,v)written[path]=v;return true end,close=function()return true end}
+end
+local render,clear=map.open('cache/',function()return true end,provider)
+local v={id=10,mapRevision=1,index=1,legs={}}
+for i=1,4 do v.legs[i]={zone=i,source='offline',map=map.capture(route,p(0,0),no)}end
+local first=render(v,'game-atlas',name,no,1)
+assert(visits==4)
+v.mapRevision=2;v.index=2;v.legs[1].completed=true
+local second=render(v,'game-atlas',name,no,1)
+assert(visits==6,'Only old and new current cards should redraw')
+local _,baseline=map.atlas(v,'game-atlas',name,no,provider)
+assert(written[second.path]==baseline,'Incremental composite differs from full render')
+clear();visits=0;render(v,'game-atlas',name,no,1);assert(visits==4)
+io.open=oldOpen
+print('Per-card cache invalidation, exact composite and explicit cache clear passed')

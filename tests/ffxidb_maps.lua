@@ -61,8 +61,11 @@ while i<#idat-3 do
     if final==1 then break end
 end
 local data=table.concat(parts)
-assert(#data==256*257)
-local function pixel(x,y)return data:byte(y*257+x+2)end
+assert(png:byte(25)==4 and #data==256*129)
+local function pixel(x,y)
+    local v=data:byte(y*129+math.floor(x/2)+2)
+    return x%2==0 and math.floor(v/16) or v%16
+end
 assert(pixel(16,16)==3 and pixel(35,16)==2 and pixel(224,16)==4 and pixel(100,16)==0)
 assert(pixel(1,1)==0)
 zone=232;assert(not f.overlay(points,231,0,get,current,function()end))

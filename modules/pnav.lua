@@ -501,6 +501,7 @@ function M.near_portal(g,a,b,m,radius)
     return false
 end
 function M.neighbor(g,a,b,m) return M.near_portal(g,a,b,m,1.5) end
+function M.reciprocal(g,a,b) return shared(g,a,b)~=nil end
 -- Check the full straight segment through the ordered route corridor.
 -- Crossing each real reciprocal portal in sequence prevents wall cutting;
 -- sample detail heights in each polygon as well, including both portal sides.

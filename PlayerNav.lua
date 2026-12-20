@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.10-test.2'
+_addon.version = '0.8.10-test.3'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -2146,7 +2146,8 @@ local function render_journey_map()
         windower.addon_path..'data/map-images/',function(z,p)
             return ffxidbMaps.point(windower.ffxi.get_map_data,z,p)
         end,zone)
-    local normal=journeyMap.open(dir,ensure_diagnostics,provider)
+    local normal,clearCards=journeyMap.open(dir,ensure_diagnostics,provider)
+    previewState.clearMapCards=clearCards
     local real=ffxidbMaps.open(windower,dir,ensure_diagnostics,zone)
     return function(view,mode,name,pause,slot)
         if mode:match('^ffxidb:') then
@@ -2226,12 +2227,17 @@ windower.register_event('prerender',function()
     end
     -- Make optional previews only when requested. Give movement and live
     -- planning priority; drop an unloaded mesh before a live replan starts.
-    if previewState.cacheReset then journeyPreview.clear();previewState.cacheReset=nil end
+    if previewState.cacheReset then journeyPreview.clear();previewState.clearMapCards();previewState.cacheReset=nil end
     local mode,companion
     if gui then mode,companion=gui.mapRequest() end
     local allow=not S or (S.phase=='pnav' and not S.task)
-    local ok,err=pcall(journeyPreview.tick,mode,allow,clock(),companion)
-    if not ok then journeyPreview.clear();journey.event('MAP_PREVIEW_FAILED',tostring(err)) end
+    local ok,completed,worked=pcall(journeyPreview.tick,mode,allow,clock(),companion,not S)
+    if not ok then journeyPreview.clear();journey.event('MAP_PREVIEW_FAILED',tostring(completed))
+    elseif completed and gui then
+        local success,err=pcall(gui.mapReady,completed)
+        if not success then guiFailed(err) end
+    end
+    previewState.mapWorked=ok and worked
     previewState.uiSeconds=clock()-started
 end)
 windower.register_event('prerender',function()
@@ -2261,8 +2267,10 @@ windower.register_event('prerender',function()
         local mode=S.task and 'planning' or 'following'
         local started=clock()
         local ok,err=pcall(mesh_tick,now)
-        if ok and S and S.phase=='pnav' and not S.task and not S.readiness and S.trip and S.trip[1] and not journeyPreview.busy() then
-            local notice=cache.warm(S.trip[1].to)
+        if ok and S and S.phase=='pnav' and not S.task and not S.readiness and S.trip and S.trip[1] and not journeyPreview.busy()
+            and (not previewState.mapWorked or now-(S.lastWarm or 0)>=.10) then
+            S.lastWarm=now
+            local notice=cache.warm(S.trip[1].to,previewState.mapWorked and .001 or .002)
             if notice then journey.event('MESH_WARM',notice) end
         end
         journey.performance(now,clock()-started+(previewState.uiSeconds or 0),mode)

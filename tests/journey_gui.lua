@@ -31,6 +31,7 @@ local view={id=1,mapRevision=1,destination={name='Church',zone=3},active=true,el
           {zone=3,eta=10,remaining=10,source='direct'}}}
 local atlas={id=1,revision=1,mode='atlas',width=512,height=196,path='cache/route.bmp',generation=1,
     boxes={[1]={x=10,y=30,w=220,h=130,minX=-10,maxX=30,minY=-10,maxY=10}}}
+local companion
 local busy=true
 local enabled=false
 local floor=0
@@ -38,7 +39,7 @@ local realX=100
 local gui=assert(loadfile('modules/gui.lua'))()({
     version='test',state=function()return {zone=1,busy=busy,logging=true,status=busy and 'Walking' or nil}end,
     marks=function()return{}end,zoneName=function(z)return({'Port','Forest','Church city'})[z]end,
-    journey=function()return view end,journeyMap=function()return atlas end,ffxidbEnabled=function()return enabled end,
+    journey=function()return view end,journeyMap=function(mode)return companion and companion.mode==mode and companion or atlas end,ffxidbEnabled=function()return enabled end,
     ffxidbPosition=function(z,p)return{zone=z,map=floor,x=realX,y=128}end,
     command=function(cmd,arg)if cmd=='stop' then busy=false;view.active=false elseif cmd=='ffxidb' then enabled=arg=='on' end end,
 },function()return now end,os.tmpname())
@@ -59,16 +60,19 @@ local image=assert(rects.PlayerNav_gui_route_map);local marker=assert(rects.Play
 assert(image.shown and marker.shown and loads==1 and image.w>400 and gui.mapRequest()=='atlas')
 local prior=marker.x;view.player.x=12;tick();assert(marker.x>prior and loads==1)
 atlas.generation=2;tick();assert(loads==2)
-click('Current zone');assert(gui.mapRequest()=='local' and not image.shown)
-atlas.mode='local';atlas.generation=3;atlas.slot=2;tick()
+companion={id=1,revision=1,mode='local',width=512,height=196,path='cache/local.bmp',generation=3,slot=2,boxes=atlas.boxes}
+gui.mapReady('local')
+assert(loads==3 and image.shown and not rects.PlayerNav_gui_route_map_2.shown)
+click('Current zone');assert(gui.mapRequest()=='local' and not image.shown and loads==3)
+atlas=companion;companion=nil;tick()
 local localImage=assert(rects.PlayerNav_gui_route_map_2)
 assert(localImage.shown and not image.shown and loads==3)
 click('Entire journey');assert(gui.mapRequest()=='atlas' and not localImage.shown)
-atlas.mode='atlas';atlas.generation=2;atlas.slot=1;tick()
+atlas.mode='atlas';atlas.path='cache/route.bmp';atlas.generation=2;atlas.slot=1;tick()
 marker=assert(rects.PlayerNav_gui_route_marker)
 assert(image.shown and not localImage.shown and loads==3,'Previously uploaded atlas texture must be retained')
-click('Current zone');atlas.mode='local';atlas.slot=2;atlas.generation=3;tick();assert(localImage.shown and loads==3)
-click('Entire journey');atlas.mode='atlas';atlas.slot=1;atlas.generation=2;tick();assert(image.shown and loads==3)
+click('Current zone');atlas.mode='local';atlas.path='cache/local.bmp';atlas.slot=2;atlas.generation=3;tick();assert(localImage.shown and loads==3)
+click('Entire journey');atlas.mode='atlas';atlas.path='cache/route.bmp';atlas.slot=1;atlas.generation=2;tick();assert(image.shown and loads==3)
 click('Marks');assert(not image.shown and not marker.shown and not gui.mapRequest())
 click('Journey');assert(image.shown and loads==3)
 click('Hide route map');assert(not image.shown)

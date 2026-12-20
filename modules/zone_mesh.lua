@@ -73,7 +73,7 @@ return function(nav,res,clock)
     end
     -- Warm only the next zone, at low priority while walking. Completed
     -- data enters nav's bounded byte-exact cache; arrival rereads the file.
-    function M.warm(z)
+    function M.warm(z,slice)
         if not z or z==current then return end
         if not warm or warm.zone~=z then
             local file=resolve(z)
@@ -90,16 +90,19 @@ return function(nav,res,clock)
         if not warm.task then return end
         local started=clock()
         if started<warm.next then return end
-        deadline=started+.002
+        deadline=started+(slice or .002)
         local ok,result=coroutine.resume(warm.task)
         local duration=clock()-started
         -- Back off after an allocation/GC/IO spike rather than adding
         -- another expensive background callback on the next frame.
         if duration>.012 then warm.next=clock()+math.min(.5,duration*4) end
+        if duration>.050 then
+            warm.spikes=(warm.spikes or 0)+1;warm.maxSlice=math.max(warm.maxSlice or 0,duration)
+        end
         if not ok then warm.task=nil;return 'Zone '..z..' preload unavailable: '..tostring(result) end
         if coroutine.status(warm.task)=='dead' then
             warm.task=nil;warm.mesh=result
-            if result then return 'Zone '..z..' preloaded.' end
+            if result then return ('Zone %d preloaded. slow_slices=%d max_slow_slice_ms=%.1f'):format(z,warm.spikes or 0,1000*(warm.maxSlice or 0)) end
         end
     end
     function M.tick(now)

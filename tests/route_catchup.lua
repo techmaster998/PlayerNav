@@ -74,3 +74,51 @@ if arg[1] then
     end
     print('Exact city incident: caught up by 3 polygons and reached church at five simulated movement step sizes')
 end
+
+-- A confirmed upcoming polygon can re-anchor while STOPPED even if an
+-- earlier portal fails the old radius/height check. Do not authorize
+-- movement through that earlier edge; the caller must run full A* again.
+local slipped={x=1.25,y=1,z=.2}
+local rejoinJob=job()
+local exact=assert(nav.probe(g,slipped,no))
+assert(exact.id==2)
+local origNear=nav.near_portal
+nav.near_portal=function(mesh,a,b,p,r)
+    if a==0 and b==1 then return false end
+    return origNear(mesh,a,b,p,r)
+end
+local _,inside=follow.advance(rejoinJob,nav,g,slipped)
+assert(not inside)
+local rejoin=assert(follow.rejoin(rejoinJob,nav,g,slipped,exact))
+assert(rejoin.from==2 and rejoin.to==0 and rejoin.rejoin and not rejoinJob.avoid)
+assert(nav.plan(g,rejoin.from,rejoin.target.poly,rejoin.target,no))
+assert(not follow.rejoin(rejoinJob,nav,g,slipped,exact))
+local reciprocal=nav.reciprocal
+nav.reciprocal=function(mesh,a,b)return not (a==0 and b==1) and reciprocal(mesh,a,b)end
+assert(not follow.rejoin(job(),nav,g,slipped,exact),'Missing reciprocal edge re-anchor')
+nav.reciprocal=reciprocal
+assert(not follow.rejoin(job(),nav,g,{x=slipped.x,y=slipped.y,z=4},{id=2,delta=4}),'Wrong floor')
+nav.near_portal=origNear
+print('Stopped re-anchor to exact upcoming corridor polygon; no missing links or wrong floors')
+
+-- Optional exact logged Jugner incident (second argument for compatibility
+-- with the existing optional Northern San d’Oria fixture).
+if arg[2] then
+    local mesh=assert(nav.load(arg[2],no))
+    local dest={x=584.034,y=558.296,z=-5.697}
+    local start={x=-583.857,y=-445.610,z=-5.945}
+    local route=assert(nav.plan(mesh,assert(nav.start(mesh,start,no).id),assert(nav.goal(mesh,dest,no).id),dest,no))
+    assert(#route==319 and route[#route].poly==19736)
+    route[#route]=nil
+    local m={x=-572.012,y=-443.8787,z=-2.0691}
+    local hit=nav.probe(mesh,m,no)
+    assert(hit.id==19572 and route[#route].poly==19731)
+    local j={route=route}
+    local _,on=follow.advance(j,nav,mesh,m)
+    assert(not on,'Reproduce original rejected catch-up')
+    local r=assert(follow.rejoin(j,nav,mesh,m,hit))
+    assert(r.from==19572 and r.to==19731 and r.rejoin)
+    local new=assert(nav.plan(mesh,r.from,r.target.poly,r.target,no))
+    assert(new[#new].poly==19572 and new[1].poly==1112)
+    print('Exact latest Jugner route exit: successful stopped re-anchor and alternate route to destination')
+end
