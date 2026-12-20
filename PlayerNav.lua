@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.7-test.8'
+_addon.version = '0.8.7-test.9'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -1336,6 +1336,45 @@ local function verify_move(j,m,dx,dy,now)
     return true
 end
 
+-- Stay on the current verified mesh and preserve the trip/goal. An
+-- alternate corridor is planned while stopped, using the normal time slice.
+-- A failed detour never falls back to an unsafe straight-line command.
+local function detour_mesh(j,m,hit,stalled,now)
+    if j.readiness then return false end
+    local plan=follower.detour(j,hit,stalled)
+    if not plan then return false end
+    stopmove()
+    local origin={x=m.x,y=m.y,z=m.z}
+    j.detourOrigin=origin
+    j.stage='planning';j.stageStart=now;j.stageNotice=nil
+    j.route=nil;j.recentRoute=nil;j.lookahead=nil;j.best=nil;j.off=nil;j.nearAt=nil;j.at=nil
+    journey.event('ROUTE_DETOUR',('zone=%d from=%d to=%d attempt=%d reason=%s'):format(
+        j.zone,plan.from,plan.to,plan.attempt,stalled and 'stall' or 'rollback'))
+    say(('PNAV crossing blocked. Checking alternate route (%d/3).'):format(plan.attempt))
+    j.task=coroutine.create(function()
+        local function pause()
+            if clock()>=j.slice then coroutine.yield() end
+        end
+        local route=nav.plan(j.mesh,plan.from,plan.target.poly,plan.target,pause,j.avoid)
+        if not route then
+            journey.event('ROUTE_DETOUR_FAILED',('zone=%d reason=no alternate corridor'):format(j.zone))
+            return 'PNAV blocked: no alternate corridor. Stopped.'
+        end
+        local total,prev=0,origin
+        for k=#route,1,-1 do
+            local v=route[k]
+            total=total+distance(v.x,v.y,prev.x,prev.y)
+            prev=v
+        end
+        journey.route(j.zone,route,total,clock()-now,pause)
+        j.routeTimeout=math.max(j.routeTimeout or 120,clock()-j.start+math.ceil(total/4+60))
+        j.route=route
+        journey.event('ROUTE_DETOUR_READY',('zone=%d crossings=%d distance=%.2f'):format(j.zone,#route-1,total))
+        say(('PNAV alternate route | %d crossings | %.1f horizontal yalms'):format(#route-1,total))
+    end)
+    return true
+end
+
 local function mesh_tick(now)
     local j=S
     if zone()~=j.zone then return finish('Zone changed; stopped.') end
@@ -1373,6 +1412,10 @@ local function mesh_tick(now)
     end
     if j.waiting then return end
     if j.task then
+        if j.detourOrigin and (distance(m.x,m.y,j.detourOrigin.x,j.detourOrigin.y)>.25 or
+            math.abs(m.z-j.detourOrigin.z)>.45) then
+            return finish('Player moved during local replanning. Retry from your current position.')
+        end
         local limit=j.world and 300 or (j.stage=='planning' and 90 or 180)
         local elapsed=now-j.stageStart
         if elapsed>limit then return finish('PNAV '..j.stage..' timed out.') end
@@ -1385,7 +1428,7 @@ local function mesh_tick(now)
         local ok,result=coroutine.resume(j.task)
         if not ok then return finish('PNAV: '..tostring(result)) end
         if coroutine.status(j.task)~='dead' then return end
-        j.task=nil
+        j.task=nil;j.detourOrigin=nil
         if j.world then
             if not j.tripReady then return finish(result) end
             local trip=j.tripReady
@@ -1466,18 +1509,24 @@ local function mesh_tick(now)
         if not j.off then j.off=now end
         if (not running and not onCurrent) or now-j.off>.25 then
             stopmove()
+            local hit=nav.probe(mesh,m,function() end)
             if journey.enabled() then
-                local hit=nav.probe(mesh,m,function() end)
                 journey.event('ROUTE_EXIT',('zone=%d xyz=%.4f,%.4f,%.4f expected_poly=%d target=%.4f,%.4f,%.4f next_poly=%s remaining=%d actual_poly=%s nearest_poly=%s mesh_z=%s height_delta=%s off_seconds=%.3f'):format(
                     j.zone,m.x,m.y,m.z,v.poly,v.x,v.y,v.z,tostring(n>1 and route[n-1].poly or nil),n,
                     tostring(hit.id),tostring(hit.nearest),tostring(hit.z),tostring(hit.delta),now-j.off))
             end
+            if detour_mesh(j,m,hit,false,now) then return end
             return finish('PNAV stopped: left route or wrong floor.')
         end
     else j.off=nil end
     if verify_move(j,m,v.x-m.x,v.y-m.y,now) then return end
     if not j.best or d<j.best-.12 then j.best=d;j.at=now end
-    if d<.001 or now-j.at>2 then return finish('PNAV blocked. Stopped at polygon '..v.poly..'.') end
+    if d<.001 or now-j.at>2 then
+        stopmove()
+        local hit=nav.probe(mesh,m,function()end)
+        if detour_mesh(j,m,hit,true,now) then return end
+        return finish('PNAV blocked. Stopped at polygon '..v.poly..'.')
+    end
     running=true
     windower.ffxi.run(v.x-m.x,v.y-m.y)
 end

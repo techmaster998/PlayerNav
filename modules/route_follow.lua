@@ -59,6 +59,37 @@ function M.recover(j,nav,g,m)
         end
     end
 end
+-- A confirmed stall on the current polygon or exhausted rollback to a
+-- recently traversed polygon can identify a failing *directed* portal.
+-- Blacklist only that edge, only for this leg. Never replan from an
+-- unrelated polygon, a wrong floor, or an unresolved final approach.
+function M.detour(j,hit,stalled)
+    if (j.detours or 0)>=3 or not hit or hit.id==nil or
+       not hit.delta or not (hit.delta<1.25) then return end
+    local route=j.route
+    local n=#route
+    local from,to=hit.id
+    if stalled and n>1 and from==route[n].poly then
+        to=route[n-1].poly
+    elseif not stalled and from~=route[n].poly then
+        local history=j.recentRoute or {}
+        local count=j.recoveryCount and j.recoveryCount[route[n].poly..':'..from] or 0
+        if count<2 and (j.recoveries or 0)<8 then return end
+        for i=#history,1,-1 do
+            if history[i].poly==from then
+                to=(history[i+1] or route[n]).poly
+                break
+            end
+        end
+    end
+    if not to or from==to then return end
+    j.avoid=j.avoid or {}
+    j.avoid[from]=j.avoid[from] or {}
+    if j.avoid[from][to] then return end
+    j.avoid[from][to]=true
+    j.detours=(j.detours or 0)+1
+    return {from=from,to=to,target=route[1],attempt=j.detours}
+end
 -- Use a geometrically certified lookahead near a pair of portals. A
 -- successful command can legally land two polygons ahead on the next tick.
 function M.target(j,nav,g,m)

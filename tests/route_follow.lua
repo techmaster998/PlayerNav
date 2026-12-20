@@ -109,4 +109,27 @@ if arg[1] then
         assert(#j.route<=size-2,'Failed to traverse narrow Jugner triangle')
     end
     print('Actual Jugner incident: exact logged point restored; narrow triangle crossed at five simulated step sizes')
+    -- Reproduce the second live failure: two successful rollbacks, then a
+    -- third return to 3659 despite the narrow-turn lookahead.
+    local retry={x=224.5208,y=392.7846,z=.7881}
+    j={route=assert(nav.plan(mesh,a,b,dest,no))}
+    for k=1,2 do
+        follow.advance(j,nav,mesh,onTriangle)
+        assert(follow.recover(j,nav,mesh,retry))
+    end
+    follow.advance(j,nav,mesh,onTriangle)
+    assert(not follow.recover(j,nav,mesh,retry))
+    local detour=assert(follow.detour(j,nav.probe(mesh,retry,no),false))
+    assert(detour.from==3659 and detour.to==3658)
+    local alternative=assert(nav.plan(mesh,detour.from,detour.target.poly,detour.target,no,j.avoid))
+    assert(alternative[#alternative].poly==3659 and alternative[#alternative-1].poly~=3658)
+    local function length(points)
+        local total,prev=0,retry
+        for i=#points,1,-1 do
+            local p=points[i];total=total+math.sqrt((p.x-prev.x)^2+(p.y-prev.y)^2);prev=p
+        end
+        return total
+    end
+    print(('Actual Jugner detour: %d crossings, %.1f yalms; first crossing %d -> %d (original %.1f yalms)'):format(
+        #alternative-1,length(alternative),3659,alternative[#alternative-1].poly,length(route)))
 end

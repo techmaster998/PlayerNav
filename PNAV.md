@@ -156,8 +156,8 @@ It prefers the English Windower name followed by a space, hyphen, space and ID
 * `//pn goto X Y Z` walks to an explicit FFXI coordinate on the current mesh.
 * `//pn stop` cancels planning or movement. Avoid other movement tools during tests.
 
-The experimental follower aims at shared edge midpoints, stops on a stall or
-route departure and times out after 120 seconds. Watch the first runs. Geometry
+The experimental follower aims at shared edge midpoints, may replan on a
+confirmed blocked crossing, and stops if it cannot recover. Watch the first runs. Geometry
 can disagree with live doors, drops and obstacles. No special interactions,
 AutoAttack, player search or farm changes are included in this test.
 
@@ -176,7 +176,14 @@ detail heights are continuous. If it is found on one of the two recently
 traversed polygons at a matching floor, it can restore the discarded
 waypoint(s) without restarting the journey. `ROUTE_RECOVER` records this
 event. Recovery is bounded to two retries per transition and eight per leg;
-unrelated polygons, missing floors, and repeated failures still stop movement.
+after the retries are exhausted, a matching recent polygon can identify the
+failed directed crossing. A confirmed stall on the current polygon can also
+trigger local replanning. The follower stops moving while calculating an
+alternate path to the same goal or exit, avoiding only the failed directed
+portal for the current leg. Up to three alternate routes per leg are allowed.
+`ROUTE_DETOUR`, `ROUTE_DETOUR_READY` and `ROUTE_DETOUR_FAILED` record these
+attempts. Unrelated polygons, missing floors, and exhausted or impossible
+detours still stop movement; neither mesh files nor the world index change.
 Only near-identical overlapping surfaces at the exact XY can substitute for
 one another. Endpoints still require a height error below 1.25 yalms.
 If a bake misses part of the road, `//pn retrace` explicitly follows your
