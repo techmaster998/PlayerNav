@@ -4,7 +4,7 @@ local M={}
 function M.fingerprint(data,pause)
     local h,i,n=0,1,#data
     while i+3<=n do
-        local last=math.min(n-3,i+16383)
+        local last=math.min(n-3,i+4095)
         for j=i,last,4 do
             local a,b,c,d=data:byte(j,j+3)
             h=(h*923521+a*29791+b*961+c*31+d)%2147483647

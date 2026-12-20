@@ -5,6 +5,35 @@ return function(nav,res,clock)
     local warm
     local nextCheck=0
     local M={}
+    local modePath=dir..'preload-mode.txt'
+    local modes={
+        balanced={slice=.001,interval=.012,slow=.050,strikes=3,critical=.250,frameBudget=.006},
+        low={slice=.0005,interval=.075,slow=.040,strikes=1,critical=.100,frameBudget=.003},
+        off={}
+    }
+    local mode='balanced'
+    do
+        local f=io.open(modePath,'r')
+        if f then
+            local v=f.read and f:read('*l');f:close()
+            if modes[v] then mode=v end
+        end
+    end
+    function M.mode() return mode end
+    function M.preference(value)
+        if not value or value=='status' then return 'Background preload: '..mode end
+        value=tostring(value):lower()
+        if not modes[value] then return 'Use //pn preload balanced | low | off | status.' end
+        if value==mode then return 'Background preload: '..mode end
+        mode=value
+        if warm then warm.strikes=0;warm.deferred=nil;warm.next=0 end
+        local f=io.open(modePath,'w')
+        if f then
+            local ok=f:write(mode..'\n');local closed=f:close()
+            if ok and closed then return 'Background preload: '..mode end
+        end
+        return 'Background preload: '..mode..' (session only; could not save preference).'
+    end
     local function exists(file)
         local f=io.open(file,'rb')
         if f then f:close();return true end
@@ -73,36 +102,54 @@ return function(nav,res,clock)
     end
     -- Warm only the next zone, at low priority while walking. Completed
     -- data enters nav's bounded byte-exact cache; arrival rereads the file.
-    function M.warm(z,slice)
-        if not z or z==current then return end
+    -- A small budget is cooperative, not a hard deadline: Lua GC, disk
+    -- access and native calls can overrun it. Suspend repeated overruns
+    -- for the rest of this leg and transfer the paused worker on arrival.
+    function M.warm(z,slice,frameSpent)
+        if not z or z==current or mode=='off' then return end
+        local policy=modes[mode]
+        if frameSpent and frameSpent>=policy.frameBudget then return end
         if not warm or warm.zone~=z then
             local file=resolve(z)
-            warm={zone=z,file=file,next=0}
+            local w={zone=z,file=file,next=0,spikes=0,strikes=0,maxSlice=0,
+                stage='opening',work=0,steps=0,started=clock()}
+            warm=w
             if file then
-                warm.task=coroutine.create(function()
+                w.task=coroutine.create(function()
                     local function pause()if clock()>=deadline then coroutine.yield() end end
-                    local mesh=nav.load(file,pause)
-                    if mesh and nav.route_hash then nav.route_hash(mesh,pause) end
+                    local function stage(name)w.stage=name;pause() end
+                    local mesh=nav.load(file,pause,nil,stage)
+                    if mesh and nav.route_hash then stage('fingerprint');nav.route_hash(mesh,pause) end
                     return mesh
                 end)
             end
         end
-        if not warm.task then return end
+        if not warm.task or warm.deferred then return end
         local started=clock()
         if started<warm.next then return end
-        deadline=started+(slice or .002)
+        local budget=math.min(slice or policy.slice,policy.slice)
+        deadline=started+budget
+        local firstStage=warm.stage
         local ok,result=coroutine.resume(warm.task)
-        local duration=clock()-started
-        -- Back off after an allocation/GC/IO spike rather than adding
-        -- another expensive background callback on the next frame.
-        if duration>.012 then warm.next=clock()+math.min(.5,duration*4) end
-        if duration>.050 then
-            warm.spikes=(warm.spikes or 0)+1;warm.maxSlice=math.max(warm.maxSlice or 0,duration)
+        local duration=math.max(0,clock()-started)
+        warm.steps=warm.steps+1;warm.work=warm.work+duration
+        warm.maxSlice=math.max(warm.maxSlice,duration)
+        warm.next=clock()+policy.interval
+        if duration>.012 then warm.next=math.max(warm.next,clock()+math.min(1,duration*4)) end
+        if duration>=policy.slow then
+            warm.spikes=warm.spikes+1;warm.strikes=warm.strikes+1
         end
         if not ok then warm.task=nil;return 'Zone '..z..' preload unavailable: '..tostring(result) end
         if coroutine.status(warm.task)=='dead' then
             warm.task=nil;warm.mesh=result
-            if result then return ('Zone %d preloaded. slow_slices=%d max_slow_slice_ms=%.1f'):format(z,warm.spikes or 0,1000*(warm.maxSlice or 0)) end
+            if result then
+                return ('Zone %d preloaded. mode=%s slow_slices=%d max_slow_slice_ms=%.1f steps=%d work_seconds=%.3f'):format(
+                    z,mode,warm.spikes,1000*warm.maxSlice,warm.steps,warm.work)
+            end
+        elseif duration>=policy.critical or warm.strikes>=policy.strikes then
+            warm.deferred=true
+            return ('Zone %d preload deferred to arrival. mode=%s stage=%s->%s slow_slices=%d max_slow_slice_ms=%.1f steps=%d work_seconds=%.3f'):format(
+                z,mode,firstStage,warm.stage,warm.spikes,1000*warm.maxSlice,warm.steps,warm.work)
         end
     end
     function M.tick(now)

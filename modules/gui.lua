@@ -12,6 +12,21 @@ return function(api,clock,path)
     local press,nextTick,signature=nil,0,nil
     local modal,notice,captured=nil,nil,{}
     local mapOpen,mapMode,mapFocus=false,'atlas',false
+    local compact=false
+    local compactPath=path..'.compact'
+    do
+        local f=io.open(compactPath,'r')
+        if f then compact=f:read('*l')=='compact';f:close() end
+    end
+    local function changeCompact(value)
+        compact=value
+        if compact then mapOpen=true;mapFocus=true end
+        local f=io.open(compactPath,'w')
+        if f then
+            local ok=f:write(compact and 'compact\n' or 'detailed\n')
+            return f:close() and ok
+        end
+    end
     local historyOpen,historyPage,confirmClear=false,1,false
     local mountOpen,mountPage=true,1
     local mapData,mapBounds,mapRows,mapTexture,mapMarker,mapBackdrop,mapShadow,mapAsset
@@ -72,12 +87,14 @@ return function(api,clock,path)
         -- A single grid controls text placement, rectangle bounds and mouse
         -- hit testing. Never read text extents (which can be stale just after
         -- changing the font, particularly before the next rendered frame).
+        local wide=compact and expanded and tab=='Journey' and not modal
+        cols=wide and 60 or 46
         local n=requestedSize
         while true do
             pad=math.max(3,math.floor(n/5))
             gridWidth=math.ceil(cols*n*.73)+pad*2+8
             rowHeight=math.ceil(n*1.4)+pad*2
-            if n<=8 or (gridWidth<=sw-8 and rowHeight*4<=sh-8) then break end
+            if n<=8 or (gridWidth<=sw-8 and rowHeight*(wide and 7 or 4)<=sh-8) then break end
             n=n-1
         end
         fontSize=n
@@ -507,13 +524,15 @@ return function(api,clock,path)
             line('[ Status in chat ]','action','status',run('status'))
         elseif tab=='Journey' then
             local view=api.journey and api.journey()
+            local toggleView=button(compact and ' Detailed view ' or ' Compact view ',15,'compact-mode',
+                function()changeCompact(not compact);scrollOffset=1 end,true)
             if view and view.previewReady and not state.busy then
-                cells(button(' Begin journey ',23,'preview-begin',run('begin'),true,'good'),
-                      button(' Cancel preview ',23,'preview-cancel',run('cancel'),true))
+                cells(button(' Begin journey ',15,'preview-begin',run('begin'),true,'good'),
+                      button(' Cancel preview ',16,'preview-cancel',run('cancel'),true),toggleView)
             else
-                line('[ Stop navigation ]',state.busy and 'stop' or 'muted',state.busy and 'stop' or nil,
-                    state.busy and run('stop') or nil)
+                cells(button(' Stop navigation ',30,'stop',run('stop'),state.busy,'stop'),toggleView)
             end
+            if not compact then
             line(state.busy and 'Navigation active' or 'Idle','title')
             line(state.status or (view and (view.preview and 'Route preview (no movement)' or 'Last journey') or 'No journey running.'))
             if state.stage then line('Stage: '..state.stage,'muted') end
@@ -537,11 +556,12 @@ return function(api,clock,path)
                     if #entries==0 then line('No saved previews.','muted') end
                 end
             end
+            end
             if view then
                 if view.historyReview and not view.active then
-                    line('Saved preview | review only','muted')
+                    if not compact then line('Saved preview | review only','muted') end
                     line('[ Return to latest journey ]','action','history-close',function()api.command('history','close')end)
-                elseif view.preview and not view.active and not view.previewReady then line(view.reason or 'Preview cancelled','muted') end
+                elseif not compact and view.preview and not view.active and not view.previewReady then line(view.reason or 'Preview cancelled','muted') end
                 local function duration(sec)
                     if not sec then return '?' end
                     sec=math.max(0,math.floor(sec+.5))
@@ -549,6 +569,15 @@ return function(api,clock,path)
                     return ('%dm %02ds'):format(math.floor(sec/60),sec%60)
                 end
                 local function yards(n) return n and ('%.0fy'):format(n) or '?' end
+                if compact then
+                    local percent=view.success and '100%' or view.progress and
+                        ('%d%%'):format(math.max(0,math.min(99,math.floor(view.progress*100+.5)))) or 'Pending'
+                    local eta=(view.active or view.previewReady or view.historyReview) and
+                        ((view.historyReview and 'Saved ETA: ' or 'ETA: ')..(view.eta and ('~'..duration(view.eta)) or 'Pending'))
+                        or view.success and 'Arrived' or view.historyReview and 'Saved preview' or 'Stopped'
+                    line(eta..' | '..percent..' complete',view.success and 'good' or 'title')
+                    mapOpen=true
+                else
                 local dest=view.destination
                 line('Destination: '..(dest.name or api.zoneName(dest.zone)),'title')
                 if dest.name then line(api.zoneName(dest.zone),'muted') end
@@ -562,10 +591,11 @@ return function(api,clock,path)
                 end
                 local progress=view.progress and (' | %d%%'):format(math.min(view.success and 100 or 99,math.floor(view.progress*100+.5))) or ''
                 line('Walked '..yards(view.travelled)..' | Left '..yards(view.remaining)..progress)
+                end
                 if textureAvailable and api.journeyMap then
-                    local toggleOffset=math.max(1,#groups-(rowsAvailable>=5 and 2 or 1))
-                    line(mapOpen and '[ Hide route map ]' or '[ Show route map ]','action','journey-map',
-                        function()mapOpen=not mapOpen;mapFocus=mapOpen;scrollOffset=mapOpen and toggleOffset or 1 end)
+                    local toggleOffset=compact and 1 or math.max(1,#groups-(rowsAvailable>=5 and 2 or 1))
+                    if not compact then line(mapOpen and '[ Hide route map ]' or '[ Show route map ]','action','journey-map',
+                        function()mapOpen=not mapOpen;mapFocus=mapOpen;scrollOffset=mapOpen and toggleOffset or 1 end) end
                     if mapOpen then
                         cells(item(' Entire journey ',23,mapMode=='atlas' and 'selected' or 'action','atlas-mode',function()mapMode='atlas';mapFocus=true;scrollOffset=toggleOffset end),
                             item(' Current zone ',23,mapMode=='local' and 'selected' or 'action','local-mode',function()mapMode='local';mapFocus=true;scrollOffset=toggleOffset end))
@@ -585,6 +615,7 @@ return function(api,clock,path)
                         if atlas and atlas.id==view.id and atlas.mode==mapRequestMode and atlas.path then
                             local layout=atlas.mode..':'..atlas.width..':'..atlas.height
                             if mapFocus or lastMapLayout~=layout then scrollOffset=toggleOffset;mapFocus=false;lastMapLayout=layout end
+                            if not compact then
                             local legend=mapMode=='atlas' and 'White: you | Cyan: current | Green: done' or 'Cyan: route | White: you | Gold: goal'
                             if atlas.asset then line((atlas.assetSource=='game' and 'Imported game map' or 'FFXIDB override')..' | Map '..atlas.mapId,'title')
                             elseif atlas.mode=='game-atlas' then line(('Game maps: %d/%d | mesh fallback'):format(atlas.gameCount or 0,#view.legs),'title')
@@ -592,17 +623,25 @@ return function(api,clock,path)
                             elseif atlas.fallback then line(atlas.fallback..' Mesh view.','muted')
                             elseif mapMode=='local' and enabled then line(assetFailed and 'FFXIDB texture failed; mesh view.' or 'No live map coordinates; mesh view.','muted') end
                             line(legend,'muted')
+                            end
                             mapData={atlas=atlas,view=view,realPoint=realPoint}
                             mapRows=math.max(1,math.min(rowsAvailable-(mapMode=='local' and enabled and 8 or 7),math.ceil(((gridWidth-4)*atlas.height/atlas.width+2)/rowHeight)))
+                            if compact then
+                                -- Preserve the map's aspect ratio; spend at most
+                                -- half a viewport on the map and never scroll.
+                                mapRows=math.max(1,math.min(rowsAvailable-#groups,math.max(1,math.floor(rowsAvailable*.5)),9,
+                                    math.ceil(((gridWidth-4)*atlas.height/atlas.width+2)/rowHeight)))
+                            end
                             for i=1,mapRows do
                                 line(' ','normal')
                                 groups[#groups][1].maprow=true
                             end
-                            if atlas.revision~=view.mapRevision then line('Updating route map...','muted') end
+                            if not compact and atlas.revision~=view.mapRevision then line('Updating route map...','muted') end
                         elseif atlas and atlas.id==view.id and atlas.mode==mapRequestMode and atlas.failed then line('Route map unavailable; check cache folder.','muted')
                         else line('Preparing route map...','muted') end
                     end
                 elseif view.active or view.preview then line('Route map texture unavailable.','muted') end
+                if not compact then
                 line(('Planned route (%d/%d areas completed)'):format(view.complete,#view.legs),'title')
                 for i,leg in ipairs(view.legs) do
                     local prefix=leg.completed and 'OK ' or i==view.index and '> ' or '  '
@@ -620,10 +659,14 @@ return function(api,clock,path)
                 line(('Reroutes %d | Recoveries %d | Catch-ups %d'):format(view.detours,view.recoveries,view.catchups),'muted')
                 if view.crossings then line(('Local crossings left: %d'):format(view.crossings),'muted') end
                 if view.reason and not view.active and not view.preview and not view.success then line(view.reason,'muted') end
+                end
+            elseif compact then line(state.status or 'No journey running.','muted')
             elseif state.remaining then line(('Remaining route points: %d'):format(state.remaining)) end
+            if not compact then
             line(state.cache or 'No mesh selected.','muted')
             line(state.logging and 'Journey logging: On' or 'Journey logging: Off')
             line('[ Show latest log path ]','action','log-last',run('log','last'))
+            end
         elseif tab=='Mounts' and api.mounts then
                 local mounts=api.mounts()
                 line(('Automatic mounts: %s'):format(mounts.enabled and 'On' or 'Off'),'title')
@@ -651,6 +694,14 @@ return function(api,clock,path)
             if fontSize<requestedSize then line('Fitted to current window: '..fontSize..' pt','muted') end
             cells(button(' Smaller ',22,'settings-size-down',function()changeSize(requestedSize-2)end,requestedSize>minSize),
                 button(' Larger ',22,'settings-size-up',function()changeSize(requestedSize+2)end,requestedSize<maxSize,'good'))
+            if api.preload then
+                local mode=api.preload()
+                local labels={balanced='Balanced',low='Low impact',off='Off'}
+                line('Background preload: '..(labels[mode] or mode),'title')
+                cells(item(' Balanced ',15,mode=='balanced' and 'selected' or 'action','preload-balanced',run('preload','balanced')),
+                      item(' Low impact ',15,mode=='low' and 'selected' or 'action','preload-low',run('preload','low')),
+                      item(' Off ',15,mode=='off' and 'selected' or 'action','preload-off',run('preload','off')))
+            end
             if api.ffxidbEnabled then
                 local enabled=api.ffxidbEnabled()
                 line('Zone map images','title')
@@ -782,6 +833,13 @@ return function(api,clock,path)
         return true
     end
     local M={mouse=mouse,keyboard=keyboard,toggle=toggle,open=open,hide=hide}
+    function M.compact(value)
+        if value=='status' then return 'Compact Journey: '..(compact and 'On' or 'Off') end
+        if value and value~='on' and value~='off' then return 'Use //pn gui compact [on|off|status].' end
+        local saved=changeCompact(value=='on' or not value and not compact)
+        tab='Journey';open()
+        return 'Compact Journey: '..(compact and 'On' or 'Off')..(saved and '' or ' (session only; could not save).')
+    end
     function M.size(value)
         if value then
             local n=value=='reset' and defaultSize or tonumber(value)

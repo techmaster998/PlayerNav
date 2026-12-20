@@ -216,6 +216,8 @@ click(' Smaller');check('GUI size: 18 pt');assert(find('Minimize').fontSize==18)
 click('Disable logging');check('Logging is disabled.')
 click('Enable logging');check('Logging is enabled.')
 -- Dragging the header moves but does not minimize it.
+-- Settings may fill the viewport; use a shorter tab to test unconstrained dragging.
+click('Travel')
 local header=assert(find('PlayerNav'))
 local hx,hy=header.x,header.y
 assert(emit('mouse',1,hx+3,hy+5,0,false))

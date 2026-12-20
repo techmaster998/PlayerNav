@@ -53,3 +53,28 @@ while coroutine.status(worker)~='dead' do
 end
 assert(count>1)
 print('PNC1 codec, exact geometry, checksums, bounds and cooperative loading passed')
+
+-- Large staged reads close the handle at every chunk boundary and resume
+-- into the same lossless decoder. No dependency on a new file format.
+local payload=p1:rep(5)..p2
+local large='PNC1'..u32(#payload)..stored(p1):rep(5)..stored(p2)
+local f=assert(io.open(path,'wb'));f:write(large);f:close()
+local stages={}
+local worker=coroutine.create(function()
+    return codec.read(path,function()coroutine.yield()end,function(name)stages[#stages+1]=name end)
+end)
+local ok,value=coroutine.resume(worker);assert(ok,value)
+-- A file changed during the sliced read may not enter the mesh cache.
+local f=assert(io.open(path,'ab'));f:write('!');f:close()
+assert(not coroutine.resume(worker))
+f=assert(io.open(path,'wb'));f:write(large);f:close()
+worker=coroutine.create(function()
+    return codec.read(path,function()coroutine.yield()end,function(name)stages[#stages+1]=name end)
+end)
+while coroutine.status(worker)~='dead' do
+    local ok,result=coroutine.resume(worker);assert(ok,result)
+    if coroutine.status(worker)=='dead' then assert(result==payload)end
+end
+assert(stages[1]=='read' and stages[#stages]=='decode')
+os.remove(path)
+print('Chunked staged mesh reads and size-change detection passed')

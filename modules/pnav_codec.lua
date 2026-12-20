@@ -27,9 +27,9 @@ local function u32(s,i)
 end
 local function adler(s,pause)
     local a,b,i,n=1,0,1,#s
-    -- Reduce modulo once per <= 4096 bytes, not twice per four.
+    -- Reduce modulo once per <= 1024 bytes, not twice per four.
     while i<=n do
-        local last=min(n,i+4095)
+        local last=min(n,i+1023)
         while i+3<=last do
             local w,x,y,z=byte(s,i,i+3)
             b=b+4*a+4*w+3*x+2*y+z
@@ -41,7 +41,7 @@ local function adler(s,pause)
     end
     return b*65536+a
 end
-local function tree(lengths,n)
+local function tree(lengths,n,pause)
     local counts,nextcode,tab,used={},{},{},0
     local max=0
     for i=0,n-1 do local l=lengths[i];check(l and l<=15);if l>0 then counts[l]=(counts[l] or 0)+1;used=used+1;max=math.max(max,l) end end
@@ -53,13 +53,17 @@ local function tree(lengths,n)
     end
     check(code+(counts[max] or 0)==pow[max] or (used==1 and max==1))
     local size=pow[max]
+    local work=0
     for i=0,n-1 do
         local l=lengths[i]
         if l>0 then
             local x,r=nextcode[l],0;nextcode[l]=x+1
             for _=1,l do r=r*2+x%2;x=floor(x/2) end
             local value=i*16+l
-            for j=r,size-1,pow[l] do tab[j]=value end
+            for j=r,size-1,pow[l] do
+                tab[j]=value;work=work+1
+                if pause and work%256==0 then pause() end
+            end
         end
     end
     return {bits=max,tab=tab}
@@ -146,7 +150,7 @@ local function inflate(s,expected,pause)
                 local lens={}
                 for j=0,18 do lens[j]=0 end
                 for j=1,nc do lens[order[j]]=read(3) end
-                local code=tree(lens,19)
+                local code=tree(lens,19,pause)
                 lens={};local j=0
                 while j<nl+nd do
                     local v=sym(code)
@@ -162,7 +166,7 @@ local function inflate(s,expected,pause)
                 end
                 check(lens[256]>0)
                 local ds={};for k=0,nd-1 do ds[k]=lens[nl+k] end
-                lit,dist=tree(lens,nl),tree(ds,nd)
+                lit,dist=tree(lens,nl,pause),tree(ds,nd,pause)
             end
             while true do
                 local v=sym(lit)
@@ -188,7 +192,7 @@ local function inflate(s,expected,pause)
                     end
                 end
                 work=work+1
-                if work%128==0 then pause() end
+                if work%64==0 then pause() end
             end
         end
         pause()
@@ -221,7 +225,7 @@ local function lz4_buffer(s,expected,pause)
         check(d>0 and d<=total)
         n=length(token%16)+4;check(total+n<=expected)
         buffer_match(out,total,n,d);total=total+n
-        work=work+1;if work%128==0 then pause() end
+        work=work+1;if work%64==0 then pause() end
     end
     check(total==expected)
     return ffi.string(out,expected)
@@ -274,7 +278,7 @@ local function lz4(s,expected,pause)
         end
         if n>d then x=sub(rep(x,math.ceil(n/d)),1,n) end
         add(x);work=work+1
-        if work%128==0 then pause() end
+        if work%64==0 then pause() end
     end
     check(total==expected)
     return concat(chunks)
@@ -323,15 +327,35 @@ end
 local cache,serial={},0
 local LIMIT=24*1024*1024
 function M.clear_cache() cache={};serial=0 end
-function M.read(path,pause)
+function M.read(path,pause,stage)
+    if stage then stage("read") end
     local f=io.open(path,'rb');if not f then return nil end
     local size=f.seek and f:seek('end')
     if size then
         if size<10 or size>64020000 then f:close();check(false) end
         f:seek('set',0)
     end
-    local s=f:read(size or 64020001);f:close()
+    local s
+    if stage and size and size>262144 then
+        -- Background reads close the file before yielding, so cancelling a
+        -- coroutine does not leave a locked mesh open on Windows.
+        local parts,offset={},0
+        while offset<size do
+            local want=min(262144,size-offset)
+            local chunk=f:read(want);f:close()
+            check(chunk and #chunk==want)
+            parts[#parts+1]=chunk;offset=offset+want
+            pause()
+            if offset<size then
+                f=io.open(path,'rb');check(f)
+                local fileSize=f:seek('end')
+                if fileSize~=size or not f:seek('set',offset) then f:close();check(false) end
+            end
+        end
+        s=concat(parts)
+    else s=f:read(size or 64020001);f:close() end
     check(s and #s<=64020000)
+    if stage then stage("decode") end
     if sub(s,1,4)=='PNAV' then return M.decode(s,pause) end
     serial=serial+1
     local old=cache[path]

@@ -21,12 +21,15 @@ function M.load(g,p,u16,float,check,pause)
             local k=v+12*j
             local a,b,c,d,e,f,h,ii,jj,l,m,n=byte(s,k,k+11)
             check(bounded(a,b,c,d) and bounded(e,f,h,ii) and bounded(jj,l,m,n))
-            if j%32==31 then pause() end
+            if j%16==15 then pause() end
         end
-        for j=t,t+3*nt-1 do check(byte(s,j)<nv) end
+        for j=t,t+3*nt-1 do
+            check(byte(s,j)<nv)
+            if (j-t)%128==127 then pause() end
+        end
         g.detail[i]=p
         p=t+3*nt
-        if i%32==0 then pause() end
+        if i%16==0 then pause() end
     end
     return p
 end

@@ -30,3 +30,6 @@ PreviewCache/
 
 /data/endpoint-routes/
 /data/mounts.txt
+
+/data/preload-mode.txt
+/data/gui-position.tsv.compact

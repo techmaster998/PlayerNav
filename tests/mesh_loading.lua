@@ -72,7 +72,7 @@ local warmCache=dofile('modules/zone_mesh.lua')({load=function(path,pause)
     return {path=path}
 end},{zones={}},function()return warmNow end)
 local current=warmCache.get(1,warmCache.file(1),function()end)
-for i=1,8 do warmCache.warm(2) end
+for i=1,8 do warmNow=warmNow+.05;warmCache.warm(2) end
 assert(warmCache.get(1,warmCache.file(1),function()end)==current)
 assert(#loadedZones==2 and warmCache.status()=='Loaded 1.pnav')
 io.open=oldOpen
@@ -94,15 +94,55 @@ local navMock={load=function(path,pause,prepared)
 end,route_hash=function(g,pause)g.hash=123 end}
 local c=dofile('modules/zone_mesh.lua')(navMock,{zones={}},function()return t end)
 c.get(1,c.file(1),function()end)
-c.warm(2);c.warm(2)
+c.warm(2);t=t+.05;c.warm(2)
 assert(work==7 and finished==1)
 c.reset(2)
 local arrived=c.get(2,c.file(2),function()end)
 assert(work==10 and finished==2 and validations==1 and arrived.hash==123,
     'Partially warmed loader must survive zoning and be verified on arrival')
-c.warm(3);for i=1,8 do c.warm(3) end
+c.warm(3);for i=1,8 do t=t+.05;c.warm(3) end
 warmData='replacement'
 c.reset(3)
 assert(c.get(3,c.file(3),function()end).data=='replacement','Changed mesh reused stale preload')
 io.open=realOpen
 print('Partial preloads survive zoning and changed files are revalidated')
+
+-- A severe spike must suspend rather than restart optional work, and
+-- disabling preloads must not prevent mandatory zone arrival.
+local preference,starts,parts,t,checks=nil,0,0,0,0
+io.open=function(path,mode)
+    if path=='./data/preload-mode.txt' then
+        if mode=='w' then return {write=function(_,v) preference=v:match('%a+');return true end,close=function()return true end} end
+        if preference then return {read=function()return preference end,close=function()return true end} end
+        return
+    end
+    return {close=function()return true end}
+end
+local spikeNav={load=function(path,pause,prepared,stage)
+    if prepared then checks=checks+1;return prepared end
+    starts=starts+1
+    if stage then stage('detail') end
+    for i=1,3 do parts=parts+1;t=t+(i==1 and .300 or .001);pause() end
+    return {path=path}
+end}
+local function newCache()return dofile('modules/zone_mesh.lua')(spikeNav,{zones={}},function()return t end)end
+local c=newCache()
+assert(c.mode()=='balanced')
+assert(c.preference('off'):find('off') and newCache().mode()=='off')
+assert(not c.warm(2) and starts==0)
+c.preference('low')
+assert(newCache().mode()=='low')
+assert(not c.warm(2,nil,.005) and starts==0,'Respect foreground budget')
+local notice=c.warm(2)
+assert(notice and notice:find('deferred to arrival') and notice:find('detail') and parts==1)
+for i=1,30 do t=t+.1;assert(not c.warm(2)) end
+assert(parts==1 and starts==1,'Suspended worker should not keep spiking')
+c.preference('off')
+c.reset(2)
+assert(c.get(2,c.file(2),function()end).path=='./data/2.pnav')
+assert(starts==1 and parts==3 and checks==1,'Suspended worker lost on arrival')
+c.preference('balanced')
+local balanced=c.warm(3)
+assert(balanced and balanced:find('deferred to arrival'))
+io.open=realOpen
+print('Preload preference, foreground budget, spike suspension and mandatory arrival verified')

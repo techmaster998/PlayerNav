@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.10-test.3'
+_addon.version = '0.8.10-test.4'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -1240,6 +1240,7 @@ local function begin_mesh(z,m,dest,mode,tracking,carry)
         if not carry then journeyView.begin(z,origin,dest,mode=='route') end
         local logError=journey.start(z,origin,dest,mode)
         if logError then say(logError) end
+        journey.event('PRELOAD_MODE',cache.mode())
         journey.event('LEG',('zone=%d mode=%s'):format(z,mode))
     end
     local file=cache.file(z,mode=='mesh' or mode=='maps')
@@ -1834,6 +1835,7 @@ local function go_zone(z,m,goal,dest,preview)
     journeyView.begin(z,origin,dest or {zone=goal},preview)
     local logError=journey.start(z,origin,dest or {zone=goal},preview and 'route' or 'travel')
     if logError then say(logError) end
+    journey.event('PRELOAD_MODE',cache.mode())
     say(('Checking region-connected route %d -> %d. //pn stop cancels.'):format(z,goal))
     job.task=coroutine.create(function()
         local function pause()
@@ -1959,10 +1961,17 @@ local function command(cmd,name,y,alt,extra,...)
         elseif name=='hide' then gui.hide()
         elseif name=='size' or name=='scale' then return say(gui.size(y))
         elseif name=='reset' then return say(gui.reset())
-        else say('Use //pn gui [show|hide|toggle|size 10-32|size reset|reset].') end
+        elseif name=='compact' then return say(gui.compact(y))
+        else say('Use //pn gui [show|hide|toggle|size 10-32|size reset|compact on/off|reset].') end
         return
     end
     if cmd=='log' then return say(journey.command(name)) end
+    if cmd=='preload' then
+        local previous=cache.mode()
+        local message=cache.preference(name)
+        if previous~=cache.mode() then journey.event('PRELOAD_MODE',cache.mode()) end
+        return say(message)
+    end
     if S and (S.phase=='pnav' or S.trip or S.phase=='learn' or S.returnMark) and cmd~='status' and cmd~='stop' and cmd~='pos' then
         return say('PNAV active. Use //pn stop first.')
     end
@@ -2134,7 +2143,7 @@ local function command(cmd,name,y,alt,extra,...)
     elseif cmd=='status' then say(S and (S.name..': '..S.phase..' (zone '..tostring(S.zone or '?')..')') or ('Idle. Saved player: '..(last_player or 'none')))
         waypoint('status')
         if cache.status() then say(cache.status()) end
-    else say('//pn gui | begin | cancel | history | marks | mark <name> | visit <name> | npc [name] | snapshot | mesh | maps | mark | route [zone] | travel <zone> | learn | return [travel|aa] | retrace | goto X Y Z | find <name> | search [free|fresh|quiet|legacy] | follow <name> | farm [name] | handoff [name] | stop | status | pos | mount [on|off|random|chocobo|select] | ffxidb [on|off|status] | quiet [on|off|status|debug]') end
+    else say('//pn gui | begin | cancel | history | marks | mark <name> | visit <name> | npc [name] | snapshot | mesh | maps | mark | route [zone] | travel <zone> | learn | return [travel|aa] | retrace | goto X Y Z | find <name> | search [free|fresh|quiet|legacy] | follow <name> | farm [name] | handoff [name] | stop | status | pos | mount [on|off|random|chocobo|select] | ffxidb [on|off|status] | preload [balanced|low|off|status] | quiet [on|off|status|debug]') end
 end
 local function zoneName(id)
     local entry=id and res.zones and res.zones[id]
@@ -2187,7 +2196,7 @@ do
             version=_addon.version,command=command,marks=destinations.list,getMark=destinations.get,
             edit=edit_destination,zoneName=zoneName,journey=function() return journeyView.snapshot(S,position()) end,
             journeyMap=journeyPreview.get,history=previewState.history.list,
-            ffxidbEnabled=ffxidbPreference.enabled,mounts=previewState.mounts.settings,
+            ffxidbEnabled=ffxidbPreference.enabled,mounts=previewState.mounts.settings,preload=cache.mode,
             ffxidbPosition=function(z,p)
                 if ffxidbPreference.enabled() and zone()==z then
                     return ffxidbMaps.point(windower.ffxi.get_map_data,z,p)
@@ -2253,7 +2262,7 @@ windower.register_event('prerender',function()
         local ok,err=pcall(travel_tick,now)
         if ok and S and (S.phase=='cross' or S.phase=='settle') then
             local future=S.phase=='settle' and S.zone or S.trip and S.trip[1] and S.trip[1].to
-            local notice=cache.warm(future)
+            local notice=cache.warm(future,nil,(clock()-now)+(previewState.uiSeconds or 0))
             if notice then journey.event('MESH_WARM',notice) end
         end
         if not ok then finish('Walking exit stopped: '..tostring(err)) end
@@ -2270,7 +2279,7 @@ windower.register_event('prerender',function()
         if ok and S and S.phase=='pnav' and not S.task and not S.readiness and S.trip and S.trip[1] and not journeyPreview.busy()
             and (not previewState.mapWorked or now-(S.lastWarm or 0)>=.10) then
             S.lastWarm=now
-            local notice=cache.warm(S.trip[1].to,previewState.mapWorked and .001 or .002)
+            local notice=cache.warm(S.trip[1].to,previewState.mapWorked and .001 or .002,clock()-started+(previewState.uiSeconds or 0))
             if notice then journey.event('MESH_WARM',notice) end
         end
         journey.performance(now,clock()-started+(previewState.uiSeconds or 0),mode)

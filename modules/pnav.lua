@@ -31,8 +31,8 @@ local function link(g,i,k)
     local p=g.offset[i]
     return u16(g.data,p+1+2*(byte(g.data,p)+k))
 end
-function M.load(path,pause,preloaded)
-    local s=codec.read(path,pause)
+function M.load(path,pause,preloaded,stage)
+    local s=codec.read(path,pause,stage)
     if not s then return nil end
     age=age+1
     if preloaded and preloaded.data==s then return preloaded end
@@ -52,11 +52,13 @@ function M.load(path,pause,preloaded)
     -- Oversized polygons stay in a separate list; cap total references.
     local grid,large,refs={}, {},0
     local p=11
+    if stage then stage("vertices") end
     for i=0,nv-1 do
         x[i],y[i],z[i]=float(s,p),float(s,p+4),float(s,p+8)
         p=p+12
-        if i%128==0 then pause() end
+        if i%32==0 then pause() end
     end
+    if stage then stage("polygons") end
     for i=0,np-1 do
         offset[i]=p
         local n=byte(s,p)
@@ -91,11 +93,15 @@ function M.load(path,pause,preloaded)
         end
         ox[i],oy[i],oz[i]=a/n,b/n,c/n
         p=p+4*n+1
-        if i%128==0 then pause() end
+        if i%32==0 then pause() end
     end
-    if version==2 then p=detail.load(g,p,u16,float,check,pause) end
+    if version==2 then
+        if stage then stage("detail") end
+        p=detail.load(g,p,u16,float,check,pause)
+    end
     check(p==#s+1)
     g.grid,g.large=grid,large
+    if stage then stage("cache") end
     -- Keep only two fully indexed meshes under explicit byte/polygon caps.
     -- The active zone's owner may still hold its mesh independently.
     if #s<=8000000 and np<=40000 then

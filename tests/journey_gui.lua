@@ -36,13 +36,18 @@ local busy=true
 local enabled=false
 local floor=0
 local realX=100
-local gui=assert(loadfile('modules/gui.lua'))()({
+local path=os.tmpname()
+local preload='balanced'
+local factory=assert(loadfile('modules/gui.lua'))()
+local api={
     version='test',state=function()return {zone=1,busy=busy,logging=true,status=busy and 'Walking' or nil}end,
     marks=function()return{}end,zoneName=function(z)return({'Port','Forest','Church city'})[z]end,
     journey=function()return view end,journeyMap=function(mode)return companion and companion.mode==mode and companion or atlas end,ffxidbEnabled=function()return enabled end,
     ffxidbPosition=function(z,p)return{zone=z,map=floor,x=realX,y=128}end,
-    command=function(cmd,arg)if cmd=='stop' then busy=false;view.active=false elseif cmd=='ffxidb' then enabled=arg=='on' end end,
-},function()return now end,os.tmpname())
+    preload=function()return preload end,
+    command=function(cmd,arg)if cmd=='stop' then busy=false;view.active=false elseif cmd=='ffxidb' then enabled=arg=='on' elseif cmd=='preload' then preload=arg elseif cmd=='begin' then busy=true;view.active=true;view.previewReady=false elseif cmd=='cancel' then view.previewReady=false end end,
+}
+local gui=factory(api,function()return now end,path)
 local function find(s)
     for _,t in ipairs(texts)do if t.shown and t.label:find(s,1,true) then return t end end
 end
@@ -99,9 +104,28 @@ assert(image.shown and not asset.shown);check('No compatible FFXIDB')
 click('Settings');click('Disable game maps');check('Game map images: Off')
 click('Journey');assert(gui.mapRequest()=='local')
 atlas.mode='local';atlas.fallback=nil;atlas.generation=8;tick();image=assert(rects.PlayerNav_gui_route_map);marker=assert(rects.PlayerNav_gui_route_marker);asset=assert(rects.PlayerNav_gui_ffxidb_asset);assert(image.shown and not asset.shown)
+local detailedWidth=rects.PlayerNav_gui_cell_1.w
+local textureLoads=loads
+click('Compact view')
+check('ETA: ~1m 00s | 21% complete')
+assert(find('Detailed view') and not find('Planned route') and not find('Speed ') and not find('Sampled idle'))
+assert(image.shown and loads==textureLoads,'Compact layout must preserve texture')
+assert(rects.PlayerNav_gui_cell_1.w>detailedWidth,'Compact layout should be wider')
+click('Settings');click('Low impact');check('Background preload: Low impact');assert(preload=='low')
+click('Journey');check('Detailed view');assert(image.shown and loads==textureLoads)
 screenW,screenH=640,480;tick()
+assert(image.shown and not find('Down v') and not find('^ Up'),'Compact journey must fit the viewport')
+assert(image.y+image.h<=screenH and image.x+image.w<=screenW)
+
 -- Changing tabs and minimizing must hide map even when scrolled.
 click('Minimize');assert(not image.shown and not marker.shown)
 gui.open();click('Stop navigation');assert(not busy)
+check('Stopped | 21% complete')
+busy=false;view.active=false;view.preview=true;view.previewReady=true;tick()
+check('Cancel preview');check('Begin journey');click('Begin journey');assert(busy and view.active)
 gui.destroy();assert(next(rects)==nil)
+gui=factory(api,function()return now end,path);gui.open();click('Journey')
+check('Detailed view');check('ETA:');assert(not find('Down v'))
+click('Detailed view');check('Compact view')
+gui.destroy();assert(next(rects)==nil);os.remove(path);os.remove(path..'.compact')
 print('Journey GUI: ordered areas, ETAs, stable texture and moving marker, tabs, viewport, stop and cleanup OK')
