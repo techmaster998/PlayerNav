@@ -25,6 +25,17 @@ assert(f.find('W:/Windower/',231,0)==path)
 files[path]=signature..be(13,4)..'IHDR'..be(1024,4)..be(512,4)
 assert(not f.find('W:/Windower',231,0),'Reject cropped images')
 files[path]=header
+local imported='W:/Windower/addons/PlayerNav/data/map-images/231_0.png'
+local addon='W:/Windower/addons/PlayerNav/'
+files[imported]=header
+local found,size,source=f.find('W:/Windower',231,0,addon)
+assert(found==path and source=='override','User override has priority')
+files[path]=nil
+found,size,source=f.find('W:/Windower',231,0,addon)
+assert(found==imported and source=='game','Imported map works without override')
+assert(f.find(nil,231,0,addon)==imported,'FFXIDB plugin not required')
+assert(not f.find(nil,232,0,addon),'Never use another zone map')
+files[path]=header
 local function p(x,y,z)return{x=x,y=y,z=z}end
 local zone=231
 local function get(x,y,z)return z>=4 and 1 or 0,x,y end
@@ -57,10 +68,16 @@ assert(pixel(1,1)==0)
 zone=232;assert(not f.overlay(points,231,0,get,current,function()end))
 zone=231;assert(not f.point(function()return 0,600,3 end,231,p(0,0,0)))
 assert(not f.point(function()error('unavailable')end,231,p(0,0,0)))
-local provider=f.open({windower_path='W:/Windower',ffxi={get_map_data=get}},'cache/',function()return true end,current)
+local provider=f.open({windower_path='W:/Windower',addon_path=addon,ffxi={get_map_data=get}},'cache/',function()return true end,current)
 local view={id=1,mapRevision=1,index=1,legs={{zone=231,map={points=points}}}}
 local m=assert(provider(view,'ffxidb:0',function()end))
-assert(m.asset==path and m.mapId==0 and m.pixelSize==512 and files[m.path]:sub(1,8)==signature)
+assert(m.asset==path and m.assetSource=='override' and m.mapId==0 and m.pixelSize==512 and files[m.path]:sub(1,8)==signature)
+files[path]=nil
+local stock=assert(provider(view,'ffxidb:0',function()end))
+assert(stock.asset==imported and stock.assetSource=='game')
+files[imported]=nil
+local missing,reason=provider(view,'ffxidb:0',function()end)
+assert(not missing and reason:find('Manager',1,true))
 zone=232;assert(not provider(view,'ffxidb:0',function()end))
 io.open=old
 print('FFXIDB map provider: opt-in, image discovery, dimension checks, valid transparent PNG, separated floors and fallback OK')

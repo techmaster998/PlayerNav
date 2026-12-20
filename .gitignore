@@ -18,3 +18,6 @@ PreviewCache/
 
 /cache/
 /data/ffxidb-map.txt
+
+# Local game textures (never distributed)
+/data/map-images/

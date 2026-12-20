@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.8-test.4'
+_addon.version = '0.8.8-test.5'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -1915,7 +1915,16 @@ local function command(cmd,name,y,alt,extra,...)
             local ok,err=ffxidbPreference.set(option=='on')
             if not ok then return say(err) end
         elseif option~='status' then return say('Use //pn ffxidb on | off | status') end
-        say('FFXIDB map images: '..(ffxidbPreference.enabled() and 'On' or 'Off')..'. Current zone view; mesh fallback if unavailable.')
+        say('Game map images: '..(ffxidbPreference.enabled() and 'On' or 'Off')..'. Import from Manager Game maps; current zone view.')
+        if option=='status' then
+            local z=zone()
+            local p=ffxidbMaps.point(windower.ffxi.get_map_data,z,position())
+            if not p then return say('Live map coordinates unavailable. Stand in a mapped zone.') end
+            local path,size,source=ffxidbMaps.find(windower.windower_path,z,p.map,windower.addon_path)
+            say(('Zone %d | Map %d | Pixel %.1f, %.1f'):format(z,p.map,p.x,p.y))
+            if path then say((source=='game' and 'Imported game map' or 'FFXIDB override')..' ready ('..size..'px): '..path)
+            else say('Missing map image. Import this zone in PlayerNavManager > Game maps.') end
+        end
     elseif cmd=='status' then say(S and (S.name..': '..S.phase..' (zone '..tostring(S.zone or '?')..')') or ('Idle. Saved player: '..(last_player or 'none')))
         waypoint('status')
         if cache.status() then say(cache.status()) end

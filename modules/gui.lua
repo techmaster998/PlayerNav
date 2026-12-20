@@ -516,7 +516,7 @@ return function(api,clock,path)
                             local layout=atlas.mode..':'..atlas.width..':'..atlas.height
                             if mapFocus or lastMapLayout~=layout then scrollOffset=toggleOffset;mapFocus=false;lastMapLayout=layout end
                             local legend=mapMode=='atlas' and 'White: you | Cyan: current | Green: done' or 'Cyan: route | White: you | Gold: goal'
-                            if atlas.asset then line('FFXIDB image | floor '..atlas.mapId,'title')
+                            if atlas.asset then line((atlas.assetSource=='game' and 'Imported game map' or 'FFXIDB override')..' | Map '..atlas.mapId,'title')
                             elseif atlas.fallback then line(atlas.fallback..' Mesh view.','muted')
                             elseif mapMode=='local' and enabled then line(assetFailed and 'FFXIDB texture failed; mesh view.' or 'No live map coordinates; mesh view.','muted') end
                             line(legend,'muted')
@@ -557,10 +557,10 @@ return function(api,clock,path)
             if api.ffxidbEnabled then
                 local enabled=api.ffxidbEnabled()
                 line('Zone map images','title')
-                line(enabled and 'FFXIDB maps: On' or 'FFXIDB maps: Off')
-                cells(button(' Enable FFXIDB ',23,'ffxidb-on',function()assetFailed=false;api.command('ffxidb','on')end,not enabled),
-                      button(' Disable FFXIDB ',23,'ffxidb-off',function()assetFailed=false;api.command('ffxidb','off');resetMapTextures() end,enabled))
-                line('Optional local images; mesh fallback.','muted')
+                line(enabled and 'Game map images: On' or 'Game map images: Off')
+                cells(button(' Enable game maps ',23,'ffxidb-on',function()assetFailed=false;api.command('ffxidb','on')end,not enabled),
+                      button(' Disable game maps ',23,'ffxidb-off',function()assetFailed=false;api.command('ffxidb','off');resetMapTextures() end,enabled))
+                line('Import Game maps in Manager; mesh fallback.','muted')
             end
             line('Journey recording','title')
             line(state.logging and 'Logging is enabled.' or 'Logging is disabled.')

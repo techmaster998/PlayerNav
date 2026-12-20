@@ -1,4 +1,4 @@
--- Optional read-only FFXIDB override-map provider. No plugin commands,
+-- Optional read-only imported game map / FFXIDB override provider. No plugin commands,
 -- hooks, DAT modifications, image downloads or changes to navigation.
 local M={}
 local BASE,SIZE=512,256 -- standard map canvas, lower-resolution transparent layer
@@ -42,19 +42,32 @@ local function dimensions(s)
         end
     end
 end
-function M.find(root,zone,mapId)
-    if type(root)~='string' or root=='' or not integer(zone) or not integer(mapId) then return end
-    root=root:gsub('[/\\]+$','')..'/plugins/FFXIDB/map/'
-    for _,sub in ipairs({'maps/',''}) do
-        for _,ext in ipairs({'png','jpg','bmp','jpeg'}) do
-            local path=root..sub..('%d_%d.%s'):format(zone,mapId,ext)
-            local f=io.open(path,'rb')
-            if f then
-                local header=f:read(65536) or '';f:close()
-                local w,h=dimensions(header)
-                if w==h and (w==512 or w==1024 or w==2048 or w==4096) then return path,w end
+local function image(path)
+    local f=io.open(path,'rb')
+    if f then
+        local header=f:read(65536) or '';f:close()
+        local w,h=dimensions(header)
+        if w==h and (w==256 or w==512 or w==1024 or w==2048 or w==4096) then return w end
+    end
+end
+function M.find(root,zone,mapId,addon)
+    if not integer(zone) or not integer(mapId) then return end
+    -- Respect existing FFXIDB overrides first; otherwise use the locally
+    -- imported stock game map. No FFXIDB plugin is required.
+    if type(root)=='string' and root~='' then
+        root=root:gsub('[/\\]+$','')..'/plugins/FFXIDB/map/'
+        for _,sub in ipairs({'maps/',''}) do
+            for _,ext in ipairs({'png','jpg','bmp','jpeg'}) do
+                local path=root..sub..('%d_%d.%s'):format(zone,mapId,ext)
+                local w=image(path)
+                if w then return path,w,'override' end
             end
         end
+    end
+    if type(addon)=='string' and addon~='' then
+        local path=addon:gsub('[/\\]+$','')..('/data/map-images/%d_%d.png'):format(zone,mapId)
+        local w=image(path)
+        if w then return path,w,'game' end
     end
 end
 function M.point(get,z,p)
@@ -235,8 +248,8 @@ function M.open(w,dir,ensure,zone)
         if not mapId or not leg or not leg.map or not leg.map.points or zone()~=leg.zone then
             return nil,'Local route not available on this map.'
         end
-        local asset=M.find(w.windower_path,leg.zone,mapId)
-        if not asset then return nil,'No compatible FFXIDB map image.' end
+        local asset,_,source=M.find(w.windower_path,leg.zone,mapId,w.addon_path)
+        if not asset then return nil,'Map image missing; import Game maps in Manager.' end
         local png=M.overlay(leg.map.points,leg.zone,mapId,w.ffxi.get_map_data,zone,pause)
         if not png or zone()~=leg.zone then return nil,'No route on this map floor.' end
         if not ensure(dir) then return nil,'Cannot create PlayerNav cache.' end
@@ -246,7 +259,7 @@ function M.open(w,dir,ensure,zone)
         if not f then return nil,'Cannot save route overlay.' end
         local ok=f:write(png);local closed=f:close()
         if not ok or not closed then return nil,'Cannot save route overlay.' end
-        return {asset=asset,path=path,generation=generation,id=view.id,revision=view.mapRevision,mode=mode,
+        return {asset=asset,assetSource=source,path=path,generation=generation,id=view.id,revision=view.mapRevision,mode=mode,
             width=SIZE,height=SIZE,pixelSize=BASE,zone=leg.zone,mapId=mapId}
     end
 end

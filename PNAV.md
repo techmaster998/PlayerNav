@@ -264,38 +264,49 @@ Missing coordinates are shown as unknown. Estimates include an adaptive zone
 transition allowance and observed (or initially assumed) speed. Combat, doors,
 live obstacles and detours may change the actual travel time.
 
-### Optional FFXIDB-compatible zone map images (0.8.8-test.3, experimental)
+### Optional game map images (0.8.8-test.5)
 
-Disabled by default. In **Settings → Zone map images**, enable FFXIDB, or
-use `//pn ffxidb on` (off/status also supported). Open **Journey → Show
-route map → Current zone**. The setting is saved in PlayerNav's own
-`data/ffxidb-map.txt`.
+PlayerNavManager 0.3.14 adds **Game maps**. It reads the local FFXI
+installation's file tables and map textures, producing full-size PNGs in
+`PlayerNav/data/map-images/`. No game assets are distributed with the addon,
+no game files are written, and no mesh rebake or world-index update is needed.
+The importer uses 640 known zone/map file IDs; zones without a catalog entry
+or with an unsupported DAT format remain on the fallback mesh view.
 
-This read-only integration looks for the user's full square map images in
-`Windower/plugins/FFXIDB/map/maps/` (also `map/`), using the FFXIDB naming
-convention `<zoneID>_<mapID>.png`, `.jpg`, or `.bmp`. It supports
-512/1024/2048/4096 square override textures registered to the standard
-512-pixel FFXI map canvas. PlayerNav draws its transparent route overlay and
-player marker on the selected current floor. Windower's documented
-`windower.ffxi.get_map_data(x,y,z)` provides the map ID and pixel coordinates;
-points on different floors and invalid coordinates break the line rather
-than being joined. The texture is prepared incrementally outside the live
-movement planner. The overlay is experimental until the pixel registration
-and transparency are confirmed inside the client.
+1. In Manager, confirm the PlayerNav installation on **Installation**, then
+   open **Game maps**. Auto-detect FFXI or browse to the folder containing
+   `FTABLE.DAT` and `VTABLE.DAT`.
+2. Import a test zone (the San d'Oria button selects 230, 231, 232) or leave
+   the zone filter blank to import all cataloged maps. Existing cache files
+   are verified and skipped; Refresh is explicit.
+3. Reload PlayerNav. Under **Settings → Zone map images**, choose
+   **Enable game maps**. The existing `//pn ffxidb on|off|status` commands and
+   preference in `data/ffxidb-map.txt` remain compatible.
+4. Start navigation and open **Journey → Show route map → Current zone**.
+   `//pn ffxidb status` reports the current zone, map, pixel position and
+   resolved image source even before starting a route.
 
-FFXIDB commonly loads the game's DAT textures directly. Installing FFXIDB
-alone therefore does not guarantee readable standalone map images. If the
-image, matching map coordinates, or route texture are missing, PlayerNav
-automatically displays the existing mesh-based map and the reason. No
-downloads, DAT extraction, plugin commands or settings changes are performed.
-This uses local FFXIDB-compatible map images inside PlayerNav—not the live
-circular FFXIDB minimap itself. The full multi-zone journey atlas remains
-mesh-based; future-zone map pixel coordinates are not queried from the
-wrong zone. No mesh baking or world-index update is needed.
+Existing full-square user override images under
+`Windower/plugins/FFXIDB/map/maps/` (also `map/`) take precedence over the
+local import. The filenames are `<zoneID>_<mapID>.png`, `.jpg`, or `.bmp`.
+The game plugin itself is optional. Images are read only; no plugin commands,
+injection, or changes to FFXIDB are needed. The generated PNG / override
+image is aligned to the 512-pixel map canvas using Windower's
+`windower.ffxi.get_map_data(x,y,z)` for the active zone. Different floors
+and invalid points break the route line. The live player marker uses that
+same coordinate source. If the image or coordinates are missing, the
+existing mesh visualization displays automatically. Client-side alignment
+and texture rendering still require in-game verification.
+
+The full multi-zone journey atlas remains schematic: map coordinate queries
+are valid for the active zone only, so we do not invent future-zone map
+transforms. This is not an overlay on the native circular FFXIDB minimap.
 
 References:
 - https://docs.windower.net/plugins/ffxidb/
 - https://github.com/Windower/Lua/wiki/FFXI-Functions
+- https://github.com/Windower/ResourceExtractor/blob/master/MapDats.json
+- https://github.com/Windower/ResourceExtractor/blob/master/MapParser.cs
 
 ## Lossless storage envelope (0.8.8-test.4)
 
