@@ -36,3 +36,7 @@ jobs:
           lua5.1 tests/journey_gui.lua && luajit tests/journey_gui.lua
           lua5.1 tests/journey_preview.lua && luajit tests/journey_preview.lua
           lua5.1 tests/gui.lua && luajit tests/gui.lua
+      - name: Run optional FFXIDB image provider regressions
+        run: |
+          luac5.1 -p modules/ffxidb_maps.lua
+          lua5.1 tests/ffxidb_maps.lua && luajit tests/ffxidb_maps.lua

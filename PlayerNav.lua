@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.8-test.2'
+_addon.version = '0.8.8-test.3'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -22,6 +22,8 @@ local journey=assert(loadfile(windower.addon_path..'modules/journey_log.lua'))()
 local function say(t) journey.event('CHAT',t); windower.add_to_chat(207,'[PN] '..t) end
 local journeyView=assert(loadfile(windower.addon_path..'modules/journey_view.lua'))()(clock)
 local journeyMap=assert(loadfile(windower.addon_path..'modules/journey_map.lua'))()
+local ffxidbMaps=assert(loadfile(windower.addon_path..'modules/ffxidb_maps.lua'))()
+local ffxidbPreference=ffxidbMaps.preference(windower.addon_path..'data/ffxidb-map.txt')
 local function sample_journey(now,j,m,v,d)
     journeyView.sample(now,j,m)
     journey.sample(now,j,m,v,d)
@@ -1185,7 +1187,7 @@ local function has_mesh(z) return cache.file(z)~=nil end
 -- leave route following unchanged.
 local function preview_map(mesh,route,origin,pause)
     if not (windower.prim and windower.prim.set_texture) then return end
-    local task=coroutine.create(function() return journeyMap.tile(nav,mesh,route,origin,pause) end)
+    local task=coroutine.create(function() return journeyMap.tile(nav,mesh,route,origin,pause,true) end)
     while true do
         local ok,result=coroutine.resume(task)
         if not ok then journey.event('MAP_PREVIEW_FAILED',tostring(result));return end
@@ -1907,21 +1909,43 @@ local function command(cmd,name,y,alt,extra,...)
         if S then return say('Stop the current task first.') end
         save_target(name); S={name=name,zone=zone(),phase='ready'}; startsearch(true)
     elseif cmd=='stop' then if S and (S.phase=='travel') then aa('nav cancel') end; finish('Stopped.')
+    elseif cmd=='ffxidb' then
+        local option=(name or 'status'):lower()
+        if option=='on' or option=='off' then
+            local ok,err=ffxidbPreference.set(option=='on')
+            if not ok then return say(err) end
+        elseif option~='status' then return say('Use //pn ffxidb on | off | status') end
+        say('FFXIDB map images: '..(ffxidbPreference.enabled() and 'On' or 'Off')..'. Current zone view; mesh fallback if unavailable.')
     elseif cmd=='status' then say(S and (S.name..': '..S.phase..' (zone '..tostring(S.zone or '?')..')') or ('Idle. Saved player: '..(last_player or 'none')))
         waypoint('status')
         if cache.status() then say(cache.status()) end
-    else say('//pn gui | marks | mark <name> | visit <name> | npc [name] | snapshot | mesh | maps | mark | route [zone] | travel <zone> | learn | return [travel|aa] | retrace | goto X Y Z | find <name> | search [free|fresh|quiet|legacy] | follow <name> | farm [name] | handoff [name] | stop | status | pos | quiet [on|off|status|debug]') end
+    else say('//pn gui | marks | mark <name> | visit <name> | npc [name] | snapshot | mesh | maps | mark | route [zone] | travel <zone> | learn | return [travel|aa] | retrace | goto X Y Z | find <name> | search [free|fresh|quiet|legacy] | follow <name> | farm [name] | handoff [name] | stop | status | pos | ffxidb [on|off|status] | quiet [on|off|status|debug]') end
 end
 local function zoneName(id)
     local entry=id and res.zones and res.zones[id]
     return entry and entry.en or (id and ('Zone '..id) or 'Unknown zone')
+end
+local function render_journey_map()
+    local dir=windower.addon_path..'cache/'
+    local normal=journeyMap.open(dir,ensure_diagnostics)
+    local real=ffxidbMaps.open(windower,dir,ensure_diagnostics,zone)
+    return function(view,mode,name,pause)
+        if mode:match('^ffxidb:') then
+            local image,why=real(view,mode,pause)
+            if image then return image end
+            local map=normal(view,'local',name,pause)
+            if map then map.mode=mode;map.fallback=why end
+            return map
+        end
+        return normal(view,mode,name,pause)
+    end
 end
 local journeyPreview=assert(loadfile(windower.addon_path..'modules/journey_preview.lua'))()(
     journeyView,nav,journeyMap,function(z,pause)
         local file=cache.file(z)
         -- Display-only work never loads into the live current-zone cache.
         return file and nav.load(file,pause)
-    end,clock,journeyMap.open(windower.addon_path..'cache/',ensure_diagnostics),zoneName,journey.event)
+    end,clock,render_journey_map(),zoneName,journey.event)
 local function guiFailed(err)
     if gui then pcall(gui.destroy);gui=nil end
     say('PlayerNav GUI unavailable: '..tostring(err))
@@ -1933,6 +1957,12 @@ do
             version=_addon.version,command=command,marks=destinations.list,getMark=destinations.get,
             edit=edit_destination,zoneName=zoneName,journey=function() return journeyView.snapshot(S,position()) end,
             journeyMap=journeyPreview.get,
+            ffxidbEnabled=ffxidbPreference.enabled,
+            ffxidbPosition=function(z,p)
+                if ffxidbPreference.enabled() and zone()==z then
+                    return ffxidbMaps.point(windower.ffxi.get_map_data,z,p)
+                end
+            end,
             state=function()
                 return {zone=zone(),busy=S~=nil,status=S and S.name or nil,
                     stage=S and (S.task and S.stage or S.phase) or nil,

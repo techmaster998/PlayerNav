@@ -32,10 +32,15 @@ local view={id=1,mapRevision=1,destination={name='Church',zone=3},active=true,el
 local atlas={id=1,revision=1,mode='atlas',width=512,height=196,path='cache/route.bmp',generation=1,
     boxes={[1]={x=10,y=30,w=220,h=130,minX=-10,maxX=30,minY=-10,maxY=10}}}
 local busy=true
+local enabled=false
+local floor=0
+local realX=100
 local gui=assert(loadfile('modules/gui.lua'))()({
     version='test',state=function()return {zone=1,busy=busy,logging=true,status=busy and 'Walking' or nil}end,
     marks=function()return{}end,zoneName=function(z)return({'Port','Forest','Church city'})[z]end,
-    journey=function()return view end,journeyMap=function()return atlas end,command=function(cmd)if cmd=='stop' then busy=false;view.active=false end end,
+    journey=function()return view end,journeyMap=function()return atlas end,ffxidbEnabled=function()return enabled end,
+    ffxidbPosition=function(z,p)return{zone=z,map=floor,x=realX,y=128}end,
+    command=function(cmd,arg)if cmd=='stop' then busy=false;view.active=false elseif cmd=='ffxidb' then enabled=arg=='on' end end,
 },function()return now end,os.tmpname())
 local function find(s)
     for _,t in ipairs(texts)do if t.shown and t.label:find(s,1,true) then return t end end
@@ -62,6 +67,21 @@ click('Marks');assert(not image.shown and not marker.shown and not gui.mapReques
 click('Journey');assert(image.shown and loads==4)
 click('Hide route map');assert(not image.shown)
 click('Show route map');assert(image.shown)
+click('Settings');check('FFXIDB maps: Off');click('Enable FFXIDB');check('FFXIDB maps: On')
+click('Journey');click('Current zone')
+assert(gui.mapRequest()=='ffxidb:0')
+atlas.mode='ffxidb:0';atlas.generation=5;atlas.width=256;atlas.height=256
+atlas.asset='W:/Windower/plugins/FFXIDB/map/maps/1_0.png';atlas.mapId=0;atlas.pixelSize=512;tick()
+local asset=assert(rects.PlayerNav_gui_ffxidb_asset)
+assert(asset.shown and image.shown and marker.shown and asset.w==image.w and asset.h==image.h)
+local prior=marker.x
+realX=260;tick();assert(marker.x>prior)
+floor=1;tick();assert(gui.mapRequest()=='ffxidb:1' and not image.shown and not asset.shown)
+atlas.asset=nil;atlas.mode='ffxidb:1';atlas.fallback='No compatible FFXIDB map image.';atlas.width=512;atlas.height=278;atlas.generation=6;tick()
+assert(image.shown and not asset.shown);check('No compatible FFXIDB')
+click('Settings');click('Disable FFXIDB');check('FFXIDB maps: Off')
+click('Journey');assert(gui.mapRequest()=='local')
+atlas.mode='local';atlas.fallback=nil;atlas.generation=7;tick();image=assert(rects.PlayerNav_gui_route_map);marker=assert(rects.PlayerNav_gui_route_marker);asset=assert(rects.PlayerNav_gui_ffxidb_asset);assert(image.shown and not asset.shown)
 screenW,screenH=640,480;tick()
 -- Changing tabs and minimizing must hide map even when scrolled.
 click('Minimize');assert(not image.shown and not marker.shown)

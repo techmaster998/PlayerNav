@@ -263,3 +263,36 @@ preview distance where available and otherwise a rough direct distance.
 Missing coordinates are shown as unknown. Estimates include an adaptive zone
 transition allowance and observed (or initially assumed) speed. Combat, doors,
 live obstacles and detours may change the actual travel time.
+
+### Optional FFXIDB-compatible zone map images (0.8.8-test.3, experimental)
+
+Disabled by default. In **Settings → Zone map images**, enable FFXIDB, or
+use `//pn ffxidb on` (off/status also supported). Open **Journey → Show
+route map → Current zone**. The setting is saved in PlayerNav's own
+`data/ffxidb-map.txt`.
+
+This read-only integration looks for the user's full square map images in
+`Windower/plugins/FFXIDB/map/maps/` (also `map/`), using the FFXIDB naming
+convention `<zoneID>_<mapID>.png`, `.jpg`, or `.bmp`. It supports
+512/1024/2048/4096 square override textures registered to the standard
+512-pixel FFXI map canvas. PlayerNav draws its transparent route overlay and
+player marker on the selected current floor. Windower's documented
+`windower.ffxi.get_map_data(x,y,z)` provides the map ID and pixel coordinates;
+points on different floors and invalid coordinates break the line rather
+than being joined. The texture is prepared incrementally outside the live
+movement planner. The overlay is experimental until the pixel registration
+and transparency are confirmed inside the client.
+
+FFXIDB commonly loads the game's DAT textures directly. Installing FFXIDB
+alone therefore does not guarantee readable standalone map images. If the
+image, matching map coordinates, or route texture are missing, PlayerNav
+automatically displays the existing mesh-based map and the reason. No
+downloads, DAT extraction, plugin commands or settings changes are performed.
+This uses local FFXIDB-compatible map images inside PlayerNav—not the live
+circular FFXIDB minimap itself. The full multi-zone journey atlas remains
+mesh-based; future-zone map pixel coordinates are not queried from the
+wrong zone. No mesh baking or world-index update is needed.
+
+References:
+- https://docs.windower.net/plugins/ffxidb/
+- https://github.com/Windower/Lua/wiki/FFXI-Functions

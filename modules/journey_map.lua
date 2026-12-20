@@ -91,7 +91,7 @@ function M.project(map,p)
     if x<0 or x>1 or y<0 or y>1 then return end
     return x,y
 end
-function M.tile(nav,mesh,route,origin,pause)
+function M.tile(nav,mesh,route,origin,pause,capture)
     if not origin or not route or #route==0 then return end
     local minX,maxX,minY,maxY=origin.x,origin.x,origin.y,origin.y
     for _,p in ipairs(route) do
@@ -137,6 +137,14 @@ function M.tile(nav,mesh,route,origin,pause)
     local x,y=xy(origin);C.dot(x,y,5,0);C.dot(x,y,3,3)
     x,y=xy(route[1]);C.dot(x,y,5,0);C.dot(x,y,3,4)
     map.pixels=C.bytes()
+    if capture and #route<=8191 then
+        local points={{x=origin.x,y=origin.y,z=origin.z}}
+        for i=#route,1,-1 do
+            local v=route[i];points[#points+1]={x=v.x,y=v.y,z=v.z}
+            if i%64==0 then pause() end
+        end
+        map.points=points
+    end
     return map
 end
 function M.build(nav,mesh,route,origin,pause)
