@@ -93,6 +93,7 @@ do
         local api={graph=function()return g end,route=C.route,bind=opts.bind}
         local function hit(_,m)return {id=m.z}end
         local mock={start=hit,probe=hit,goal=hit,region_set=function(_,h)return {[h.id]=true}end}
+        if opts.compressed then mock.read_payload=nav.read_payload end
         local planner=world(api,mock,function()return true end,function(z)
             loads[z]=(loads[z] or 0)+1
             return {data=(opts.meshbytes and opts.meshbytes[z]) or bytes}
@@ -180,6 +181,14 @@ do
                 meshbytes={[2]=mesh},rows={"2\tc1\tc2"}})
             assert(planner.plan(1,3,p(0,1)) and not loads[2],"Fingerprint tail failure "..n)
         end
+        -- PNC1 stores a different on-disk representation, but the index is
+        -- still a certificate of the original PNAV byte sequence.
+        local function hex(s)return (s:gsub('..',function(h)return string.char(tonumber(h,16))end))end
+        local raw=hex('504e415602000300010000000000000000000000000000000041000000000000000000000000000000410000000003000001000200ffffffffffff04000300000000000000000000000000000000410000000000000000000000000000004100000000000000400000004000000040000103010203020003')
+        local compressed=hex('504e433178000000780000003400008016094f5fab504e415602000300010001001f411000018103000001000200ff01003f04000335001100010015400400800103010203020003')
+        planner,loads,reads=fixture(g,{compressed=true,hashes={[1]=fingerprint,[2]=hash(raw)},
+            meshbytes={[2]=compressed},rows={"2\tc1\tc2"}})
+        assert(planner.plan(1,3,p(0,1)) and not loads[2] and reads[2]==1,"Compressed mesh failed legacy fingerprint")
         print("Verified positive/negative index, stale fallback, lazy height corrections, local gates, crossing safety and fingerprint chunks OK")
     end
     local ok,err=pcall(run)

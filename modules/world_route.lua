@@ -87,8 +87,14 @@ return function(exits,nav,has,load,notice,pause,meshfile)
             notice('WORLD_INDEX',('Verifying mesh for zone %d.'):format(z))
             if not data and meshfile then
                 local path=meshfile(z)
-                local file=path and io.open(path,'rb')
-                if file then data=file:read(64000001);file:close() end
+                if path and nav.read_payload then
+                    -- Keep pause/yield outside pcall on Lua 5.1. Invalid
+                    -- compressed geometry is rejected by the normal loader.
+                    data=nav.read_payload(path,pause)
+                else
+                    local file=path and io.open(path,'rb')
+                    if file then data=file:read(64000001);file:close() end
+                end
             end
             local valid=data and #data<=64000000 and fingerprint(data)==hashes[z] or false
             checks=checks+1

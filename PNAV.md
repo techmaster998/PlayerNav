@@ -296,3 +296,32 @@ wrong zone. No mesh baking or world-index update is needed.
 References:
 - https://docs.windower.net/plugins/ffxidb/
 - https://github.com/Windower/Lua/wiki/FFXI-Functions
+
+## Lossless storage envelope (0.8.8-test.4)
+
+PlayerNav can read both normal PNAV v1/v2 and **PNC1** optimized files. The
+filename remains `.pnav`; raw and optimized zones may coexist. Use
+PlayerNavManager 0.3.13 or later, **Mesh compression**, to convert existing
+meshes into a separate folder. No geometry is rebaked or quantized. Keep the
+original folder until the new files have been verified and tested in game.
+Both profiles preserve the exact original PNAV bytes, so the existing
+PNWORLD2 world-index fingerprints remain valid. Keep associated `.pnav.maps`
+files, `.points.tsv` files and `world-index.tsv` alongside the meshes.
+
+- **Fast** uses independent LZ4 blocks to reduce decoder work.
+- **Compact** uses independent raw DEFLATE blocks for a smaller footprint,
+  at greater CPU cost. Neither requires an external Lua DLL.
+- Original PNAV is retained when compression would increase the file size.
+- Decompression yields cooperatively and bounds output to 64,000,000 bytes
+  before parsing. Each block has an Adler-32 corruption check.
+- Load performance depends on the zone and runtime. Benchmark in Manager
+  for file sizes, then pilot a few zones in game before converting everything.
+  Manager timings are native .NET timings, not Windower startup timings.
+
+PNC1 binary envelope: four ASCII bytes `PNC1`, uint32 original byte length,
+then consecutive blocks with uint32 raw length (65,536 except final), uint32
+stored length with high bit set for LZ4, uint32 Adler-32 of the original block,
+and payload. All integer fields are little endian. Equal raw/stored lengths
+mean uncompressed bytes (high bit clear). Shorter blocks without the high
+bit contain RFC 1951 raw DEFLATE. No trailing bytes or expanding blocks are
+allowed. World routing hashes the decoded PNAV, never the container.

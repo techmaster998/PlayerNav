@@ -20,16 +20,16 @@ local function check(ok)
 end
 local moduleDir=debug.getinfo(1,'S').source:sub(2):match('^(.*[/\\])') or 'modules/'
 local detail=assert(loadfile(moduleDir..'pnav_detail.lua'))()
+local codec=assert(loadfile(moduleDir..'pnav_codec.lua'))()
+M.read_payload=codec.read
 local function corner(g,i,k) return u16(g.data,g.offset[i]+1+2*k) end
 local function link(g,i,k)
     local p=g.offset[i]
     return u16(g.data,p+1+2*(byte(g.data,p)+k))
 end
 function M.load(path,pause)
-    local f=io.open(path,'rb')
-    if not f then return nil end
-    local s=f:read(64000001)
-    f:close()
+    local s=codec.read(path,pause)
+    if not s then return nil end
     check(s and #s>=10 and #s<=64000000 and s:sub(1,4)=='PNAV')
     local version=u16(s,5)
     check(version==2 or (version==1 and #s<=2000000))

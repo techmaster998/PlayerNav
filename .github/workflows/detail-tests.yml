@@ -40,3 +40,7 @@ jobs:
         run: |
           luac5.1 -p modules/ffxidb_maps.lua
           lua5.1 tests/ffxidb_maps.lua && luajit tests/ffxidb_maps.lua
+      - name: Run lossless mesh compression regressions
+        run: |
+          luac5.1 -p modules/pnav_codec.lua
+          lua5.1 tests/pnav_codec.lua && luajit tests/pnav_codec.lua
