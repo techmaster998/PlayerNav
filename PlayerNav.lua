@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.10-test.1'
+_addon.version = '0.8.10-test.2'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -1200,10 +1200,10 @@ local function has_mesh(z) return cache.file(z)~=nil end
 -- leave route following unchanged.
 local function preview_map(mesh,route,origin,pause,force)
     if not force and not (windower.prim and windower.prim.set_texture) then return end
-    if force or not mesh then
-        local captured=journeyMap.capture(route,origin,pause)
-        if captured then return captured end
-    end
+    -- Capture once; map pixels are composed lazily by the display worker.
+    local captured=journeyMap.capture(route,origin,pause)
+    if captured then return captured end
+    if not mesh then return end
     local task=coroutine.create(function() return journeyMap.tile(nav,mesh,route,origin,pause,true) end)
     while true do
         local ok,result=coroutine.resume(task)
@@ -1234,6 +1234,7 @@ local function begin_mesh(z,m,dest,mode,tracking,carry)
     local job={tracking=tracking,dest=dest,zone=z,phase='pnav',name='PNAV '..mode,start=clock()}
     job.stage='loading';job.stageStart=job.start
     job.autoMount=mode=='exit' or mode=='goto' or mode=='return'
+    if mode~='mesh' and mode~='maps' then job.planOrigin=origin end
     S=job
     if mode~='mesh' and mode~='maps' then
         if not carry then journeyView.begin(z,origin,dest,mode=='route') end
@@ -1575,6 +1576,7 @@ local function mesh_tick(now)
         local action=previewState.mounts.exit(j,windower.ffxi.get_player(),now,say)
         if action=='wait' then stopmove();return end
         if action=='blocked' then return finish('PNAV: could not dismount before entering the next area.') end
+        j.dismountState=nil
     end
     local m=position()
     if not m then
@@ -1610,6 +1612,10 @@ local function mesh_tick(now)
     end
     if j.waiting then return end
     if j.task then
+        if j.planOrigin and not j.detourOrigin and (distance(m.x,m.y,j.planOrigin.x,j.planOrigin.y)>.75 or
+            math.abs(m.z-j.planOrigin.z)>.45) then
+            return finish('Player moved during local planning. Retry from your current position.')
+        end
         if j.detourOrigin and (distance(m.x,m.y,j.detourOrigin.x,j.detourOrigin.y)>.75 or
             math.abs(m.z-j.detourOrigin.z)>.45) then
             return finish('Player moved during local replanning. Retry from your current position.')
@@ -1647,21 +1653,24 @@ local function mesh_tick(now)
             return
         end
         if not j.route then return finish(result) end
+        j.planOrigin=nil
     end
-    if not j.mountState then
+    if not j.mountState and not j.entry then
         stopmove()
         local action=previewState.mounts.step(j,windower.ffxi.get_player(),now,say)
         if action=='wait' then return end
         if action=='blocked' then return finish('PNAV: normal movement state required.') end
     end
     if j.next and now<j.next then return end
-    j.next=now+.055
+    j.next=now+(previewState.mounts.riding(windower.ffxi.get_player()) and .035 or .055)
     if now-j.start>(j.routeTimeout or 120) then return finish('PNAV: route timed out.') end
     local mesh=j.mesh
     local e=j.entry
     if e then
         if nav.inside(mesh,e.poly,m) then
             j.entry=nil
+            -- Rejoin the actual surface on foot before asking to mount.
+            if not j.mountState then stopmove();return end
         else
             local d=distance(m.x,m.y,e.x,e.y)
             if (not j.readiness and now-j.start>1) or math.abs(m.z-e.origin.z)>.45 or d<.01 or

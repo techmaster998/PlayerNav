@@ -56,7 +56,10 @@ function M.load(root,zone,hash,catalog,extended,entry,exit,expected,origin,goal,
             local prev=start;local total=0
             for i=#route,1,-1 do total=total+distance(prev,route[i]);prev=route[i];if i%64==0 then pause() end end
             if math.abs(total-d)>math.max(.02,d*.00001) then return end
-            return {hash=hash,route=route,origin=start,distance=d,entry=entry,exit=exit}
+            -- The certificate already verified the catalog arrival. Preserve the baked
+            -- origin separately, but tag the preview with the requested arrival.
+            local rebased=d+distance(origin,route[#route])-distance(start,route[#route])
+            return {hash=hash,route=route,origin=origin,certificateOrigin=start,distance=math.max(0,rebased),entry=entry,exit=exit}
         end
         pause()
     end

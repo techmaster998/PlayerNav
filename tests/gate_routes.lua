@@ -31,6 +31,10 @@ io.open=function(path,mode)
 end
 local c=assert(cache.load('data/',2,12,34,56,'c1','c2',5,p(0,0,0),p(3,4,0),no))
 assert(c.distance==5 and c.route[1].poly==1)
+local corrected=p(0,0,.3)
+local height=assert(cache.load('data/',2,12,34,56,'c1','c2',5,corrected,p(3,4,0),no))
+assert(cache.same_origin(height.origin,corrected) and height.certificateOrigin.z==0)
+assert(not cache.load('data/',2,12,34,56,'c1','c2',5,p(0,0,2),p(3,4,0),no),'Wrong floor')
 assert(not cache.load('data/',2,12,34,56,'c1','c2',5,p(0,0,0),p(4,4,0),no),'Wrong endpoint')
 rows[2]='c1\tc2\t5\t0,0,0\t1,3,4,0\t0,100,100,0'
 assert(not cache.load('data/',2,12,34,56,'c1','c2',5,p(0,0,0),p(3,4,0),no),'Forged distance')

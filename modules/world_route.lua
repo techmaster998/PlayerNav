@@ -126,7 +126,11 @@ return function(exits,nav,has,load,notice,pause,meshfile,mountPolicy)
         local function d(a,b)
             return a and b and math.sqrt((a.x-b.x)^2+(a.y-b.y)^2) or 0
         end
-        local function zoneFactor(z) return mountPolicy and mountPolicy(z) and (1/1.8) or 1 end
+        local factors={}
+        local function zoneFactor(z)
+            if not factors[z] then factors[z]=mountPolicy and mountPolicy(z) and (1/1.8) or 1 end
+            return factors[z]
+        end
         local function liveCost(prev,e)
             -- Scale a zone load/settle allowance into walking yalms.
             -- Unknown legs use straight-line estimates until live validation.

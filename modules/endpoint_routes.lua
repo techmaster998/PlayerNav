@@ -15,6 +15,17 @@ local function float(s,i)
     if v>200000 then error('Invalid endpoint index bounds') end
     return d>=128 and -v or v
 end
+-- Lua 5.1 cannot yield through pcall. Protect each decoder with a
+-- nested worker and forward its cooperative yield points.
+local function work(pause,fn)
+    local worker=coroutine.create(fn)
+    while true do
+        local ok,result=coroutine.resume(worker)
+        if not ok then return false end
+        if coroutine.status(worker)=='dead' then return true,result end
+        pause()
+    end
+end
 local function read(f,offset,n)
     if not f.seek or not f:seek('set',offset) then return end
     local s=f:read(n);if s and #s==n then return s end
@@ -62,7 +73,7 @@ function M.open(prefix,path,hash,dest,pause)
     local ok,index=pcall(locate,f,src,h,dest);f:close();src:close()
     if not ok or not index then return end
     pause()
-    local cache={}
+    local cache,queue={},{}
     local function payload(offset,n)
         if offset<10 or n<1 or offset+n>index.total then return end
         local chunks={}
@@ -74,9 +85,13 @@ function M.open(prefix,path,hash,dest,pause)
                 src=io.open(path,'rb');if not src then return end
                 local data=read(src,b[1],b[3]%2147483648);src:close()
                 if not data then return end
-                local success,result=pcall(codec.block,data,b[2],b[3],b[4],function()end)
+                local success,result=work(pause,function()
+                    return codec.block(data,b[2],b[3],b[4],coroutine.yield)
+                end)
                 if not success then return end
-                raw=result;cache[k]=raw;pause()
+                raw=result;cache[k]=raw;queue[#queue+1]=k
+                if #queue>32 then cache[table.remove(queue,1)]=nil end
+                pause()
             end
             local pos=offset%65536+1
             local take=math.min(n,#raw-pos+1);if take<=0 then return end
@@ -119,7 +134,7 @@ function M.path(index,key,origin,pause)
     local h=read(f,0,28);local n=index.np
     if not h or h:sub(1,4)~='PNT1' or u32(h,5)~=index.hash or u32(h,9)~=id or u32(h,13)~=n or f:seek('end')~=28+14*n then f:close();return end
     local raw=read(f,28,14*n);f:close();if not raw then return end
-    local ok,result=pcall(function()
+    local ok,result=work(pause,function()
         local x,y,z=float(h,17),float(h,21),float(h,25)
         if (origin.x-x)^2+(origin.y-y)^2>.000225 or math.abs(origin.z-z)>=1.25 then return end
         local dest=index.target
@@ -130,13 +145,14 @@ function M.path(index,key,origin,pause)
             if parent==65535 then return false end
             if parent==current then
                 local cost,prev=0,origin
-                for i=#route,1,-1 do local q=route[i];cost=cost+math.sqrt((prev.x-q.x)^2+(prev.y-q.y)^2);prev=q end
+                for i=#route,1,-1 do local q=route[i];cost=cost+math.sqrt((prev.x-q.x)^2+(prev.y-q.y)^2);prev=q;if i%64==0 then coroutine.yield() end end
                 return {hash=index.hash,route=route,origin=origin,distance=cost,deferred=true}
             end
             if parent>=n or seen[parent] then return end
             seen[parent]=true
             route[#route+1]={poly=parent,x=float(raw,p+2),y=float(raw,p+6),z=float(raw,p+10)}
             current=parent
+            if #route%64==0 then coroutine.yield() end
         end
     end)
     pause()
