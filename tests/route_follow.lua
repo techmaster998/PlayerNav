@@ -130,6 +130,32 @@ if arg[1] then
         end
         return total
     end
+    -- The next live trace reported a 0.09-yalm position update after
+    -- stopping. Ensure that the real reverse portal is present and that
+    -- the recovery route can start from the actual triangle.
+    local drift={x=224.5180,y=392.7838,z=.7883}
+    local actual=nav.probe(mesh,drift,no)
+    assert(actual.id==3658)
+    assert(not nav.inside(mesh,3659,drift))
+    local back=assert(nav.plan(mesh,actual.id,3659,alternative[#alternative],no,j.avoid))
+    assert(#back==2 and back[2].poly==3658)
+    alternative[#alternative+1]=back[2]
+    local reversed={route=alternative}
+    local pos={x=drift.x,y=drift.y,z=drift.z}
+    local initial=#alternative
+    for i=1,50 do
+        if follow.advance(reversed,nav,mesh,pos)<initial then break end
+        local v,d=follow.target(reversed,nav,mesh,pos)
+        assert(d>.0001)
+        pos.x=pos.x+.20*(v.x-pos.x)/d;pos.y=pos.y+.20*(v.y-pos.y)/d
+        local h=nav.probe(mesh,pos,no)
+        assert(h.id,'Reverse portal model left mesh')
+        pos.z=h.z+.56
+    end
+    assert(#alternative<initial,'Reverse portal model did not enter original polygon')
+    -- Rebuild for distance summary; the follower consumes waypoints.
+    alternative=assert(nav.plan(mesh,detour.from,detour.target.poly,detour.target,no,j.avoid))
+    print('Actual Jugner post-stop drift: verified reverse portal from 3658 to 3659')
     print(('Actual Jugner detour: %d crossings, %.1f yalms; first crossing %d -> %d (original %.1f yalms)'):format(
         #alternative-1,length(alternative),3659,alternative[#alternative-1].poly,length(route)))
 end

@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.7-test.9'
+_addon.version = '0.8.7-test.10'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -1355,22 +1355,82 @@ local function detour_mesh(j,m,hit,stalled,now)
         local function pause()
             if clock()>=j.slice then coroutine.yield() end
         end
-        local route=nav.plan(j.mesh,plan.from,plan.target.poly,plan.target,pause,j.avoid)
-        if not route then
-            journey.event('ROUTE_DETOUR_FAILED',('zone=%d reason=no alternate corridor'):format(j.zone))
-            return 'PNAV blocked: no alternate corridor. Stopped.'
+        local function snapshot()
+            local p=position()
+            if p and distance(p.x,p.y,origin.x,origin.y)<=.75 and math.abs(p.z-origin.z)<=.45 then
+                return {x=p.x,y=p.y,z=p.z}
+            end
         end
-        local total,prev=0,origin
-        for k=#route,1,-1 do
-            local v=route[k]
-            total=total+distance(v.x,v.y,prev.x,prev.y)
-            prev=v
+        local function failed(reason)
+            journey.event('ROUTE_DETOUR_FAILED',('zone=%d reason=%s'):format(j.zone,reason))
+            return 'PNAV blocked: '..reason..'. Stopped.'
         end
-        journey.route(j.zone,route,total,clock()-now,pause)
-        j.routeTimeout=math.max(j.routeTimeout or 120,clock()-j.start+math.ceil(total/4+60))
-        j.route=route
-        journey.event('ROUTE_DETOUR_READY',('zone=%d crossings=%d distance=%.2f'):format(j.zone,#route-1,total))
-        say(('PNAV alternate route | %d crossings | %.1f horizontal yalms'):format(#route-1,total))
+        -- FFXI may publish one last movement sample after run(false).
+        -- Wait for a stable position (bounded to one second) before planning.
+        local function settle()
+            local t=clock()
+            local last=snapshot()
+            if not last then return end
+            local stable=t
+            repeat
+                coroutine.yield()
+                local p=snapshot()
+                if not p then return end
+                if distance(p.x,p.y,last.x,last.y)>.015 or math.abs(p.z-last.z)>.02 then
+                    stable=clock();last=p
+                end
+                if clock()-stable>=.20 then return p end
+            until clock()-t>1
+        end
+        -- Calculate the detour from the previously verified polygon once.
+        -- If stop inertia lands us across the failed edge, prepend its
+        -- genuine reverse portal, rather than starting on the wrong floor
+        -- or sending a straight-line command back across unknown geometry.
+        local route
+        for retry=1,3 do
+            local start=settle()
+            if not start then return failed('position did not settle near crossing') end
+            local at=nav.probe(j.mesh,start,pause)
+            if at.id~=plan.from and at.id~=plan.to then return failed('no matching floor at crossing') end
+            if not route then
+                route=nav.plan(j.mesh,plan.from,plan.target.poly,plan.target,pause,j.avoid)
+                if not route then return failed('no alternate corridor') end
+            end
+            local nextRoute={}
+            for i,p in ipairs(route) do nextRoute[i]=p end
+            if at.id~=plan.from then
+                local back=nav.plan(j.mesh,at.id,plan.from,route[#route],pause,j.avoid)
+                if not back or #back~=2 then return failed('no verified return portal') end
+                nextRoute[#nextRoute+1]=back[2]
+            end
+            local function aligned()
+                local p=snapshot()
+                return p and distance(p.x,p.y,start.x,start.y)<=.25 and
+                    math.abs(p.z-start.z)<=.20 and nav.inside(j.mesh,at.id,p)
+            end
+            if aligned() then
+                local total,prev=0,start
+                for k=#nextRoute,1,-1 do
+                    local v=nextRoute[k]
+                    total=total+distance(v.x,v.y,prev.x,prev.y)
+                    prev=v
+                end
+                journey.route(j.zone,nextRoute,total,clock()-now,pause)
+                -- Logging the route also yields. Confirm the start again
+                -- before publishing it to the movement loop.
+                if aligned() then
+                    j.routeTimeout=math.max(j.routeTimeout or 120,clock()-j.start+math.ceil(total/4+60))
+                    j.route=nextRoute
+                    journey.event('ROUTE_DETOUR_ANCHOR',('zone=%d actual=%d planned_from=%d retry=%d'):format(
+                        j.zone,at.id,plan.from,retry))
+                    journey.event('ROUTE_DETOUR_READY',('zone=%d crossings=%d distance=%.2f'):format(j.zone,#nextRoute-1,total))
+                    say(('PNAV alternate route | %d crossings | %.1f horizontal yalms'):format(#nextRoute-1,total))
+                    return
+                end
+            end
+            journey.event('ROUTE_DETOUR_REANCHOR',('zone=%d retry=%d'):format(j.zone,retry))
+        end
+        return failed('position changed during replanning')
     end)
     return true
 end
@@ -1412,7 +1472,7 @@ local function mesh_tick(now)
     end
     if j.waiting then return end
     if j.task then
-        if j.detourOrigin and (distance(m.x,m.y,j.detourOrigin.x,j.detourOrigin.y)>.25 or
+        if j.detourOrigin and (distance(m.x,m.y,j.detourOrigin.x,j.detourOrigin.y)>.75 or
             math.abs(m.z-j.detourOrigin.z)>.45) then
             return finish('Player moved during local replanning. Retry from your current position.')
         end
@@ -1428,7 +1488,12 @@ local function mesh_tick(now)
         local ok,result=coroutine.resume(j.task)
         if not ok then return finish('PNAV: '..tostring(result)) end
         if coroutine.status(j.task)~='dead' then return end
-        j.task=nil;j.detourOrigin=nil
+        j.task=nil
+        if j.detourOrigin then
+            j.detourOrigin=nil
+            m=position()
+            if not m then return finish('PNAV: normal movement state required.') end
+        end
         if j.world then
             if not j.tripReady then return finish(result) end
             local trip=j.tripReady

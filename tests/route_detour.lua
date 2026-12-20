@@ -41,7 +41,26 @@ windower={addon_path='./',register_event=function(k,f)events[k]=f end,
     add_to_chat=function(_,s)messages[#messages+1]=s end,
     ffxi={get_info=function()return {zone=104}end,get_player=function()return {status=0}end,
     get_mob_by_target=function()return m end,run=function(x,y)run=x and {x,y} or nil end}}
+-- Inject a late server position update exactly after A* returns.
+local load,lateDrift=loadfile,false
+loadfile=function(p,...)
+    local f=assert(load(p,...))
+    if p~='./modules/pnav.lua' then return f end
+    return function()
+        local api=f()
+        local plan=api.plan
+        api.plan=function(g,a,b,target,pause,avoid)
+            local result=plan(g,a,b,target,pause,avoid)
+            if lateDrift and avoid then
+                lateDrift=false;m.x=4.05
+            end
+            return result
+        end
+        return api
+    end
+end
 dofile('PlayerNav.lua')
+loadfile=load
 local cmd=events['addon command']
 local function tick(dt) now=now+(dt or .06);events.prerender() end
 local function start()
@@ -51,11 +70,17 @@ local function start()
     assert(run and run[1]>0)
 end
 local function contains(s) return table.concat(log):find(s,1,true) end
+local function resume_detour()
+    for i=1,25 do
+        tick()
+        if run or contains('ROUTE_DETOUR_FAILED') then break end
+    end
+end
 -- A true stall: no progress after two seconds. Check that the detour stops
 -- walking while planning and resumes toward the alternate corridor.
 start();tick(2.1)
 assert(not run and contains('ROUTE_DETOUR') and contains('reason=stall'))
-tick()
+resume_detour()
 assert(run and run[2]>0 and contains('ROUTE_DETOUR_READY'))
 for i=1,200 do
     if not run then break end
@@ -74,8 +99,40 @@ for i=1,3 do
     if i==3 then tick(.31) end
 end
 assert(not run and contains('ROUTE_RECOVER') and contains('reason=rollback'))
-tick()
+resume_detour()
 assert(run and run[2]>0 and contains('ROUTE_DETOUR_READY'))
+-- The same rollback, but the server sends a final position just across
+-- the failed boundary after run(false). Detour must start on that polygon
+-- and walk back through the real reverse portal rather than stop immediately.
+start()
+for i=1,3 do
+    m.x=4.1;tick()
+    m.x=3.9;tick()
+    if i==3 then tick(.31) end
+end
+assert(not run and contains('ROUTE_DETOUR'))
+m.x=4.05;tick()
+resume_detour()
+assert(run and run[1]<0 and contains('actual=1 planned_from=0') and contains('ROUTE_DETOUR_READY'))
+for i=1,200 do
+    if not run then break end
+    local len=math.sqrt(run[1]^2+run[2]^2)
+    m.x=m.x+.20*run[1]/len;m.y=m.y+.20*run[2]/len
+    assert(nav.locate(g,m,function()end))
+    tick()
+end
+assert(not run and messages[#messages]:find('arrived'),table.concat(messages,'\n'))
+-- Revalidate even if the change occurs after settling, while A* is
+-- running. The original alternate route is reused, not rebuilt endlessly.
+start()
+for i=1,3 do
+    m.x=4.1;tick()
+    m.x=3.9;tick()
+    if i==3 then tick(.31) end
+end
+lateDrift=true
+resume_detour()
+assert(run and run[1]<0 and contains('ROUTE_DETOUR_REANCHOR') and contains('actual=1 planned_from=0'))
 -- Cancel during stopped replanning; do not restart movement.
 start();tick(2.1);assert(not run and contains('ROUTE_DETOUR'))
 cmd('stop');tick();assert(not run and not contains('ROUTE_DETOUR_READY'))

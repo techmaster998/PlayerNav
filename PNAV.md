@@ -180,7 +180,11 @@ after the retries are exhausted, a matching recent polygon can identify the
 failed directed crossing. A confirmed stall on the current polygon can also
 trigger local replanning. The follower stops moving while calculating an
 alternate path to the same goal or exit, avoiding only the failed directed
-portal for the current leg. Up to three alternate routes per leg are allowed.
+portal for the current leg. Before resuming, the follower waits for the
+position to settle and verifies that it is still on the planned start. If a
+late position update lands across the failed portal, a verified reverse
+crossing is prepended when available; unrelated floors still stop. Up to three
+alternate routes per leg are allowed.
 `ROUTE_DETOUR`, `ROUTE_DETOUR_READY` and `ROUTE_DETOUR_FAILED` record these
 attempts. Unrelated polygons, missing floors, and exhausted or impossible
 detours still stop movement; neither mesh files nor the world index change.
