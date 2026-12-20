@@ -90,7 +90,11 @@ connection across separate baked regions. The journey trace records
 `WORLD_INDEX` fingerprint results, `WORLD_CANDIDATE` proposed routes,
 `WORLD_REJECT` rejected gate pairs, `WORLD_GATE` live crossing failures, and
 `WORLD_STATS` counts of fingerprints checked, live zones inspected, indexed
-pairs used, rejections and stale zones. Use `//pn log last` to locate the trace.
+pairs used, rejections and stale zones. New journey traces and their rotation
+index are written to `PlayerNav/diagnostics/`, as is the optional chat diagnostic; the Manager world audit save
+dialog defaults to the same folder. The installed `data/world-index.tsv`
+is navigation data, not a log. Old traces in `data/` are preserved, and
+`//pn log last` finds them until a new journey is recorded.
 
 At the start of each leg PlayerNav still checks the actual player floor,
 validates the approach and samples the crossing. The selected gate is kept
@@ -166,7 +170,13 @@ using default Manager exports. The second file is optional.
 and region (polygon count). Different regions lack a baked connection. When a moving route stops for a
 floor or corridor departure, the journey log includes a ROUTE_EXIT event
 with the exact final position, expected and actual polygon, height error
-and remaining waypoints.
+and remaining waypoints. The follower may use a short two-portal lookahead
+only when the line crosses both actual shared portal edges in order and its
+detail heights are continuous. If it is found on one of the two recently
+traversed polygons at a matching floor, it can restore the discarded
+waypoint(s) without restarting the journey. `ROUTE_RECOVER` records this
+event. Recovery is bounded to two retries per transition and eight per leg;
+unrelated polygons, missing floors, and repeated failures still stop movement.
 Only near-identical overlapping surfaces at the exact XY can substitute for
 one another. Endpoints still require a height error below 1.25 yalms.
 If a bake misses part of the road, `//pn retrace` explicitly follows your

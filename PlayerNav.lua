@@ -1,11 +1,24 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.7-test.7'
+_addon.version = '0.8.7-test.8'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
 local S, running, last = nil, false, 0
-local journey=assert(loadfile(windower.addon_path..'modules/journey_log.lua'))().open(windower.addon_path..'data/',clock)
+local function ensure_diagnostics(dir)
+    -- Windower supplies filesystem helpers; no command shell is needed.
+    dir=dir:gsub('[/\\]+$','')
+    if windower.dir_exists and windower.dir_exists(dir) then return true end
+    if windower.create_dir then
+        local ok,result,err=pcall(windower.create_dir,dir)
+        if ok and (result or (windower.dir_exists and windower.dir_exists(dir))) then return true end
+        return false,ok and err or result
+    end
+    -- Offline harnesses may not expose directory creation.
+    return true
+end
+local journey=assert(loadfile(windower.addon_path..'modules/journey_log.lua'))().open(
+    windower.addon_path..'diagnostics/',clock,windower.addon_path..'data/',ensure_diagnostics)
 local function say(t) journey.event('CHAT',t); windower.add_to_chat(207,'[PN] '..t) end
 -- The saved player file contains only the successfully located character name.
 local target_path=windower.addon_path..'data/last_player.txt'
@@ -1139,7 +1152,7 @@ windower.register_event('chat message',function(message,sender,mode)
     local n,z=(message or ''):match('^[Aa][Aa]~[Rr]%s+(%d+)%s+z(%d+)%s')
     if n==S.nonce then route(tonumber(z)) end
 end)
-local quiet = assert(loadfile(windower.addon_path..'modules/quiet.lua'))()(say)
+local quiet = assert(loadfile(windower.addon_path..'modules/quiet.lua'))()(say,ensure_diagnostics)
 windower.register_event('incoming text',quiet.incoming_text)
 
 -- A session-only coordinate never becomes a player name, checkpoint, or farm target.
@@ -1160,6 +1173,7 @@ local exits=assert(loadfile(windower.addon_path..'modules/crossings.lua'))()
 local nav=assert(loadfile(windower.addon_path..'modules/pnav.lua'))()
 local cache=assert(loadfile(windower.addon_path..'modules/zone_mesh.lua'))()(nav,res,clock)
 local worldPlanner=assert(loadfile(windower.addon_path..'modules/world_route.lua'))()
+local follower=assert(loadfile(windower.addon_path..'modules/route_follow.lua'))()
 local function has_mesh(z) return cache.file(z)~=nil end
 local function begin_mesh(z,m,dest,mode,tracking)
     local origin={x=m.x,y=m.y,z=m.z}
@@ -1167,7 +1181,8 @@ local function begin_mesh(z,m,dest,mode,tracking)
     job.stage='loading';job.stageStart=job.start
     S=job
     if mode~='mesh' and mode~='maps' then
-        journey.start(z,origin,dest,mode)
+        local logError=journey.start(z,origin,dest,mode)
+        if logError then say(logError) end
         journey.event('LEG',('zone=%d mode=%s'):format(z,mode))
     end
     local file=cache.file(z,mode=='mesh' or mode=='maps')
@@ -1408,25 +1423,20 @@ local function mesh_tick(now)
         end
     end
     local route=j.route
-    local n=#route
-    -- Advance only when actually across a portal or within a small step of it.
+    local n=follower.advance(j,nav,mesh,m)
     local v=route[n]
     local onCurrent=nav.inside(mesh,v.poly,m)
     local d=distance(m.x,m.y,v.x,v.y)
-    while n>1 and (nav.inside(mesh,route[n-1].poly,m) or
-        (n>2 and d<.75 and nav.inside(mesh,route[n-2].poly,m))) do
-        route[n]=nil; n=n-1; v=route[n]; j.best=nil
-        d=distance(m.x,m.y,v.x,v.y)
+    if not onCurrent then
+        local recovered=follower.recover(j,nav,mesh,m)
+        if recovered then
+            stopmove()
+            journey.event('ROUTE_RECOVER',('zone=%d expected_poly=%d actual_poly=%d restored=%d retry=%d height_delta=%.3f'):format(
+                j.zone,recovered.expected,recovered.actual,recovered.restored,recovered.count,recovered.delta))
+            return
+        end
     end
-    -- Turning before entering the next polygon can strand us on the old
-    -- side of a long shared edge. Aim just across it, then advance on entry.
-    if n>1 and d<.48 and math.abs(m.z-v.z)<1.2 then
-        local to=route[n-1].poly
-        local dx,dy=mesh.cx[to]-v.x,mesh.cy[to]-v.y
-        local scale=math.min(1,.35/math.max(.001,math.sqrt(dx*dx+dy*dy)))
-        v={x=v.x+scale*dx,y=v.y+scale*dy,z=v.z,poly=v.poly}
-        d=distance(m.x,m.y,v.x,v.y)
-    end
+    v,d=follower.target(j,nav,mesh,m)
     journey.sample(now,j,m,v,d)
     if n==1 and track and d<=1.65 and math.abs(m.z-v.z)<1.25 then
         stopmove();j.check=nil
@@ -1538,7 +1548,8 @@ local function go_zone(z,m,goal,dest,preview)
         name='World route',stage='checking world route',start=clock()}
     job.stageStart=job.start
     S=job
-    journey.start(z,origin,dest or {zone=goal},preview and 'route' or 'travel')
+    local logError=journey.start(z,origin,dest or {zone=goal},preview and 'route' or 'travel')
+    if logError then say(logError) end
     say(('Checking region-connected route %d -> %d. //pn stop cancels.'):format(z,goal))
     job.task=coroutine.create(function()
         local function pause()

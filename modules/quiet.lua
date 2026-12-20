@@ -1,5 +1,5 @@
 -- PlayerNav quiet subsystem. Display filtering and diagnostics only.
-return function(say)
+return function(say,ensure)
 -- Optional display-only filter. Never modify game chat settings or packets.
 local quiet, hidden = false, 0
 local debug_until, debug_rows, debug_seen = 0, {}, {}
@@ -16,7 +16,12 @@ local function debug_sample(t)
 end
 local function debug_report()
     debug_until=0
-    local path=windower.addon_path..'data/chat_debug.txt'
+    local dir=windower.addon_path..'diagnostics/'
+    if ensure then
+        local ok,err=ensure(dir)
+        if not ok then return say('Could not create diagnostics folder: '..tostring(err)) end
+    end
+    local path=dir..'chat_debug.txt'
     local f,err=io.open(path,'w')
     if not f then return say('Could not save chat diagnostic: '..tostring(err)) end
     f:write('PlayerNav chat diagnostic\nOriginal/modified/previously blocked | count | filtered by PN | sample\n')

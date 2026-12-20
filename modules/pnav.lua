@@ -301,6 +301,51 @@ function M.plan(g,start,goal,target,pause)
         pause()
     end
 end
+-- A short lookahead may cross two adjacent portals without following
+-- their midpoints. Convex coarse polygons guarantee the XY corridor when
+-- the segment crosses the actual shared edges in order; detailed heights
+-- must also agree throughout the segment. No arbitrary polygon skipping.
+function M.shortcut(g,m,from,via,to,target)
+    local startZ=height(g,from,m.x,m.y)
+    if not startZ or abs(startZ-m.z)>=1.25 then return end
+    local ux,uy=g.cx[to]-target.x,g.cy[to]-target.y
+    local scale=math.min(1,.6/math.max(.001,sqrt(ux*ux+uy*uy)))
+    local x,y=target.x+ux*scale,target.y+uy*scale
+    local dx,dy=x-m.x,y-m.y
+    local d=sqrt(dx*dx+dy*dy)
+    if d<.15 or d>3 then return end
+    local function crossing(a,b)
+        local n=byte(g.data,g.offset[a])
+        for k=0,n-1 do
+            if link(g,a,k)==b then
+                local i,j=corner(g,a,k),corner(g,a,(k+1)%n)
+                local sx,sy=g.x[j]-g.x[i],g.y[j]-g.y[i]
+                local px,py=g.x[i]-m.x,g.y[i]-m.y
+                local det=dx*sy-dy*sx
+                if abs(det)<1e-7 then return end
+                local t=(px*sy-py*sx)/det
+                local u=(px*dy-py*dx)/det
+                if t>0 and t<1 and u>.01 and u<.99 then return t end
+                return
+            end
+        end
+    end
+    local t1,t2=crossing(from,via),crossing(via,to)
+    if not t1 or not t2 or t2<=t1 then return end
+    local z=startZ
+    local function segment(poly,a,b)
+        local n=math.max(1,math.ceil((b-a)*d/.15))
+        for k=0,n do
+            local t=a+(b-a)*k/n
+            local h=height(g,poly,m.x+t*dx,m.y+t*dy)
+            if not h or abs(h-z)>.45 then return false end
+            z=h
+        end
+        return true
+    end
+    if not segment(from,0,t1) or not segment(via,t1,t2) or not segment(to,t2,1) then return end
+    return {x=x,y=y,z=z,poly=from}
+end
 function M.inside(g,poly,m)
     local h=height(g,poly,m.x,m.y)
     return h and abs(h-m.z)<1.5

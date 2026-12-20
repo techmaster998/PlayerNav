@@ -1,0 +1,112 @@
+-- Pure corridor regression, with optional real incident mesh for reproduction.
+local follow=dofile('modules/route_follow.lua')
+local function point(id,x,y,z) return {poly=id,x=x,y=y,z=z or 0} end
+local function route() return {point(4,4,0),point(3,3,0),point(2,2,0),point(1,1,0)} end
+local api={
+    inside=function(_,id,m)return m.inside[id] and true or false end,
+    probe=function(_,m)return {id=m.id,delta=m.delta or .2}end,
+}
+local function pos(id,other,delta)
+    local m={x=id,y=0,z=0,id=id,inside={[id]=true},delta=delta}
+    if other then m.inside[other]=true end
+    return m
+end
+local j={route=route()}
+assert(follow.advance(j,api,{},pos(1,2))==4,'Advanced on a shared portal boundary')
+assert(follow.advance(j,api,{},pos(2))==3,'Failed to advance into next polygon')
+local r=assert(follow.recover(j,api,{},pos(1)))
+assert(r.expected==2 and r.actual==1 and r.restored==1 and #j.route==4)
+assert(follow.advance(j,api,{},pos(2))==3)
+assert(follow.recover(j,api,{},pos(1)))
+assert(follow.advance(j,api,{},pos(2))==3)
+assert(not follow.recover(j,api,{},pos(1)),'Repeated rollback became unbounded')
+assert(not follow.recover(j,api,{},pos(99)),'Recovered onto unrelated mesh')
+j={route=route()}
+follow.advance(j,api,{},pos(2))
+assert(not follow.recover(j,api,{},pos(1,nil,1.25)),'Wrong-floor rollback')
+local overlap=pos(99,1)
+assert(not follow.recover(j,api,{},overlap),'Overlapping wrong polygon rollback')
+follow.advance(j,api,{},pos(3))
+r=assert(follow.recover(j,api,{},pos(1)))
+assert(r.restored==2 and #j.route==4 and j.route[4].poly==1 and j.route[3].poly==2)
+j={route=route(),recoveries=8}
+follow.advance(j,api,{},pos(2))
+assert(not follow.recover(j,api,{},pos(1)),'Leg retry cap not applied')
+print('Corridor boundary, rollback order, exact floor, unrelated polygon and retry limits OK')
+
+-- Synthetic three-polygon corridor: a narrow triangular turn with shared
+-- edges. Check the actual PNAV intersection implementation in CI.
+do
+    local nav=dofile('modules/pnav.lua')
+    local no=function()end
+    local f={[0]=string.char(0,0,0,0),[4]=string.char(0,0,128,64),
+        [4.5]=string.char(0,0,144,64),[-4]=string.char(0,0,128,192)}
+    local function u16(n)return string.char(n%256,math.floor(n/256))end
+    local vertices={{0,0},{4,0},{4,4},{0,4},{4.5,0},{4,-4},{4.5,-4}}
+    local bytes='PNAV'..u16(1)..u16(#vertices)..u16(3)
+    for _,v in ipairs(vertices) do bytes=bytes..f[v[1]]..f[v[2]]..f[0] end
+    local function poly(ids,links)
+        local s=string.char(#ids)
+        for _,k in ipairs(ids) do s=s..u16(k) end
+        for _,k in ipairs(links) do s=s..u16(k) end
+        return s
+    end
+    bytes=bytes..poly({0,1,2,3},{65535,1,65535,65535})..
+        poly({2,1,4},{0,2,65535})..poly({4,1,5,6},{1,65535,65535,65535})
+    local path=os.tmpname()
+    local file=assert(io.open(path,'wb'));file:write(bytes);file:close()
+    local mesh=assert(nav.load(path,no));os.remove(path)
+    local m={x=3.95,y=.4,z=.1}
+    local pnav=assert(nav.plan(mesh,0,2,{x=4.25,y=-2,z=0},no))
+    local target=assert(nav.shortcut(mesh,m,0,1,2,pnav[2]),'Validated narrow turn rejected')
+    assert(nav.inside(mesh,2,target))
+    assert(not nav.shortcut(mesh,{x=m.x,y=m.y,z=4},0,1,2,pnav[2]),'Wrong floor shortcut')
+    assert(not nav.shortcut(mesh,m,0,2,1,pnav[2]),'Non-adjacent shortcut')
+    j={route=pnav}
+    local v=follow.target(j,nav,mesh,m)
+    assert(j.lookahead and v.x==target.x and v.y==target.y)
+    assert(follow.advance(j,nav,mesh,target)==1,'Verified two-portal advance failed')
+end
+print('Real PNAV narrow-turn lookahead and rejection checks passed')
+
+if arg[1] then
+    local nav=dofile('modules/pnav.lua')
+    local no=function()end
+    local mesh=assert(nav.load(arg[1],no))
+    local failure={x=224.6333,y=392.7881,z=.7793}
+    local dest={x=-583.857,y=-441.110,z=-6.844}
+    local a,b=nav.pair(mesh,nav.start(mesh,failure,no),nav.goal(mesh,dest,no),no)
+    assert(a==3659 and b==19410)
+    local route=assert(nav.plan(mesh,a,b,dest,no))
+    local size=#route
+    assert(route[size].poly==3659 and route[size-1].poly==3658 and route[size-2].poly==3855)
+    j={route=route}
+    local onTriangle={x=mesh.cx[3658],y=mesh.cy[3658],z=mesh.cz[3658]}
+    assert(follow.advance(j,nav,mesh,onTriangle)==size-1)
+    r=assert(follow.recover(j,nav,mesh,failure))
+    assert(r.expected==3658 and r.actual==3659 and r.restored==1)
+    assert(#j.route==size)
+    -- Walk the actual local narrow passage in the motion model. This
+    -- checks geometry/cursor handling, not the game's physics or collision.
+    for _,step in ipairs({.20,.27,.35,.45,.60}) do
+        local m={x=failure.x,y=failure.y,z=failure.z}
+        local pnav=assert(nav.plan(mesh,a,b,dest,no))
+        j={route=pnav}
+        for k=1,80 do
+            local n=follow.advance(j,nav,mesh,m)
+            if n<=size-2 then break end
+            local v=j.route[n]
+            if not nav.inside(mesh,v.poly,m) then assert(follow.recover(j,nav,mesh,m),'Left the corridor');v=j.route[#j.route] end
+            local d
+            v,d=follow.target(j,nav,mesh,m)
+            local dx,dy=v.x-m.x,v.y-m.y
+            assert(d>.0001)
+            m.x=m.x+step*dx/d;m.y=m.y+step*dy/d
+            local hit=nav.probe(mesh,m,no)
+            assert(hit.id,'Motion model left mesh')
+            m.z=hit.z+.56
+        end
+        assert(#j.route<=size-2,'Failed to traverse narrow Jugner triangle')
+    end
+    print('Actual Jugner incident: exact logged point restored; narrow triangle crossed at five simulated step sizes')
+end

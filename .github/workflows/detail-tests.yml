@@ -21,3 +21,7 @@ jobs:
         run: |
           lua5.1 tests/mesh_loading.lua && luajit tests/mesh_loading.lua
           lua5.1 tests/zone_readiness.lua && luajit tests/zone_readiness.lua
+      - name: Run corridor recovery and diagnostic logging regressions
+        run: |
+          lua5.1 tests/route_follow.lua && luajit tests/route_follow.lua
+          lua5.1 tests/journey_log.lua && luajit tests/journey_log.lua
