@@ -55,6 +55,7 @@ return function(exits,nav,has,load,notice,pause,meshfile)
         -- journey, never to a previous plan or a mutable catalog.
         local graph=exits.graph()
         local incoming,summaries,available,checked={},{},{},{}
+        local deferred,prepared={},{}
         local denied,deniedGoal={},{}
         local checks,live,accepted,rejected,stale=0,0,0,0,0
         local lastBlock
@@ -70,7 +71,7 @@ return function(exits,nav,has,load,notice,pause,meshfile)
             if available[z]==nil then available[z]=not not has(z) end
             return available[z]
         end
-        local function verify(z,data)
+        local function verify(z,data,knownHash)
             if not catalogValid or not hashes[z] then return false end
             -- Loaded geometry can be checked directly; never read it twice
             -- just to correct its gates. Recheck if it was verified from disk.
@@ -87,15 +88,15 @@ return function(exits,nav,has,load,notice,pause,meshfile)
                     if file then data=file:read(64000001);file:close() end
                 end
             end
-            local valid=data and #data<=64000000 and fingerprint(data)==hashes[z] or false
+            local valid=data and #data<=64000000 and (knownHash or fingerprint(data))==hashes[z] or false
             checks=checks+1
             if not valid and checked[z]~=false then stale=stale+1 end
-            checked[z]=valid
+            checked[z]=valid;deferred[z]=nil
             notice('WORLD_INDEX',('Zone %d fingerprint %s (%d bytes).'):format(z,valid and 'matched' or 'mismatch; using live connectivity',data and #data or 0))
             return valid
         end
         local function correction(z,e,kind,p)
-            if not p or not e.auto or (e.extended and not extendedValid) or not checked[z] or not heights[z] then return p end
+            if not p or not e.auto or (e.extended and not extendedValid) or not (checked[z] or deferred[z]) or not heights[z] then return p end
             local h=heights[z][e.key..':'..kind]
             if not h or type(p.z)~='number' or math.abs(h-p.z)>3.0001 then return p end
             return {x=p.x,y=p.y,z=h}
@@ -138,8 +139,29 @@ return function(exits,nav,has,load,notice,pause,meshfile)
             local hit=nav[kind](g,p,pause)
             return nav.region_set(g,hit,pause),hit
         end
+        -- A published exact corridor has the Manager's source fingerprint,
+        -- catalog and endpoints. For compressed future zones, use it as a
+        -- provisional plan instead of inflating the whole mesh just to hash
+        -- it. The live follower validates the hash, polygons and exit on entry.
+        local function staticFuture(prev,e)
+            if not weighted or not nav.is_compressed or not meshfile or checked[e.from]~=nil or summaries[e.from] then return end
+            local cost=routeCost(prev,e)
+            if not cost then return end
+            local key=e.from..':'..prev.key..':'..e.key
+            if prepared[key]~=nil then return prepared[key] or nil end
+            local path=meshfile(e.from)
+            if not path or not nav.is_compressed(path) then prepared[key]=false;return end
+            local was=deferred[e.from];deferred[e.from]=true
+            local origin=correction(e.from,prev,'entry',prev.arrival)
+            local goal=correction(e.from,e,'exit',e.a)
+            local cached=gateRoutes.load(windower.addon_path..'data/',e.from,hashes[e.from],
+                catalogHash,extendedHash,prev.key,e.key,cost,origin,goal,pause)
+            if not cached then deferred[e.from]=was;prepared[key]=false;return end
+            cached.deferred=true;prepared[key]=cached
+            return cached
+        end
         local function endpointPath(g,a,b,origin,target,budget)
-            if not weighted or not nav.pair or not nav.plan or not origin or not target then return end
+            if not weighted or not nav.pair or not nav.plan or not a or not b or not origin or not target then return end
             local first,last=nav.pair(g,a,b,pause)
             if not first then return end
             local route=nav.plan(g,first,last,b.approach or target,pause)
@@ -159,21 +181,26 @@ return function(exits,nav,has,load,notice,pause,meshfile)
             notice('WORLD_CHECK',('Checking gate connectivity in zone %d.'):format(z))
             local g=load(z,pause)
             live=live+1
-            local s={entry={},exit={},startCosts={},goalCosts={},startPaths={},goalPaths={}}
-            local budget={left=20000}
+            local s={entry={},exit={},startCosts={},goalCosts={},startPaths={},goalPaths={},
+                startHits={},goalHits={},startTargets={},goalOrigins={},startDone={},goalDone={},budget={left=20000}}
             if g then
-                if catalogValid and hashes[z] then verify(z,g.data) end
+                if catalogValid and hashes[z] then
+                    local known=nav.route_hash and g.data and nav.route_hash(g,pause)
+                    verify(z,g.data,known)
+                end
                 local originHit,goalHit
                 if z==start then s.origin,originHit=regions(g,origin,'start') end
                 if z==goal and dest then s.goal,goalHit=regions(g,dest,'goal') end
+                if weighted and nav.plan and nav.pair and (originHit or goalHit) then
+                    s.mesh=g;s.originHit=originHit;s.goalHit=goalHit
+                end
                 for _,edge in ipairs(incoming[z] or {}) do
                     if installed(edge.from) then
                         local arrival=correction(z,edge,'entry',edge.arrival)
                         local rs,hit=regions(g,arrival,'start')
                         s.entry[edge.key]=rs
                         if weighted and goalHit and overlap(rs,s.goal) then
-                            s.goalCosts[edge.key],s.goalPaths[edge.key]=endpointPath(g,hit,goalHit,arrival,dest,budget)
-                            if nav.plan and nav.pair and not s.goalCosts[edge.key] then s.entry[edge.key]={} end
+                            s.goalHits[edge.key]=hit;s.goalOrigins[edge.key]=arrival
                         end
                     end
                     pause()
@@ -194,8 +221,7 @@ return function(exits,nav,has,load,notice,pause,meshfile)
                             end
                             s.exit[edge.key]=rs
                             if weighted and originHit and overlap(s.origin,rs) then
-                                s.startCosts[edge.key],s.startPaths[edge.key]=endpointPath(g,originHit,hit,origin,candidate.a,budget)
-                                if nav.plan and nav.pair and not s.startCosts[edge.key] then s.exit[edge.key]={} end
+                                s.startHits[edge.key]=hit;s.startTargets[edge.key]=candidate.a
                             end
                         end
                         pause()
@@ -283,6 +309,29 @@ return function(exits,nav,has,load,notice,pause,meshfile)
             end
             notice('WORLD_CANDIDATE','Checking walking route: '..describe(trip))
             local ok=true
+            -- Only calculate endpoint A* for actual candidate gates. Unknown
+            -- gates keep their straight-line estimate; once the true cost is
+            -- available, search again so a cheaper candidate can still win.
+            if weighted and initial.mesh then
+                local k=trip[1].key
+                if not initial.startDone[k] then
+                    initial.startDone[k]=true
+                    initial.startCosts[k],initial.startPaths[k]=endpointPath(initial.mesh,initial.originHit,
+                        initial.startHits[k],origin,initial.startTargets[k],initial.budget)
+                    if not initial.startCosts[k] then initial.exit[k]={} end
+                    ok=false
+                end
+            end
+            if ok and weighted and dest then
+                local s=summaries[goal];local k=trip[#trip].key
+                if s and s.mesh and not s.goalDone[k] then
+                    s.goalDone[k]=true
+                    s.goalCosts[k],s.goalPaths[k]=endpointPath(s.mesh,s.goalHits[k],s.goalHit,
+                        s.goalOrigins[k],dest,s.budget)
+                    if not s.goalCosts[k] then s.entry[k]={} end
+                    ok=false
+                end
+            end
             local estimated={}
             if weighted then
                 for i=2,#trip do if routeCost(trip[i-1],trip[i]) then estimated[trip[i].from]=true end end
@@ -291,6 +340,7 @@ return function(exits,nav,has,load,notice,pause,meshfile)
             -- loading the destination. One confirmed negative excludes all
             -- missing catalog pairs in that zone on later searches.
             for i=#trip,2,-1 do
+                if not ok then break end
                 local e,prev=trip[i],trip[i-1]
                 if audited(prev,e) and not indexed(prev,e) and verify(e.from) then
                     deny(prev,e,'offline audit found no validated gate connection','Using verified negative connectivity in zone '..e.from..'.')
@@ -314,7 +364,10 @@ return function(exits,nav,has,load,notice,pause,meshfile)
             if ok then
                 for i=#trip,1,-1 do
                     local e,prev=trip[i],trip[i-1]
-                    if audited(prev,e) and indexed(prev,e) and verify(e.from) and not summaries[e.from] then
+                    if prev and staticFuture(prev,e) then
+                        accepted=accepted+1
+                        notice('WORLD_INDEX',('Using cached corridor in zone %d; live mesh validation deferred until arrival.'):format(e.from))
+                    elseif audited(prev,e) and indexed(prev,e) and verify(e.from) and not summaries[e.from] then
                         accepted=accepted+1
                         notice('WORLD_INDEX',('Using indexed connectivity in zone %d.'):format(e.from))
                     else
@@ -346,11 +399,13 @@ return function(exits,nav,has,load,notice,pause,meshfile)
                     for i=2,#trip do
                         local e,prev=trip[i],trip[i-1]
                         local cost=checked[e.from] and routeCost(prev,e)
-                        if cost then
+                        local key=e.from..':'..prev.key..':'..e.key
+                        if checked[e.from]==nil and deferred[e.from] then e.cached=prepared[key] or nil
+                        elseif cost then
                             e.cached=gateRoutes.load(windower.addon_path..'data/',e.from,hashes[e.from],
                                 catalogHash,extendedHash,prev.key,e.key,cost,prev.arrival,e.a,pause)
-                            if e.cached then cached=cached+1 end
                         end
+                        if e.cached then cached=cached+1 end
                     end
                     trip[1].cached=initial.startPaths[trip[1].key]
                     trip.finalCached=summaries[goal] and summaries[goal].goalPaths[trip[#trip].key]

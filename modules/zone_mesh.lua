@@ -2,6 +2,7 @@
 return function(nav,res,clock)
     local dir=windower.addon_path..'data/'
     local current,loaded,path,task,deadline,checked
+    local warm
     local nextCheck=0
     local M={}
     local function exists(file)
@@ -17,7 +18,7 @@ return function(nav,res,clock)
         local legacy=dir..z..'.pnav'
         if exists(legacy) then return legacy end
     end
-    function M.reset() current,loaded,path,task,checked=nil,nil,nil,nil,nil end
+    function M.reset() current,loaded,path,task,checked=nil,nil,nil,nil,nil;warm=nil end
     function M.file(z,force)
         return (not force and current==z and loaded and path) or resolve(z)
     end
@@ -49,7 +50,30 @@ return function(nav,res,clock)
         end
         return loaded
     end
+    -- Warm only the next zone, at low priority while walking. Completed
+    -- data enters nav's bounded byte-exact cache; arrival rereads the file.
+    function M.warm(z)
+        if not z or z==current then warm=nil;return end
+        if not warm or warm.zone~=z then
+            local file=resolve(z)
+            warm={zone=z}
+            if file then
+                warm.task=coroutine.create(function()
+                    return nav.load(file,function()if clock()>=deadline then coroutine.yield() end end)
+                end)
+            end
+        end
+        if not warm.task then return end
+        deadline=clock()+.0015
+        local ok,result=coroutine.resume(warm.task)
+        if not ok then warm.task=nil;return 'Zone '..z..' preload unavailable: '..tostring(result) end
+        if coroutine.status(warm.task)=='dead' then
+            warm.task=nil
+            if result then return 'Zone '..z..' preloaded.' end
+        end
+    end
     function M.tick(now)
+        warm=nil
         if checked and not task and now<nextCheck then return end
         nextCheck=now+1
         local info=windower.ffxi.get_info()

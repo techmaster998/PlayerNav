@@ -67,3 +67,23 @@ No direct cyclic imports between modules. Each module should expose `init(contex
 - Live steering attempts up to ten reciprocal portals / 18 yalms, maintaining
   sampled surface heights and portal clearance. The follower and recovery
   checks remain in force; shortcuts are never accepted solely by XY distance.
+
+## Planning latency (0.8.9-test.4)
+
+- For compressed future-zone meshes, use a complete Manager-certified
+  intermediate corridor from the matching catalog/index as a provisional
+  plan. Do not decompress the full zone just to calculate an already-known
+  fingerprint. Missing/negative/stale known data still takes the strict
+  validation path. The live follower checks the actual mesh fingerprint,
+  endpoint polygons, reciprocal portals and crossing before it moves in
+  that zone. Preview estimates are not a guarantee of connectivity.
+- Resolve candidate departure/destination A* lazily and rerun the cost
+  search after refining candidate endpoint costs rather than planning every
+  possible entrance and exit before the first search.
+- Spatially index polygon bounds; retain the full-scan fallback for very
+  large meshes. Cache decoded payloads by exact encoded file bytes (up to
+  five, 24 MiB aggregate); retain at most two parsed meshes under byte and
+  polygon limits. Changed mesh files are never served from the cache.
+- Preload the next zone cooperatively during walking; never replace the
+  current live mesh. FFI output buffers accelerate both compression profiles
+  when LuaJIT exposes FFI; the stock Lua decoder remains available.

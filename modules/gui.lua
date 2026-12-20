@@ -601,8 +601,9 @@ return function(api,clock,path)
                     local rough=(leg.source=='direct' or leg.source=='preview' or leg.source=='offline') and not leg.completed and '*' or ''
                     line(prefix..name..' '..time..rough..' '..yards(d),leg.completed and 'good' or i==view.index and 'selected' or 'normal')
                 end
-                local offline=0;for _,leg in ipairs(view.legs) do if leg.source=='offline' then offline=offline+1 end end
+                local offline,deferred=0,0;for _,leg in ipairs(view.legs) do if leg.source=='offline' then offline=offline+1;if leg.deferred then deferred=deferred+1 end end end
                 if offline>0 then line(('Static routes ready: %d'):format(offline),'good') end
+                if deferred>0 then line(('%d corridors checked on zone arrival'):format(deferred),'muted') end
                 line(('Speed %.2f y/s (%s)'):format(view.speed,view.measured and 'observed' or 'assumed'))
                 line('Sampled idle '..duration(view.stationary)..' | Leg '..duration(view.legElapsed),'muted')
                 line(('Reroutes %d | Recoveries %d | Catch-ups %d'):format(view.detours,view.recoveries,view.catchups),'muted')

@@ -15,6 +15,15 @@ for _,data in ipairs({raw,fast,compact}) do
     local g=nav.load(path,function()end)
     assert(g.data==raw and g.version==2 and nav.inside(g,0,{x=2,y=2,z=2}))
 end
+-- Cache is keyed by exact encoded data; malformed replacements cannot
+-- accidentally reuse a previous good payload or indexed mesh.
+local a=assert(nav.load(path,function()end))
+local b=assert(nav.load(path,function()end));assert(a==b)
+local f=assert(io.open(path,'wb'));f:write(compact:sub(1,-2));f:close()
+assert(not pcall(nav.load,path,function()end))
+f=assert(io.open(path,'wb'));f:write(fast);f:close()
+assert(nav.load(path,function()end).data==raw)
+nav.clear_cache()
 os.remove(path)
 for _,data in ipairs({fast,compact,dynamic}) do
     assert(not pcall(codec.decode,data:sub(1,-2)))

@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.9-test.3'
+_addon.version = '0.8.9-test.4'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -2190,6 +2190,10 @@ windower.register_event('prerender',function()
         local mode=S.task and 'planning' or 'following'
         local started=clock()
         local ok,err=pcall(mesh_tick,now)
+        if ok and S and S.phase=='pnav' and not S.task and not S.readiness and S.trip and S.trip[1] then
+            local notice=cache.warm(S.trip[1].to)
+            if notice then journey.event('MESH_WARM',notice) end
+        end
         journey.performance(now,clock()-started,mode)
         if not ok then finish('PNAV stopped: '..tostring(err)) end
         return
@@ -2412,7 +2416,7 @@ end)
 windower.register_event('logout',function()
     journeyPreview.clear()
     if gui then pcall(gui.cancelEditor) end
-    cache.reset(); mark=nil; protection_end={}; finish()
+    cache.reset();nav.clear_cache(); mark=nil; protection_end={}; finish()
 end)
 windower.register_event('unload',function()
     journeyPreview.clear()

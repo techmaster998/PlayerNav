@@ -58,3 +58,22 @@ cmd('status')
 assert(messages[#messages]:find('Loaded 104.pnav',1,true),messages[#messages])
 io.open,loadfile=open,load
 print('Slow loading, cancellable world preflight, local planning and cache reuse OK')
+
+-- Warming a future zone must not replace the current mesh or alter movement.
+local oldOpen=io.open
+local warmNow,loadedZones=0,{}
+windower={addon_path='./',ffxi={get_info=function()return{zone=1}end}}
+io.open=function(path)
+    return {close=function()end}
+end
+local warmCache=dofile('modules/zone_mesh.lua')({load=function(path,pause)
+    loadedZones[#loadedZones+1]=path
+    for i=1,3 do warmNow=warmNow+.002;pause() end
+    return {path=path}
+end},{zones={}},function()return warmNow end)
+local current=warmCache.get(1,warmCache.file(1),function()end)
+for i=1,8 do warmCache.warm(2) end
+assert(warmCache.get(1,warmCache.file(1),function()end)==current)
+assert(#loadedZones==2 and warmCache.status()=='Loaded 1.pnav')
+io.open=oldOpen
+print('Next-zone preloading retains current movement mesh and runs only once')

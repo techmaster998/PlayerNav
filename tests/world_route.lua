@@ -82,6 +82,12 @@ do
         for _,v in ipairs(opts.rows or {}) do rows[#rows+1]=v end
         local loads,reads,events={},{},{}
         io.open=function(path)
+            if path:find('gate-routes/',1,true) and opts.routeRows then
+                local routeRows=opts.routeRows;local n=1
+                return {read=function()return routeRows[1]end,lines=function()
+                    return function()n=n+1;return routeRows[n]end
+                end,close=no}
+            end
             local n=1
             local z=tonumber(path)
             if z then reads[z]=(reads[z] or 0)+1 end
@@ -94,11 +100,17 @@ do
         local function hit(_,m)return {id=m.z}end
         local mock={start=hit,probe=hit,goal=hit,region_set=function(_,h)return {[h.id]=true}end}
         if opts.compressed then mock.read_payload=nav.read_payload end
+        if opts.defer then mock.is_compressed=function(path)return path=='2'end end
+        local plans={}
+        if opts.lazy then
+            mock.pair=function(_,a,b)if a and b and a.id==b.id then return a.id,b.id end end
+            mock.plan=function(_,a,b,t)plans[#plans+1]=t.x;return{{x=t.x,y=t.y,z=t.z,poly=b}}end
+        end
         local planner=world(api,mock,function()return true end,function(z)
             loads[z]=(loads[z] or 0)+1
             return {data=(opts.meshbytes and opts.meshbytes[z]) or bytes}
         end,function(k,msg) events[#events+1]={k,msg} end,no,function(z)return tostring(z)end)
-        return planner,loads,reads,events
+        return planner,loads,reads,events,plans
     end
     local function run()
         -- Persisted costs choose a longer itinerary, while existing
@@ -110,6 +122,21 @@ do
                 "route\t2\tc1\tc2\t900","route\t3\tc3\tc4\t5","route\t5\tc4\tc5\t5"}})
         local weightedTrip=assert(planner.plan(1,4,p(0,1)))
         assert(#weightedTrip==3 and weightedTrip[1].key=='c3' and not loads[3] and not loads[5])
+        -- Weighted preview with an exact Manager corridor skips the
+        -- compressed intermediate payload entirely. Missing route files
+        -- still fall back to the original strict audit verification.
+        local chain=graph(edge('c1',1,2,1,1,0,1),edge('c2',2,3,5,1,0,1))
+        local opts={weighted=true,defer=true,lazy=true,hashes={[1]=fingerprint,[2]=fingerprint,[3]=fingerprint},
+            rows={'2\tc1\tc2','route\t2\tc1\tc2\t5'},
+            routeRows={('PNROUTE1\t2\t%d\t%d\t0'):format(fingerprint,fingerprint),'c1\tc2\t5\t0,0,1\t1,5,0,1'}}
+        local planner,loads,reads,events,plans=fixture(chain,opts)
+        local preview=assert(planner.plan(1,3,p(0,1),p(2,1)))
+        assert(preview[2].cached and preview[2].cached.deferred,'Expected a provisional audited corridor')
+        assert(not reads[2] and not loads[2],'Do not inflate the compressed intermediate mesh')
+        assert(#plans==2,'Only selected departure and destination paths computed')
+        opts.routeRows[2]='invalid corridor'
+        planner,loads,reads=fixture(chain,opts)
+        assert(planner.plan(1,3,p(0,1),p(2,1)) and reads[2]==1,'Missing corridor must verify live')
         -- Lazy verification must deliver corrected intermediate entry/exit
         -- heights (not just corrections made before C.route clones gates).
         local g=graph(edge("c1",1,2,1,3,0,3),edge("c2",2,3,1,3,0,3),edge("c3",3,4,1,3,0,3))

@@ -42,6 +42,7 @@ return function(clock)
             legs[i]=roughLeg(e.from,origin,e.a,e)
             if e.cached then
                 legs[i].source=e.cached.live and 'preview' or 'offline'
+                legs[i].deferred=e.cached.deferred
                 legs[i].distance=e.cached.distance+(legs[i].crossing or 0)
                 legs[i].map=e.cached.map
             end
@@ -78,7 +79,7 @@ return function(clock)
         end
         local lengths={[1]=0}
         for i=2,#route do lengths[i]=lengths[i-1]+distance(route[i-1],route[i]) end
-        leg.source='mesh'
+        leg.source='mesh';leg.deferred=nil
         leg.planned=total+(leg.crossing or 0)
         leg.distance=leg.travelled+leg.planned
         leg.crossings=#route-1
@@ -248,7 +249,7 @@ return function(clock)
             if d then state.remaining=state.remaining+d end
             if eta then state.eta=state.eta+eta end
             state.legs[i]={zone=leg.zone,completed=leg.completed,source=leg.source,distance=leg.distance,
-                remaining=d,eta=eta,elapsed=leg.elapsed,travelled=leg.travelled,nextZone=leg.nextZone,
+                remaining=d,eta=eta,elapsed=leg.elapsed,travelled=leg.travelled,nextZone=leg.nextZone,deferred=leg.deferred,
                 map=leg.map,origin=leg.origin,goal=leg.goal,previewFailed=leg.previewFailed or
                     (leg.source=='direct' and (not leg.origin or not leg.goal or type(leg.origin.z)~='number' or type(leg.goal.z)~='number'))}
         end

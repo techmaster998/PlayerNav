@@ -23,6 +23,9 @@ local detail=assert(loadfile(moduleDir..'pnav_detail.lua'))()
 local codec=assert(loadfile(moduleDir..'pnav_codec.lua'))()
 local gateRoutes=assert(loadfile(moduleDir..'gate_routes.lua'))()
 M.read_payload=codec.read
+M.is_compressed=codec.compressed
+local recent,age={},0
+function M.clear_cache() recent={};age=0;codec.clear_cache() end
 local function corner(g,i,k) return u16(g.data,g.offset[i]+1+2*k) end
 local function link(g,i,k)
     local p=g.offset[i]
@@ -31,6 +34,10 @@ end
 function M.load(path,pause)
     local s=codec.read(path,pause)
     if not s then return nil end
+    age=age+1
+    local saved=recent[path]
+    if saved and saved.mesh.data==s then saved.age=age;return saved.mesh end
+    recent[path]=nil
     check(s and #s>=10 and #s<=64000000 and s:sub(1,4)=='PNAV')
     local version=u16(s,5)
     check(version==2 or (version==1 and #s<=2000000))
@@ -40,6 +47,9 @@ function M.load(path,pause)
     local g={data=s,x=x,y=y,z=z,cx=ox,cy=oy,cz=oz,offset=offset,count=np,version=version}
     local xmin,xmax,ymin,ymax={},{},{},{}
     g.xmin,g.xmax,g.ymin,g.ymax=xmin,xmax,ymin,ymax
+    -- Small spatial buckets make gate sampling and floor probes local.
+    -- Oversized polygons stay in a separate list; cap total references.
+    local grid,large,refs={}, {},0
     local p=11
     for i=0,nv-1 do
         x[i],y[i],z[i]=float(s,p),float(s,p+4),float(s,p+8)
@@ -63,12 +73,41 @@ function M.load(path,pause)
             a,b,c=a+x[j],b+y[j],c+z[j]
         end
         xmin[i],xmax[i],ymin[i],ymax[i]=left-.001,right+.001,bottom-.001,top+.001
+        if grid then
+            local a,b,c,d=math.floor(xmin[i]/32),math.floor(xmax[i]/32),math.floor(ymin[i]/32),math.floor(ymax[i]/32)
+            local n=(b-a+1)*(d-c+1)
+            if n>64 then large[#large+1]=i
+            elseif refs+n>250000 then grid=nil;large=nil
+            else
+                refs=refs+n
+                for u=a,b do for v=c,d do
+                    local key=u*65536+v
+                    local cell=grid[key]
+                    if not cell then cell={};grid[key]=cell end
+                    cell[#cell+1]=i
+                end end
+            end
+        end
         ox[i],oy[i],oz[i]=a/n,b/n,c/n
         p=p+4*n+1
         if i%128==0 then pause() end
     end
     if version==2 then p=detail.load(g,p,u16,float,check,pause) end
     check(p==#s+1)
+    g.grid,g.large=grid,large
+    -- Keep only two fully indexed meshes under explicit byte/polygon caps.
+    -- The active zone's owner may still hold its mesh independently.
+    if #s<=8000000 and np<=40000 then
+        local bytes,polys,n=0,0,0
+        for _,e in pairs(recent) do bytes=bytes+#e.mesh.data;polys=polys+e.mesh.count;n=n+1 end
+        while bytes+#s>8000000 or polys+np>40000 or n>=2 do
+            local key,oldest
+            for k,e in pairs(recent) do if not oldest or e.age<oldest then key,oldest=k,e.age end end
+            if not key then break end
+            bytes=bytes-#recent[key].mesh.data;polys=polys-recent[key].mesh.count;n=n-1;recent[key]=nil
+        end
+        recent[path]={mesh=g,age=age}
+    end
     return g
 end
 
@@ -94,11 +133,38 @@ local function height(g,i,x,y,cached)
         end
     end
 end
+-- Iteration preserves lowest polygon ID on equal-height ties. The
+-- boundary query covers every intersecting cell, including off-edge starts.
+local function candidates(g,x,y,r)
+    if not g.grid then
+        local i=-1
+        return function() i=i+1;if i<g.count then return i end end
+    end
+    local a,b,c,d=math.floor((x-r)/32),math.floor((x+r)/32),math.floor((y-r)/32),math.floor((y+r)/32)
+    if a==b and c==d then
+        local cell,large=g.grid[a*65536+c] or {},g.large
+        local i,j=1,1
+        return function()
+            local p,q=cell[i],large[j]
+            if p and (not q or p<q) then i=i+1;return p end
+            if q then j=j+1;return q end
+        end
+    end
+    local seen,list={},{}
+    for u=a,b do for v=c,d do
+        for _,i in ipairs(g.grid[u*65536+v] or {}) do
+            if not seen[i] then seen[i]=true;list[#list+1]=i end
+        end
+    end end
+    for _,i in ipairs(g.large) do list[#list+1]=i end
+    table.sort(list)
+    local i=0;return function()i=i+1;return list[i]end
+end
 -- Keep the closest height even on a miss for in-game diagnostics.
 function M.probe(g,m,pause)
     local hit={delta=math.huge,options={}}
     local x,y=m.x,m.y
-    for i=0,g.count-1 do
+    for i in candidates(g,x,y,0) do
         if x>=g.xmin[i] and x<=g.xmax[i] and y>=g.ymin[i] and y<=g.ymax[i] then
             local h=height(g,i,x,y)
             if h then
@@ -120,7 +186,7 @@ local function boundary(g,m,pause,goal)
     local limit=goal and .55 or .70
     local best=limit*limit
     local id,x,y,z
-    for i=0,g.count-1 do
+    for i in candidates(g,m.x,m.y,limit) do
         if m.x>=g.xmin[i]-limit and m.x<=g.xmax[i]+limit and
            m.y>=g.ymin[i]-limit and m.y<=g.ymax[i]+limit then
             local n=byte(g.data,g.offset[i])

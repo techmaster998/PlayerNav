@@ -1,8 +1,22 @@
 -- PNC1: independently compressed bounded blocks, preserving original PNAV bytes.
--- RFC 1951 raw DEFLATE decoder; Lua 5.1 arithmetic only (no DLL/bit library).
+-- RFC 1951 raw DEFLATE decoder. Optional LuaJIT FFI buffers avoid the
+-- per-match string/table churn; stock Lua 5.1 keeps the portable decoder.
 local M={}
 local byte,sub,rep,concat=string.byte,string.sub,string.rep,table.concat
 local floor,min=math.floor,math.min
+local ok,ffi=pcall(require,'ffi')
+if not ok or not ffi or type(ffi.new)~='function' then ffi=nil end
+-- Copy matches with non-overlapping chunks even when distance < length.
+local function buffer_match(out,total,n,d)
+    local first=min(d,n)
+    ffi.copy(out+total,out+total-d,first)
+    local done=first
+    while done<n do
+        local count=min(done,n-done)
+        ffi.copy(out+total+done,out+total,count)
+        done=done+count
+    end
+end
 local pow,chars={},{}
 for i=0,24 do pow[i]=2^i end
 for i=0,255 do chars[i]=string.char(i) end
@@ -13,12 +27,17 @@ local function u32(s,i)
 end
 local function adler(s)
     local a,b,i,n=1,0,1,#s
-    while i+3<=n do
-        local w,x,y,z=byte(s,i,i+3)
-        b=(b+4*a+4*w+3*x+2*y+z)%65521
-        a=(a+w+x+y+z)%65521;i=i+4
+    -- Reduce modulo once per <= 4096 bytes, not twice per four.
+    while i<=n do
+        local last=min(n,i+4095)
+        while i+3<=last do
+            local w,x,y,z=byte(s,i,i+3)
+            b=b+4*a+4*w+3*x+2*y+z
+            a=a+w+x+y+z;i=i+4
+        end
+        while i<=last do a=a+byte(s,i);b=b+a;i=i+1 end
+        a=a%65521;b=b%65521
     end
-    while i<=n do a=(a+byte(s,i))%65521;b=(b+a)%65521;i=i+1 end
     return b*65536+a
 end
 local function tree(lengths,n)
@@ -72,11 +91,14 @@ local function inflate(s,expected,pause)
         buf=floor(buf/pow[n]);bits=bits-n;return floor(v/16)
     end
     local pieces,ends,literals={}, {}, {}
+    local out=ffi and ffi.new("uint8_t[?]",expected)
     local total,work=0,0
     local function append(x)
         if #x==0 then return end
-        total=total+#x;check(total<=expected)
-        pieces[#pieces+1]=x;ends[#ends+1]=total
+        check(total+#x<=expected)
+        if out then ffi.copy(out+total,x,#x) end
+        total=total+#x
+        if not out then pieces[#pieces+1]=x;ends[#ends+1]=total end
     end
     local function flush()
         if #literals>0 then append(concat(literals));literals={} end
@@ -135,17 +157,25 @@ local function inflate(s,expected,pause)
             while true do
                 local v=sym(lit)
                 if v<256 then
-                    literals[#literals+1]=chars[v];check(total+#literals<=expected)
-                    if #literals>=256 then flush() end
+                    if out then
+                        check(total<expected);out[total]=v;total=total+1
+                    else
+                        literals[#literals+1]=chars[v];check(total+#literals<=expected)
+                        if #literals>=256 then flush() end
+                    end
                 elseif v==256 then flush();break
                 else
                     check(v<=285);flush()
                     local k=v-256
                     local n=lb[k]+read(le[k]);local d=sym(dist)+1;check(d<=30)
                     d=db[d]+read(de[d]);check(d<=total and total+n<=expected)
-                    local x=copy(total-d+1,min(n,d))
-                    if n>d then x=sub(rep(x,math.ceil(n/d)),1,n) end
-                    append(x)
+                    if out then
+                        buffer_match(out,total,n,d);total=total+n
+                    else
+                        local x=copy(total-d+1,min(n,d))
+                        if n>d then x=sub(rep(x,math.ceil(n/d)),1,n) end
+                        append(x)
+                    end
                 end
                 work=work+1
                 if work%512==0 then pause() end
@@ -154,10 +184,38 @@ local function inflate(s,expected,pause)
         pause()
     until final
     check(total==expected and i-floor(bits/8)==#s+1)
-    return concat(pieces)
+    return out and ffi.string(out,total) or concat(pieces)
 end
 -- Raw LZ4 block: fast profile. Match copies reference already decoded
 -- pieces and are bounded to a single 64KiB block.
+local function lz4_buffer(s,expected,pause)
+    local source=ffi.cast('const uint8_t*',s)
+    local out=ffi.new('uint8_t[?]',expected)
+    local p,total,work=0,0,0
+    local size=#s
+    local function length(n)
+        if n==15 then
+            local b
+            repeat check(p<size);b=source[p];p=p+1;n=n+b;check(n<=expected) until b~=255
+        end
+        return n
+    end
+    while p<size do
+        local token=source[p];p=p+1
+        local n=length(floor(token/16))
+        check(p+n<=size and total+n<=expected)
+        ffi.copy(out+total,source+p,n);p=p+n;total=total+n
+        if p==size then break end
+        check(p+2<=size)
+        local d=source[p]+source[p+1]*256;p=p+2
+        check(d>0 and d<=total)
+        n=length(token%16)+4;check(total+n<=expected)
+        buffer_match(out,total,n,d);total=total+n
+        work=work+1;if work%256==0 then pause() end
+    end
+    check(total==expected)
+    return ffi.string(out,expected)
+end
 local function lz4(s,expected,pause)
     local p,total,work=1,0,0
     local chunks,ends,buckets={},{},{}
@@ -229,7 +287,7 @@ function M.decode(s,pause)
         check(raw==min(65536,total-n) and stored>0 and stored<=raw and p+stored-1<=#s)
         local block=sub(s,p,p+stored-1)
         if stored<raw then
-            if fast then block=lz4(block,raw,pause) else block=inflate(block,raw,pause) end
+            if fast then block=(ffi and lz4_buffer or lz4)(block,raw,pause) else block=inflate(block,raw,pause) end
         else check(not fast) end
         check(adler(block)==hash)
         chunks[#chunks+1]=block;p=p+stored;n=n+raw;pause()
@@ -238,12 +296,43 @@ function M.decode(s,pause)
     local data=concat(chunks);check(sub(data,1,4)=='PNAV')
     return data
 end
+-- Exact encoded bytes key a small session cache; changed files or
+-- cancelled/failed decompression cannot return an old payload.
+local cache,serial={},0
+local LIMIT=24*1024*1024
+function M.clear_cache() cache={};serial=0 end
 function M.read(path,pause)
     local f=io.open(path,'rb');if not f then return nil end
-    -- At most 64MB raw plus 12 bytes per minimum one-byte block is NOT
-    -- accepted: the encoder uses fixed 64KiB blocks and a bounded envelope.
-    local s=f:read(64020001);f:close()
+    local size=f.seek and f:seek('end')
+    if size then
+        if size<10 or size>64020000 then f:close();check(false) end
+        f:seek('set',0)
+    end
+    local s=f:read(size or 64020001);f:close()
     check(s and #s<=64020000)
-    return M.decode(s,pause)
+    if sub(s,1,4)=='PNAV' then return M.decode(s,pause) end
+    serial=serial+1
+    local old=cache[path]
+    if old and old.encoded==s then old.age=serial;return old.raw end
+    cache[path]=nil
+    local raw=M.decode(s,pause)
+    local bytes=#s+#raw
+    if bytes<=LIMIT then
+        local used,n=0,0
+        for _,e in pairs(cache) do used=used+e.bytes;n=n+1 end
+        while used+bytes>LIMIT or n>=5 do
+            local oldest,age
+            for k,e in pairs(cache) do if not age or e.age<age then oldest,age=k,e.age end end
+            if not oldest then break end
+            used=used-cache[oldest].bytes;cache[oldest]=nil;n=n-1
+        end
+        cache[path]={encoded=s,raw=raw,bytes=bytes,age=serial}
+    end
+    return raw
+end
+function M.compressed(path)
+    local f=io.open(path,'rb');if not f then return false end
+    local magic=f:read(4);f:close()
+    return magic=='PNC1'
 end
 return M
