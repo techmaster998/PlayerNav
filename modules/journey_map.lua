@@ -228,8 +228,8 @@ function M.atlas(view,mode,name,pause,provider)
     local legs=view.legs
     local n=#legs
     if n==0 then return end
-    local localMode=mode=='local'
-    local gameMode=mode=='game-atlas' and provider
+    local localMode=mode=='local' or mode=='game-local'
+    local gameMode=(mode=='game-atlas' or mode=='game-local') and provider
     local count=localMode and 1 or n
     local cols=count==1 and 1 or count<=6 and 2 or count<=15 and 3 or min(6,max(4,ceil(count/6)))
     local rows=ceil(count/cols)
@@ -334,12 +334,12 @@ function M.atlas(view,mode,name,pause,provider)
 end
 function M.open(dir,ensure,provider)
     local generation=0
-    return function(view,mode,name,pause)
+    return function(view,mode,name,pause,slot,pathOverride)
         if not ensure(dir) then return end
         local map,data=M.atlas(view,mode,name,pause,provider)
         if not map then return end
         generation=generation+1
-        local path=dir..('journey-atlas-%d.bmp'):format((generation-1)%4+1)
+        local path=pathOverride or (dir..('journey-atlas-%d.bmp'):format(slot or (generation-1)%4+1))
         local f=io.open(path,'wb');if not f then return end
         local ok=f:write(data);local closed=f:close()
         if not ok or not closed then return end

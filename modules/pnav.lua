@@ -308,6 +308,10 @@ end
 -- Reconstruct a stored corridor from the current mesh, not from the
 -- serialized waypoint coordinates. A mismatched arrival, missing link,
 -- or changed payload returns nil and the caller runs normal live A*.
+function M.route_hash(g,pause)
+    if not g.routeFingerprint then g.routeFingerprint=gateRoutes.fingerprint(g.data,pause) end
+    return g.routeFingerprint
+end
 function M.cached_plan(g,start,goal,target,cached,pause,avoid)
     local stored=cached and cached.route
     if not stored or #stored==0 or stored[#stored].poly~=start or stored[1].poly~=goal then return end
@@ -424,10 +428,10 @@ function M.neighbor(g,a,b,m) return M.near_portal(g,a,b,m,1.5) end
 -- The lookahead is capped at 6 portals/12 yalms and avoids edge endpoints.
 local function smooth_line(g,m,route,k,p,geometryOnly)
     local n=#route
-    if k>=n or n-k>6 then return end
+    if k>=n or n-k>10 then return end
     local dx,dy=p.x-m.x,p.y-m.y
     local dist=sqrt(dx*dx+dy*dy)
-    if dist<.15 or dist>12 then return end
+    if dist<.15 or dist>18 then return end
     local times={}
     local last=0
     for h=n,k+1,-1 do
@@ -466,7 +470,7 @@ function M.smooth(g,m,route,previous)
     -- choosing a different waypoint at each movement sample.
     if previous and previous.point and previous.index and previous.start>=n then
         local k=previous.index
-        if k<n and n-k<=6 and route[k].poly==previous.to then
+        if k<n and n-k<=10 and route[k].poly==previous.to then
             local z=smooth_line(g,m,route,k,previous.point)
             if z then
                 local p=previous.point
@@ -475,7 +479,7 @@ function M.smooth(g,m,route,previous)
         end
     end
     local checked=0
-    for k=math.max(1,n-6),n-1 do
+    for k=math.max(1,n-10),n-1 do
         local entry=route[k+1]
         local id=route[k].poly
         local ux,uy=g.cx[id]-entry.x,g.cy[id]-entry.y
@@ -483,12 +487,24 @@ function M.smooth(g,m,route,previous)
         local p={x=entry.x+ux*scale,y=entry.y+uy*scale}
         -- Aim straight at the final destination where genuinely visible,
         -- then try the interior point near the entry portal if it is not.
-        if k==1 and (route[1].x-m.x)^2+(route[1].y-m.y)^2<=12^2 and
+        if k==1 and (route[1].x-m.x)^2+(route[1].y-m.y)^2<=18^2 and
            smooth_line(g,m,route,k,route[1],true) then
             checked=checked+1
             local z=smooth_line(g,m,route,k,route[1])
             if z then return {x=route[1].x,y=route[1].y,z=z,poly=route[n].poly},k end
         end
+        -- Aim farther through the target polygon towards its exit, rather
+        -- than steering back towards the midpoint of every entry portal.
+        if k>1 then
+            local q=route[k]
+            local ahead={x=entry.x+(q.x-entry.x)*.75,y=entry.y+(q.y-entry.y)*.75}
+            if smooth_line(g,m,route,k,ahead,true) then
+                checked=checked+1
+                local z=smooth_line(g,m,route,k,ahead)
+                if z then return {x=ahead.x,y=ahead.y,z=z,poly=route[n].poly},k end
+            end
+        end
+        if checked>=2 then break end
         if smooth_line(g,m,route,k,p,true) then
             checked=checked+1
             local z=smooth_line(g,m,route,k,p)

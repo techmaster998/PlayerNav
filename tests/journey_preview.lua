@@ -37,6 +37,12 @@ assert(worker.get().revision==s.mapRevision)
 local oldLoads,oldRenders=loads,renders
 tick('atlas',true,100)
 assert(loads==oldLoads and renders==oldRenders,'Unchanged map must not redraw')
+tick('local',true,100)
+local l=assert(worker.get('local'));local a=assert(worker.get('atlas'))
+assert(l.slot~=a.slot)
+oldRenders=renders
+tick(nil,true,100);tick('atlas',true,100);tick('local',true,100);tick('atlas',true,100)
+assert(renders==oldRenders and worker.get('atlas')==a and worker.get('local')==l,'Map view switches must reuse both renders')
 view.enter(2,now)
 worker.cancel();assert(worker.get().id==s.id)
 tick('atlas',false,100);assert(renders==oldRenders,'Do not render while live loading')

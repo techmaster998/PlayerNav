@@ -60,6 +60,27 @@ function M.project(points,get,pause)
 end
 function M.open(root,live,zone)
     local projections
+    -- Keep the most recently used imported base tiles (24 * 108 KiB).
+    -- Never retain full zone collision meshes or a copy of every game map.
+    local images,serial={},0
+    local function image(z,id)
+        serial=serial+1
+        local key=z..':'..id
+        local e=images[key]
+        if e then e.age=serial;return e.pixels end
+        local f=io.open(root..('%d_%d.bgr'):format(z,id),'rb')
+        if not f then return end
+        local data=f:read(192*192*3+6);f:close()
+        if not data or #data~=192*192*3+5 or data:sub(1,5)~='PNAT1' then return end
+        local n,oldest,age=0,nil,nil
+        for k,v in pairs(images) do
+            n=n+1;if not age or v.age<age then oldest,age=k,v.age end
+        end
+        if n>=24 then images[oldest]=nil end
+        local pixels=data:sub(6)
+        images[key]={pixels=pixels,age=serial}
+        return pixels
+    end
     return function(leg,current,pause)
         local tile=leg.map
         if not tile or not tile.points then return end
@@ -74,15 +95,15 @@ function M.open(root,live,zone)
             else tile.liveAtlas=nil;return end
         elseif tile.liveAtlas then
             id,points=tile.liveAtlas.id,tile.liveAtlas.points
+        elseif tile.offlineAtlas then
+            id,points=tile.offlineAtlas.id,tile.offlineAtlas.points
         else
             id,points=M.project(tile.points,function(p)return M.offline(projections[leg.zone],p)end,pause)
+            if id then tile.offlineAtlas={id=id,points=points} end
         end
         if not id then return end
-        local f=io.open(root..('%d_%d.bgr'):format(leg.zone,id),'rb')
-        if not f then return end
-        local data=f:read(192*192*3+6);f:close()
-        if not data or #data~=192*192*3+5 or data:sub(1,5)~='PNAT1' then return end
-        return {id=id,points=points,pixels=data:sub(6),size=192}
+        local pixels=image(leg.zone,id)
+        if pixels then return {id=id,points=points,pixels=pixels,size=192} end
     end
 end
 return M

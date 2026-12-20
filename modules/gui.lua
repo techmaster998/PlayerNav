@@ -12,7 +12,9 @@ return function(api,clock,path)
     local press,nextTick,signature=nil,0,nil
     local modal,notice,captured=nil,nil,{}
     local mapOpen,mapMode,mapFocus=false,'atlas',false
+    local historyOpen,historyPage,confirmClear=false,1,false
     local mapData,mapBounds,mapRows,mapTexture,mapMarker,mapBackdrop,mapShadow,mapAsset
+    local texturePool,activeTexture={},nil
     local mapRequestMode,assetVisible,assetFailed,lastMapLayout=nil,false,false,nil
     local drawMap
     local textureAvailable=rectangles and prim.set_texture
@@ -146,7 +148,9 @@ return function(api,clock,path)
         end
     end
     local function resetMapTextures()
-        for _,p in pairs({mapTexture,mapMarker,mapBackdrop,mapShadow,mapAsset}) do pcall(prim.delete,p.id) end
+        for _,pair in pairs(texturePool) do pcall(prim.delete,pair.texture.id);pcall(prim.delete,pair.asset.id) end
+        texturePool={};activeTexture=nil
+        for _,p in pairs({mapMarker,mapBackdrop,mapShadow}) do pcall(prim.delete,p.id) end
         mapTexture,mapMarker,mapBackdrop,mapShadow,mapAsset=nil,nil,nil,nil,nil
         mapVisible,markerVisible,assetVisible=false,false,false
     end
@@ -158,18 +162,31 @@ return function(api,clock,path)
         end
         local map,view=mapData.atlas,mapData.view
         if not map or not map.path then map_visibility(false,false);return end
-        if not mapTexture then
-            local function create(id,a,r,g,b)
+        local function create(id,a,r,g,b)
                 prim.create(id);prim.set_visibility(id,false);prim.set_color(id,a,r,g,b)
                 return {id=id}
             end
+        if not mapBackdrop then
             mapBackdrop=create('PlayerNav_gui_atlas_backdrop',255,15,24,36)
-            mapAsset=create('PlayerNav_gui_ffxidb_asset',255,255,255,255)
-            if prim.set_fit_to_texture then prim.set_fit_to_texture(mapAsset.id,false) end
-            mapTexture=create('PlayerNav_gui_route_map',255,255,255,255)
-            if prim.set_fit_to_texture then prim.set_fit_to_texture(mapTexture.id,false) end
-            mapShadow=create('PlayerNav_gui_route_shadow',255,12,21,31)
-            mapMarker=create('PlayerNav_gui_route_marker',255,255,255,255)
+        end
+        local key=map.slot or 1
+        if activeTexture~=key then
+            map_visibility(false,false)
+            local pair=texturePool[key]
+            if not pair then
+                local suffix=key==1 and '' or '_'..key
+                pair={asset=create('PlayerNav_gui_ffxidb_asset'..suffix,255,255,255,255),
+                      texture=create('PlayerNav_gui_route_map'..suffix,255,255,255,255)}
+                if prim.set_fit_to_texture then prim.set_fit_to_texture(pair.asset.id,false);prim.set_fit_to_texture(pair.texture.id,false) end
+                texturePool[key]=pair
+                -- Marker primitives must stay above newly created textures.
+                for _,p in pairs({mapShadow,mapMarker}) do pcall(prim.delete,p.id) end
+                mapShadow=create('PlayerNav_gui_route_shadow',255,12,21,31)
+                mapMarker=create('PlayerNav_gui_route_marker',255,255,255,255)
+                markerVisible=false
+            end
+            mapTexture,mapAsset=pair.texture,pair.asset
+            activeTexture=key
         end
         if map.asset and mapAsset.path~=map.asset then
             local ok,result=pcall(prim.set_texture,mapAsset.id,map.asset)
@@ -326,6 +343,12 @@ return function(api,clock,path)
         -- become a shell command or a new Windower command string.
         return function() api.command(cmd,arg) end
     end
+    local function preview(arg)
+        return function()
+            api.command('route',arg)
+            tab='Journey';mapOpen=true;mapMode='atlas';mapFocus=true;scrollOffset=1;historyOpen=false
+        end
+    end
     local function button(label,n,id,action,enabled,style)
         return item(label,n,enabled and (style or 'action') or 'muted',enabled and id or nil,enabled and action or nil)
     end
@@ -429,7 +452,7 @@ return function(api,clock,path)
                 line('Selected: '..chosen.name,'title')
                 line(('Zone %d | %s | Map %s'):format(chosen.zone,api.zoneName(chosen.zone),tostring(chosen.mapid or '?')))
                 line(('X %.2f   Y %.2f   Z %.2f'):format(chosen.x,chosen.y,chosen.z))
-                cells(button(' Preview route ',22,'preview:'..selected,run('route',chosen.name),not state.busy),
+                cells(button(' Preview route ',22,'preview:'..selected,preview(chosen.name),not state.busy),
                     button(' Visit mark ',22,'visit:'..selected,run('visit',chosen.name),not state.busy,'good'))
                 cells(button(' Rename ',22,'rename:'..selected,function()startEdit('rename',chosen)end,not state.busy),
                     button(' Delete ',22,'delete:'..selected,function()startEdit('delete',chosen)end,not state.busy,'stop'))
@@ -440,7 +463,7 @@ return function(api,clock,path)
         if state.mark then
             line('Session mark: '..api.zoneName(state.mark.zone),'title')
             line(('X %.2f   Y %.2f   Z %.2f'):format(state.mark.x,state.mark.y,state.mark.z))
-            cells(button(' Preview return ',22,'session-preview',run('route'),not state.busy),
+            cells(button(' Preview return ',22,'session-preview',preview(),not state.busy),
                 button(' Return ',22,'session-return',run('return'),not state.busy,'good'))
         end
         if state.busy then line('Navigation active. Stop before changes.','muted') end
@@ -481,7 +504,31 @@ return function(api,clock,path)
             line(state.busy and 'Navigation active' or 'Idle','title')
             line(state.status or (view and (view.preview and 'Route preview (no movement)' or 'Last journey') or 'No journey running.'))
             if state.stage then line('Stage: '..state.stage,'muted') end
+            if api.history then
+                local entries,keep=api.history()
+                line(('[ %s saved routes (%d) ]'):format(historyOpen and 'Hide' or 'Show',#entries),'action','history-toggle',
+                    function()historyOpen=not historyOpen;historyPage=1;scrollOffset=1 end)
+                if historyOpen then
+                    local pages=math.max(1,math.ceil(#entries/5));historyPage=math.min(historyPage,pages)
+                    for i=(historyPage-1)*5+1,math.min(#entries,historyPage*5) do
+                        local e=entries[i]
+                        line(fit(e.name,27)..' '..(e.distance and ('%.0fy'):format(e.distance) or '?'),
+                            state.busy and 'muted' or 'action',not state.busy and 'history:'..e.id or nil,
+                            not state.busy and function()
+                                api.command('history','open',e.id);historyOpen=false;mapOpen=true;mapMode='atlas';mapFocus=true
+                            end or nil)
+                    end
+                    cells(button(' < Previous ',15,'history-prev',function()historyPage=historyPage-1 end,historyPage>1),
+                          item((' %d / %d '):format(historyPage,pages),13,'muted'),
+                          button(' Next > ',15,'history-next',function()historyPage=historyPage+1 end,historyPage<pages))
+                    if #entries==0 then line('No saved previews.','muted') end
+                end
+            end
             if view then
+                if view.historyReview and not view.active then
+                    line('Saved preview | review only','muted')
+                    line('[ Return to latest journey ]','action','history-close',function()api.command('history','close')end)
+                elseif view.preview and not view.active and not view.previewReady then line(view.reason or 'Preview cancelled','muted') end
                 local function duration(sec)
                     if not sec then return '?' end
                     sec=math.max(0,math.floor(sec+.5))
@@ -502,6 +549,10 @@ return function(api,clock,path)
                 end
                 local progress=view.progress and (' | %d%%'):format(math.min(view.success and 100 or 99,math.floor(view.progress*100+.5))) or ''
                 line('Walked '..yards(view.travelled)..' | Left '..yards(view.remaining)..progress)
+                if view.previewReady and not state.busy then
+                    cells(button(' Begin journey ',23,'preview-begin',run('begin'),true,'good'),
+                          button(' Cancel preview ',23,'preview-cancel',run('cancel'),true))
+                end
                 if textureAvailable and api.journeyMap then
                     local toggleOffset=math.max(1,#groups-(rowsAvailable>=5 and 2 or 1))
                     line(mapOpen and '[ Hide route map ]' or '[ Show route map ]','action','journey-map',
@@ -513,11 +564,12 @@ return function(api,clock,path)
                         mapRequestMode=mapMode
                         local enabled=api.ffxidbEnabled and api.ffxidbEnabled()
                         if enabled and mapMode=='atlas' then mapRequestMode='game-atlas' end
-                        if enabled and api.ffxidbPosition and view.legs[view.index] and (mapMode=='atlas' or not assetFailed) then
+                        if enabled and mapMode=='local' and view.historyReview then mapRequestMode='game-local' end
+                        if enabled and view.player and api.ffxidbPosition and view.legs[view.index] and (mapMode=='atlas' or not assetFailed) then
                             realPoint=api.ffxidbPosition(view.legs[view.index].zone,view.player)
                             if mapMode=='local' and realPoint then mapRequestMode='ffxidb:'..realPoint.map end
                         end
-                        local atlas=api.journeyMap()
+                        local atlas=api.journeyMap(mapRequestMode)
                         if atlas and atlas.id==view.id and atlas.mode==mapRequestMode and atlas.path then
                             local layout=atlas.mode..':'..atlas.width..':'..atlas.height
                             if mapFocus or lastMapLayout~=layout then scrollOffset=toggleOffset;mapFocus=false;lastMapLayout=layout end
@@ -570,6 +622,16 @@ return function(api,clock,path)
                 cells(button(' Enable game maps ',23,'ffxidb-on',function()assetFailed=false;api.command('ffxidb','on')end,not enabled),
                       button(' Disable game maps ',23,'ffxidb-off',function()assetFailed=false;api.command('ffxidb','off');resetMapTextures() end,enabled))
                 line('Import Game maps in Manager; mesh fallback.','muted')
+            end
+            if api.history then
+                local entries,keep=api.history()
+                line(('Saved routes: %d | Keep last %d'):format(#entries,keep),'title')
+                cells(button(' Keep fewer (-5) ',22,'history-less',function()api.command('history','keep',tostring(math.max(0,keep-5))) end,not state.busy and keep>0),
+                      button(' Keep more (+5) ',22,'history-more',function()api.command('history','keep',tostring(math.min(100,keep+5))) end,not state.busy and keep<100))
+                if confirmClear then
+                    cells(button(' Confirm clear ',22,'history-confirm',function()confirmClear=false;api.command('history','clear','confirm')end,not state.busy,'stop'),
+                          button(' Cancel ',22,'history-cancel',function()confirmClear=false end,true))
+                else line('[ Clear all saved routes ]',state.busy and 'muted' or 'action',not state.busy and 'history-clear' or nil,not state.busy and function()confirmClear=true end or nil) end
             end
             line('Journey recording','title')
             line(state.logging and 'Logging is enabled.' or 'Logging is disabled.')

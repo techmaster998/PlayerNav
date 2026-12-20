@@ -39,3 +39,31 @@ No direct cyclic imports between modules. Each module should expose `init(contex
 - Do not equate quiet output with suppressed diagnostics: errors remain diagnosable.
 - Avoid silently invoking AutoAttack when it is not available or when an API contract has not been verified.
 - Favor small, reviewable patches and preserve a working baseline at each step.
+
+## Journey preview and route history (0.8.9-test.2)
+
+- **Marks > Preview route** opens Journey and computes the selected itinerary,
+  including any missing intermediate corridors and the destination. It does not
+  move the player. Choose **Begin journey** to start, or **Cancel preview**.
+  Chat: `//pn route <mark or zone>`, `//pn begin`, `//pn cancel`.
+- Begin requires the same departure zone and approximately the same position
+  (0.75 horizontal / 0.45 vertical yalms). The cached corridor is verified
+  against the live mesh and expected endpoints; live movement and recovery
+  remain authoritative. A shifted position or changed mesh may require a new
+  preview or live replanning. No Manager rebuild is needed for this release.
+- **Journey > Show saved routes** opens earlier previews for display only.
+  Archives store route tiles, points, and estimates in `data/route-history/`.
+  Previously rendered whole-journey atlas images and archive local views are
+  stored alongside the preview. Render modes that have never been viewed are
+  generated on first use from the saved route, without rerunning A*.
+- **Settings > Saved routes** keeps the most recent 20 previews by default.
+  Set retention to 0–100 using `//pn history keep N`; 0 disables saving.
+  `//pn history` lists IDs; `//pn history open ID` reviews one;
+  `//pn history clear confirm` deletes the saved previews and their images.
+  Imported game maps, baked meshes and Manager's gate-route data are untouched.
+- Display work keeps up to eight current rendered modes/textures and 24
+  imported base tiles in memory; changing tabs does not reload unchanged
+  views. A changed route revision or zone legitimately updates the map.
+- Live steering attempts up to ten reciprocal portals / 18 yalms, maintaining
+  sampled surface heights and portal clearance. The follower and recovery
+  checks remain in force; shortcuts are never accepted solely by XY distance.

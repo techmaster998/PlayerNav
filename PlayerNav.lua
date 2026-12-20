@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.9-test.1'
+_addon.version = '0.8.9-test.2'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -21,6 +21,8 @@ local journey=assert(loadfile(windower.addon_path..'modules/journey_log.lua'))()
     windower.addon_path..'diagnostics/',clock,windower.addon_path..'data/',ensure_diagnostics)
 local function say(t) journey.event('CHAT',t); windower.add_to_chat(207,'[PN] '..t) end
 local journeyView=assert(loadfile(windower.addon_path..'modules/journey_view.lua'))()(clock)
+local previewState={history=assert(loadfile(windower.addon_path..'modules/route_history.lua'))().open(
+    windower.addon_path..'data/route-history/',ensure_diagnostics)}
 local journeyMap=assert(loadfile(windower.addon_path..'modules/journey_map.lua'))()
 local ffxidbMaps=assert(loadfile(windower.addon_path..'modules/ffxidb_maps.lua'))()
 local ffxidbPreference=ffxidbMaps.preference(windower.addon_path..'data/ffxidb-map.txt')
@@ -53,7 +55,13 @@ local function finish(t)
     if S and S.map and S.phase=='search' and not S.map.direct and zone()==S.zone then
         checkpoint={name=S.name,zone=S.zone,goal=S.map.goal,from=S.map.from,visited=S.map.visited,plan=S.map.plan}
     end
-    stopmove(); journeyView.finish(t or 'Task ended'); S=nil; if t then say(t) end; journey.finish(t or 'Task ended') end
+    stopmove(); journeyView.finish(t or 'Task ended'); S=nil; if t then say(t) end; journey.finish(t or 'Task ended')
+    if previewState.pending and t and t:find('preview only',1,true) then
+        say('Preview ready. Use Journey > Begin journey or //pn begin.')
+    else
+        previewState.pending=nil;journeyView.cancel_preview()
+    end
+end
 local function aa(t) windower.send_command('lua c autoattack '..t) end
 -- Read-only status duration tracking, using the same clock as AutoAttack.
 local protection_end = {}
@@ -1185,8 +1193,8 @@ local follower=assert(loadfile(windower.addon_path..'modules/route_follow.lua'))
 local function has_mesh(z) return cache.file(z)~=nil end
 -- Retain a compact current-leg tile. If the optional display fails,
 -- leave route following unchanged.
-local function preview_map(mesh,route,origin,pause)
-    if not (windower.prim and windower.prim.set_texture) then return end
+local function preview_map(mesh,route,origin,pause,force)
+    if not force and not (windower.prim and windower.prim.set_texture) then return end
     local task=coroutine.create(function() return journeyMap.tile(nav,mesh,route,origin,pause,true) end)
     while true do
         local ok,result=coroutine.resume(task)
@@ -1195,8 +1203,25 @@ local function preview_map(mesh,route,origin,pause)
         coroutine.yield()
     end
 end
+function previewState.future(zoneId,originPoint,targetPoint,pause,load)
+    if not originPoint or not targetPoint then return end
+    local mesh=load(zoneId,pause)
+    if not mesh then return end
+    local a,b=nav.start(mesh,originPoint,pause),nav.goal(mesh,targetPoint,pause)
+    local first,last=nav.pair(mesh,a,b,pause)
+    if not first then return end
+    local r=nav.plan(mesh,first,last,b.approach or targetPoint,pause)
+    if not r then return end
+    local total,prev=0,originPoint
+    for i=#r,1,-1 do
+        local v=r[i];total=total+distance(v.x,v.y,prev.x,prev.y);prev=v
+        if i%64==0 then pause() end
+    end
+    return {route=r,origin=originPoint,distance=total,hash=nav.route_hash(mesh,pause),live=true}
+end
 local function begin_mesh(z,m,dest,mode,tracking,carry)
     local origin={x=m.x,y=m.y,z=m.z}
+    if not carry then previewState.pending=nil end
     local job={tracking=tracking,dest=dest,zone=z,phase='pnav',name='PNAV '..mode,start=clock()}
     job.stage='loading';job.stageStart=job.start
     S=job
@@ -1250,6 +1275,27 @@ local function begin_mesh(z,m,dest,mode,tracking,carry)
             dest=edge.a;job.dest=dest
             say(('Catalog exit %d -> %d | approach %.1f %.1f | line %.1f %.1f'):format(z,edge.to,dest.x,dest.y,edge.b.x,edge.b.y))
         end
+        if mode=='route' and job.trip then
+            local trip=job.trip
+            local arrival=trip[1].arrival
+            local nextEdge=trip[2]
+            local target=nextEdge and nextEdge.a or trip.dest
+            local stored=nextEdge and nextEdge.cached
+            if not nextEdge then stored=trip.finalCached end
+            if target and arrival and (not stored or not stored.origin or
+                distance(stored.origin.x,stored.origin.y,arrival.x,arrival.y)>.01 or stored.origin.z~=arrival.z) then
+                local function loadFuture(id,p)
+                    local path=cache.file(id)
+                    return path and nav.load(path,p)
+                end
+                local z2=trip[1].to
+                local revised=previewState.future(z2,arrival,target,pause,loadFuture)
+                if not revised then return 'Preview incomplete: corrected arrival path unavailable.' end
+                revised.map=preview_map(nil,revised.route,revised.origin,pause,true)
+                if nextEdge then nextEdge.cached=revised else trip.finalCached=revised end
+            end
+            journeyView.itinerary(trip)
+        end
         local b=nav.goal(mesh,dest,pause)
         local first,goal=nav.pair(mesh,a,b,pause)
         if not first or mode=='route' then
@@ -1283,10 +1329,30 @@ local function begin_mesh(z,m,dest,mode,tracking,carry)
             prev=v
         end
         journey.route(z,route,total,clock()-job.start,pause)
-        local map=preview_map(mesh,route,origin,pause)
+        local map
+        if reused and stored.map and stored.origin and
+            distance(origin.x,origin.y,stored.origin.x,stored.origin.y)<=.25 and math.abs(origin.z-stored.origin.z)<=.25 then
+            map=stored.map
+        else map=preview_map(mesh,route,origin,pause,mode=='route') end
         journeyView.plan(z,route,total,origin,job.trip and job.trip[1],map)
         local info=('PNAV %s | %d crossings | %.1f horizontal yalms'):format(reused and 'cached' or 'A*',#route-1,total)
-        if mode=='route' then return info..' | preview only.' end
+        if mode=='route' then
+            local v=journeyView.snapshot()
+            for _,leg in ipairs(v.legs) do
+                if leg.source=='direct' then
+                    return 'Preview incomplete: route or arrival changed; please retry.'
+                end
+            end
+            local _,keep=previewState.history.list()
+            if keep>0 then
+                local id=previewState.history.save(v,pause)
+                if id then journeyView.archive(id) else say('Preview ready, but could not save route history.') end
+            end
+            local saved={route=route,origin=origin,hash=nav.route_hash(mesh,pause),distance=total,live=true,map=map}
+            if job.trip then job.trip[1].cached=saved end
+            previewState.pending={zone=z,origin=origin,dest=job.trip and job.trip.dest or dest,trip=job.trip,cached=saved}
+            return info..' | preview only.'
+        end
         job.entry=a.entry
         job.route=route
         job.routeTimeout=math.max(120,math.ceil(total/4+60))
@@ -1705,6 +1771,7 @@ local function go_zone(z,m,goal,dest,preview)
     if z==goal then return say('Already in zone '..z..'.') end
     if not has_mesh(z) then return say('Missing PNAV for current zone '..z..'.') end
     if not has_mesh(goal) then return say('Missing PNAV for destination zone '..goal..'.') end
+    previewState.pending=nil
     local origin={x=m.x,y=m.y,z=m.z}
     local job={world=true,preview=preview,origin=origin,zone=z,phase='pnav',
         name='World route',stage='checking world route',start=clock()}
@@ -1735,16 +1802,32 @@ local function go_zone(z,m,goal,dest,preview)
         local planner=worldPlanner(exits,nav,has_mesh,load,notice,pause,function(id) return cache.file(id) end)
         local trip,detail=planner.plan(z,goal,origin,dest)
         if not trip then return detail end
+        -- A requested preview must finish all legs before offering Begin.
+        -- Only fill gaps in the Manager's static cache; hold one extra mesh
+        -- at a time and use the same floor/component checks as live travel.
+        if preview then
+            job.stage='preparing journey preview';job.stageStart=clock()
+            for i=2,#trip do
+                local e=trip[i]
+                if not e.cached then e.cached=previewState.future(e.from,trip[i-1].arrival,e.a,pause,load) end
+                if not e.cached then return 'Preview incomplete: no verified path through zone '..e.from..'.' end
+                pause()
+            end
+            if dest and not trip.finalCached then
+                trip.finalCached=previewState.future(goal,trip[#trip].arrival,dest,pause,load)
+                if not trip.finalCached then return 'Preview incomplete: destination path unavailable.' end
+            end
+        end
         -- Every Manager-certified intermediate route is immediately available
         -- for analytics and map rendering, without loading another mesh.
         for _,e in ipairs(trip) do
             if e.cached then
-                e.cached.map=preview_map(nil,e.cached.route,e.cached.origin,pause)
+                e.cached.map=preview_map(nil,e.cached.route,e.cached.origin,pause,preview)
             end
             pause()
         end
         if trip.finalCached then
-            trip.finalCached.map=preview_map(nil,trip.finalCached.route,trip.finalCached.origin,pause)
+            trip.finalCached.map=preview_map(nil,trip.finalCached.route,trip.finalCached.origin,pause,preview)
         end
         journeyView.itinerary(trip)
         job.tripReady,job.routeName=trip,detail
@@ -1824,6 +1907,45 @@ local function command(cmd,name,y,alt,extra,...)
     if cmd=='log' then return say(journey.command(name)) end
     if S and (S.phase=='pnav' or S.trip or S.phase=='learn' or S.returnMark) and cmd~='status' and cmd~='stop' and cmd~='pos' then
         return say('PNAV active. Use //pn stop first.')
+    end
+    if cmd=='begin' then
+        if S then return say('Stop the current task first.') end
+        local pending=previewState.pending
+        if not pending then return say('No ready preview. Use Preview route first.') end
+        local m,z=position(),zone()
+        if not m or z~=pending.zone then return say('Preview origin changed. Preview again from this zone.') end
+        if distance(m.x,m.y,pending.origin.x,pending.origin.y)>.75 or math.abs(m.z-pending.origin.z)>.45 then
+            return say('You moved since preview. Preview again from your current position.')
+        end
+        if not journeyView.resume() then return say('Open a new preview before beginning.') end
+        previewState.pending=nil
+        if pending.trip then return next_leg(pending.trip,m) end
+        begin_mesh(z,m,pending.dest,'return',nil,true);S.cachedPlan=pending.cached
+        return
+    elseif cmd=='cancel' then
+        previewState.pending=nil;journeyView.cancel_preview();journeyView.review(nil)
+        return say('Preview cancelled.')
+    elseif cmd=='history' then
+        local h=previewState.history
+        if name=='clear' then
+            if y~='confirm' then return say('Use //pn history clear confirm to delete all saved previews.') end
+            if h.clear() then journeyView.review(nil);journeyView.archive(nil);previewState.cacheReset=true;return say('Saved routes cleared.') end
+            return say('Could not clear route cache.')
+        elseif name=='keep' then
+            if h.retain(y) then return say('Route history retention: '..y) end
+            return say('Use //pn history keep 0-100.')
+        elseif name=='open' then
+            local v=h.load(y)
+            if not v then return say('Saved preview not available.') end
+            previewState.pending=nil;journeyView.cancel_preview();journeyView.review(v)
+            return say('Saved preview — review only. Preview again to travel.')
+        elseif name=='close' then journeyView.review(nil);return
+        else
+            local entries,keep=h.list()
+            say(('Saved previews: %d / %d'):format(#entries,keep))
+            for i,e in ipairs(entries) do say(e.id..' | '..e.name) end
+            return
+        end
     end
     local namedQuery=table.concat({name,y,alt,extra,...},' ')
     if cmd=='marks' then
@@ -1949,7 +2071,7 @@ local function command(cmd,name,y,alt,extra,...)
     elseif cmd=='status' then say(S and (S.name..': '..S.phase..' (zone '..tostring(S.zone or '?')..')') or ('Idle. Saved player: '..(last_player or 'none')))
         waypoint('status')
         if cache.status() then say(cache.status()) end
-    else say('//pn gui | marks | mark <name> | visit <name> | npc [name] | snapshot | mesh | maps | mark | route [zone] | travel <zone> | learn | return [travel|aa] | retrace | goto X Y Z | find <name> | search [free|fresh|quiet|legacy] | follow <name> | farm [name] | handoff [name] | stop | status | pos | ffxidb [on|off|status] | quiet [on|off|status|debug]') end
+    else say('//pn gui | begin | cancel | history | marks | mark <name> | visit <name> | npc [name] | snapshot | mesh | maps | mark | route [zone] | travel <zone> | learn | return [travel|aa] | retrace | goto X Y Z | find <name> | search [free|fresh|quiet|legacy] | follow <name> | farm [name] | handoff [name] | stop | status | pos | ffxidb [on|off|status] | quiet [on|off|status|debug]') end
 end
 local function zoneName(id)
     local entry=id and res.zones and res.zones[id]
@@ -1963,15 +2085,25 @@ local function render_journey_map()
         end,zone)
     local normal=journeyMap.open(dir,ensure_diagnostics,provider)
     local real=ffxidbMaps.open(windower,dir,ensure_diagnostics,zone)
-    return function(view,mode,name,pause)
+    return function(view,mode,name,pause,slot)
         if mode:match('^ffxidb:') then
-            local image,why=real(view,mode,pause)
+            local image,why=real(view,mode,pause,slot)
             if image then return image end
-            local map=normal(view,'local',name,pause)
+            local map=normal(view,'local',name,pause,slot)
             if map then map.mode=mode;map.fallback=why end
             return map
         end
-        return normal(view,mode,name,pause)
+        if view.historyId then
+            local h=previewState.history
+            local saved=h.image(view.historyId,mode)
+            if saved then saved.id=view.id;saved.revision=view.mapRevision;saved.mode=mode;return saved end
+            local path=h.imageTarget(view.historyId,mode)
+            if path then
+                local map=normal(view,mode,name,pause,slot,path)
+                if map then h.saveImage(view.historyId,mode,map);return map end
+            end
+        end
+        return normal(view,mode,name,pause,slot)
     end
 end
 local journeyPreview=assert(loadfile(windower.addon_path..'modules/journey_preview.lua'))()(
@@ -1990,7 +2122,7 @@ do
         return factory({
             version=_addon.version,command=command,marks=destinations.list,getMark=destinations.get,
             edit=edit_destination,zoneName=zoneName,journey=function() return journeyView.snapshot(S,position()) end,
-            journeyMap=journeyPreview.get,
+            journeyMap=journeyPreview.get,history=previewState.history.list,
             ffxidbEnabled=ffxidbPreference.enabled,
             ffxidbPosition=function(z,p)
                 if ffxidbPreference.enabled() and zone()==z then
@@ -2030,6 +2162,7 @@ windower.register_event('prerender',function()
     end
     -- Make optional previews only when requested. Give movement and live
     -- planning priority; drop an unloaded mesh before a live replan starts.
+    if previewState.cacheReset then journeyPreview.clear();previewState.cacheReset=nil end
     local mode=gui and gui.mapRequest()
     local allow=not S or (S.phase=='pnav' and not S.task)
     local ok,err=pcall(journeyPreview.tick,mode,allow,clock())
@@ -2257,6 +2390,7 @@ windower.register_event('prerender',function()
     windower.ffxi.run(dx,dy); running=true
 end)
 windower.register_event('zone change',function(newZone)
+    previewState.pending=nil;journeyView.cancel_preview()
     journeyPreview.cancel()
     if gui then pcall(gui.cancelEditor) end
     cache.reset()

@@ -121,15 +121,19 @@ click('Next >');check('Destination 07');check('Test Mark With Spaces')
 click('Test Mark With Spaces');check('Selected: Test Mark With Spaces');check('Zone 231')
 click('Preview route');tick(12)
 assert(not move and table.concat(chat,'\n'):find('preview only',1,true))
-click('Visit mark');tick(12);assert(move)
-click('Journey');check('Navigation active');check('Stop navigation')
+m.x=-15
+cmd('begin');assert(not move and table.concat(chat,'\n'):find('You moved since preview',1,true))
+m.x=-16
+-- Use the same explicit Begin button/handler; the ready preview never moves on its own.
+cmd('begin');tick(12);assert(move)
+check('Stop navigation')
 -- The real movement coroutine, view model, optional worker and GUI work
 -- together: map generation cannot stop movement or reload every frame.
-click('Show route map');tick(10)
+tick(10)
 local image=assert(rects.PlayerNav_gui_route_map)
-assert(image.shown and image.w>300 and move and textureLoads==1)
+assert(image.shown and image.w>300 and move and textureLoads>=1)
 check('Stop navigation')
-tick(5);assert(textureLoads==1 and move)
+local stableLoads=textureLoads;tick(5);assert(textureLoads==stableLoads and move)
 click('Hide route map');assert(not image.shown and move)
 -- Reset the synthetic stationary journey's stall timer before the original tests.
 click('Stop navigation');click('Marks');click('Visit mark');tick(12);click('Journey');assert(move)

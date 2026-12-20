@@ -3,6 +3,7 @@
 return function(clock)
     local M={}
     local trip,serial,revision=nil,0,0
+    local review
     local function changed() revision=revision+1 end
     local DEFAULT_SPEED=4.5
     local DEFAULT_TRANSITION=15 -- loading/settling estimate, refined in-session
@@ -23,6 +24,7 @@ return function(clock)
             nextZone=edge and edge.to or nil,edge=edge,distance=d,source='direct',travelled=0,stationary=0}
     end
     function M.begin(z,m,dest,preview)
+        review=nil
         local now=clock()
         local target=dest or {}
         serial=serial+1;changed()
@@ -174,11 +176,31 @@ return function(clock)
         trip.previewReady=trip.preview and type(reason)=='string' and reason:find('preview only',1,true)~=nil
         trip.previous=nil;changed()
     end
-    function M.identity() if trip then return trip.id,revision end end
+    function M.identity()
+        if review then return review.id,revision end
+        if trip then return trip.id,revision end
+    end
+    function M.resume()
+        if not trip or not trip.previewReady or review then return false end
+        trip.previewReady=false;trip.preview=false;trip.active=true;trip.ended=nil
+        trip.started=clock();trip.legStarted=trip.started;trip.reason=nil;trip.historyId=nil;changed()
+        return true
+    end
+    function M.cancel_preview()
+        if trip and trip.previewReady then trip.previewReady=false;trip.reason='Preview cancelled';changed() end
+    end
+    function M.archive(id) if trip then trip.historyId=id end end
+    function M.review(snapshot)
+        if not snapshot then review=nil;changed();return end
+        serial=serial+1;changed()
+        snapshot.id=serial;snapshot.mapRevision=revision;snapshot.active=false
+        snapshot.preview=true;snapshot.previewReady=false;snapshot.player=nil;snapshot.historyReview=true
+        review=snapshot
+    end
     -- The display worker may calculate a future leg independently. The
     -- token is the exact leg object, so stale/cancelled work cannot publish.
     function M.preview_request()
-        if not trip or not (trip.active or trip.previewReady) then return end
+        if review or not trip or not (trip.active or trip.previewReady) then return end
         for i=trip.index+1,#trip.legs do
             local leg=trip.legs[i]
             if leg.source=='direct' and not leg.previewFailed and leg.origin and leg.goal and
@@ -188,7 +210,7 @@ return function(clock)
         end
     end
     function M.preview_valid(req)
-        return trip and trip.id==req.id and (trip.active or trip.previewReady) and
+        return not review and trip and trip.id==req.id and (trip.active or trip.previewReady) and
             req.index>trip.index and trip.legs[req.index]==req.token and req.token.source=='direct' and not req.token.previewFailed
     end
     function M.preview_publish(req,result)
@@ -200,6 +222,7 @@ return function(clock)
         changed();return true
     end
     function M.snapshot(j,m)
+        if review then review.mapRevision=revision;return review end
         if not trip then return end
         local now=trip.ended or clock()
         if not trip.active then j=nil;m=nil end
@@ -208,7 +231,7 @@ return function(clock)
         local speed=trip.movementSeconds>=3 and trip.movementDistance/trip.movementSeconds or DEFAULT_SPEED
         speed=math.max(.5,math.min(20,speed))
         local state={id=trip.id,mapRevision=revision,active=trip.active,preview=trip.preview,success=trip.success,reason=trip.reason,
-            destination=trip.destination,elapsed=math.max(0,now-trip.started),travelled=trip.travelled,
+            previewReady=trip.previewReady,historyId=trip.historyId,destination=trip.destination,elapsed=math.max(0,now-trip.started),travelled=trip.travelled,
             stationary=trip.stationary,speed=speed,measured=trip.movementSeconds>=3,
             detours=trip.detours,catchups=trip.catchups,recoveries=trip.recoveries,
             index=trip.index,legs={},remaining=0,eta=0,rough=false,unknown=false,complete=0}

@@ -242,7 +242,7 @@ function M.preference(path)
 end
 function M.open(w,dir,ensure,zone)
     local generation=0
-    return function(view,mode,pause)
+    return function(view,mode,pause,slot)
         local mapId=tonumber(mode:match('^ffxidb:(%d+)$'))
         local leg=view.legs[view.index]
         if not mapId or not leg or not leg.map or not leg.map.points or zone()~=leg.zone then
@@ -254,7 +254,7 @@ function M.open(w,dir,ensure,zone)
         if not png or zone()~=leg.zone then return nil,'No route on this map floor.' end
         if not ensure(dir) then return nil,'Cannot create PlayerNav cache.' end
         generation=generation+1
-        local path=dir..('ffxidb-route-%d.png'):format((generation-1)%4+1)
+        local path=dir..('ffxidb-route-%d.png'):format(slot or (generation-1)%4+1)
         local f=io.open(path,'wb')
         if not f then return nil,'Cannot save route overlay.' end
         local ok=f:write(png);local closed=f:close()

@@ -24,3 +24,6 @@ PreviewCache/
 
 # Locally generated static gate paths
 /data/gate-routes/
+
+# Saved route previews and rendered maps
+/data/route-history/

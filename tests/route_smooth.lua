@@ -7,19 +7,22 @@ local function u16(n)return string.char(n%256,math.floor(n/256))end
 local f={[-2]=string.char(0,0,0,192),[0]=string.char(0,0,0,0),
     [2]=string.char(0,0,0,64),[4]=string.char(0,0,128,64),
     [6]=string.char(0,0,192,64),[8]=string.char(0,0,0,65),
-    [10]=string.char(0,0,32,65),[12]=string.char(0,0,64,65)}
-local bytes='PNAV'..u16(1)..u16(14)..u16(6)
-for i=0,6 do
+    [10]=string.char(0,0,32,65),[12]=string.char(0,0,64,65),[14]=string.char(0,0,96,65),[16]=string.char(0,0,128,65),[18]=string.char(0,0,144,65)}
+local function fixture(count)
+local bytes='PNAV'..u16(1)..u16((count+1)*2)..u16(count)
+for i=0,count do
     local low=i%2==0 and -2 or 0
     bytes=bytes..f[2*i]..f[low]..f[0]..f[2*i]..f[low+4]..f[0]
 end
-for i=0,5 do
+for i=0,count-1 do
     bytes=bytes..string.char(4)..u16(2*i)..u16(2*i+2)..u16(2*i+3)..u16(2*i+1)..
-        u16(65535)..u16(i<5 and i+1 or 65535)..u16(65535)..u16(i>0 and i-1 or 65535)
+        u16(65535)..u16(i<count-1 and i+1 or 65535)..u16(65535)..u16(i>0 and i-1 or 65535)
 end
 local path=os.tmpname()
 local file=assert(io.open(path,'wb'));file:write(bytes);file:close()
-local g=assert(nav.load(path,no));os.remove(path)
+local g=assert(nav.load(path,no));os.remove(path);return g
+end
+local g=fixture(6)
 local origin={x=.5,y=1,z=0}
 local goal={x=11.5,y=1,z=0}
 local r=assert(nav.plan(g,0,5,goal,no))
@@ -51,3 +54,11 @@ local hit=nav.probe(g,m,no)
 assert(follow.rejoin(job,nav,g,m,hit))
 assert(not follow.rejoin(job,nav,g,m,hit),'Repeated rejoining must be bounded')
 print('Five-portal straight steering, stable target, verified cursor and adjacent rejoining OK')
+
+local long=fixture(9)
+local far={x=17.5,y=1,z=0}
+local longJob={route=assert(nav.plan(long,0,8,far,no))}
+local aim=follow.target(longJob,nav,long,origin)
+assert(aim.x==far.x and aim.y==far.y and longJob.lookahead.index==1,'Eight portal direct route should be safely recognized')
+assert(not nav.smooth(long,{x=.5,y=1,z=4},longJob.route,longJob.lookahead))
+print('Extended verified lookahead rejects wrong floor and cuts eight portal zigzag')
