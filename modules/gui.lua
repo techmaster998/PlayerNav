@@ -499,8 +499,13 @@ return function(api,clock,path)
             line('[ Status in chat ]','action','status',run('status'))
         elseif tab=='Journey' then
             local view=api.journey and api.journey()
-            line('[ Stop navigation ]',state.busy and 'stop' or 'muted',state.busy and 'stop' or nil,
-                state.busy and run('stop') or nil)
+            if view and view.previewReady and not state.busy then
+                cells(button(' Begin journey ',23,'preview-begin',run('begin'),true,'good'),
+                      button(' Cancel preview ',23,'preview-cancel',run('cancel'),true))
+            else
+                line('[ Stop navigation ]',state.busy and 'stop' or 'muted',state.busy and 'stop' or nil,
+                    state.busy and run('stop') or nil)
+            end
             line(state.busy and 'Navigation active' or 'Idle','title')
             line(state.status or (view and (view.preview and 'Route preview (no movement)' or 'Last journey') or 'No journey running.'))
             if state.stage then line('Stage: '..state.stage,'muted') end
@@ -549,10 +554,6 @@ return function(api,clock,path)
                 end
                 local progress=view.progress and (' | %d%%'):format(math.min(view.success and 100 or 99,math.floor(view.progress*100+.5))) or ''
                 line('Walked '..yards(view.travelled)..' | Left '..yards(view.remaining)..progress)
-                if view.previewReady and not state.busy then
-                    cells(button(' Begin journey ',23,'preview-begin',run('begin'),true,'good'),
-                          button(' Cancel preview ',23,'preview-cancel',run('cancel'),true))
-                end
                 if textureAvailable and api.journeyMap then
                     local toggleOffset=math.max(1,#groups-(rowsAvailable>=5 and 2 or 1))
                     line(mapOpen and '[ Hide route map ]' or '[ Show route map ]','action','journey-map',
@@ -576,6 +577,7 @@ return function(api,clock,path)
                             local legend=mapMode=='atlas' and 'White: you | Cyan: current | Green: done' or 'Cyan: route | White: you | Gold: goal'
                             if atlas.asset then line((atlas.assetSource=='game' and 'Imported game map' or 'FFXIDB override')..' | Map '..atlas.mapId,'title')
                             elseif atlas.mode=='game-atlas' then line(('Game maps: %d/%d | mesh fallback'):format(atlas.gameCount or 0,#view.legs),'title')
+                            elseif atlas.mode=='game-local' then line((atlas.gameCount or 0)>0 and 'Saved zone map' or 'Game map unavailable; mesh view.','muted')
                             elseif atlas.fallback then line(atlas.fallback..' Mesh view.','muted')
                             elseif mapMode=='local' and enabled then line(assetFailed and 'FFXIDB texture failed; mesh view.' or 'No live map coordinates; mesh view.','muted') end
                             line(legend,'muted')

@@ -125,7 +125,7 @@ m.x=-15
 cmd('begin');assert(not move and table.concat(chat,'\n'):find('You moved since preview',1,true))
 m.x=-16
 -- Use the same explicit Begin button/handler; the ready preview never moves on its own.
-cmd('begin');tick(12);assert(move)
+click('Begin journey');tick(12);assert(move)
 check('Stop navigation')
 -- The real movement coroutine, view model, optional worker and GUI work
 -- together: map generation cannot stop movement or reload every frame.

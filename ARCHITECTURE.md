@@ -40,7 +40,7 @@ No direct cyclic imports between modules. Each module should expose `init(contex
 - Avoid silently invoking AutoAttack when it is not available or when an API contract has not been verified.
 - Favor small, reviewable patches and preserve a working baseline at each step.
 
-## Journey preview and route history (0.8.9-test.2)
+## Journey preview and route history (0.8.9-test.3)
 
 - **Marks > Preview route** opens Journey and computes the selected itinerary,
   including any missing intermediate corridors and the destination. It does not
