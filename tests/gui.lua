@@ -2,7 +2,7 @@
 -- are mocked; existing navigation modules and command handlers are real.
 local all,events,now,chat={}, {},0,{}
 local rects={}
-local visibilityChanges=0
+local visibilityChanges,textureLoads=0,0
 local function on(k,f)
     local list=events[k] or {};list[#list+1]=f;events[k]=list
 end
@@ -60,13 +60,35 @@ windower.prim={
     set_position=function(id,x,y) rects[id].x=x;rects[id].y=y end,
     set_size=function(id,w,h) rects[id].w=w;rects[id].h=h end,
     set_color=function(id,...) rects[id].color={...} end,
+    set_texture=function(id,path)textureLoads=textureLoads+1;rects[id].texture=path end,
 }
 local open=io.open
 local saved={}
 for i=1,8 do saved[#saved+1]=('S\tDestination %02d\t231\t16\t0\t0\t1'):format(i) end
 saved[#saved+1]='S\tTest Mark With Spaces\t231\t16\t0\t0\t1'
 local positionFile='24\t150\n'
-local actual=assert(arg[1])
+-- Self-contained U-shaped corridor; optional external fixture still works.
+local actual=arg[1]
+local generated=not actual
+if generated then
+    actual=os.tmpname()
+    local function u16(n)return string.char(n%256,math.floor(n/256))end
+    local f={[-20]=string.char(0,0,160,193),[-12]=string.char(0,0,64,193),
+        [-4]=string.char(0,0,128,192),[0]=string.char(0,0,0,0),
+        [4]=string.char(0,0,128,64),[12]=string.char(0,0,64,65),[20]=string.char(0,0,160,65)}
+    local bytes='PNAV'..u16(1)..u16(12)..u16(5)
+    for _,y in ipairs({-4,4,12}) do for _,x in ipairs({-20,-12,12,20}) do bytes=bytes..f[x]..f[y]..f[0] end end
+    local function poly(vertices,adj)
+        local s=string.char(#vertices)
+        for _,v in ipairs(vertices) do s=s..u16(v) end
+        for _,v in ipairs(adj) do s=s..u16(v) end
+        return s
+    end
+    local N=65535
+    bytes=bytes..poly({0,1,5,4},{N,N,1,N})..poly({4,5,9,8},{0,2,N,N})..
+        poly({5,6,10,9},{N,3,N,1})..poly({6,7,11,10},{4,N,N,2})..poly({2,3,7,6},{N,N,3,N})
+    local fixture=assert(open(actual,'wb'));fixture:write(bytes);fixture:close()
+end
 io.open=function(path,mode)
     if path=='./data/destinations.tsv' and mode=='r' then
         return {lines=function()
@@ -80,6 +102,9 @@ io.open=function(path,mode)
         return {write=function(_,v)trace[#trace+1]=v;return true end,flush=function()end,close=function()return true end}
     end
     if path=='./data/231.pnav' then return open(actual,mode) end
+    if mode=='wb' and path:match('cache/journey%-atlas%-%d+%.bmp$') then
+        return {write=function(_,v) assert(v:sub(1,2)=='BM');return true end,close=function()return true end}
+    end
     if path=='./data/gui-position.tsv' and mode=='r' and positionFile then
         return {read=function()return positionFile:gsub('\n$','')end,close=function()end}
     end
@@ -98,6 +123,16 @@ click('Preview route');tick(12)
 assert(not move and table.concat(chat,'\n'):find('preview only',1,true))
 click('Visit mark');tick(12);assert(move)
 click('Journey');check('Navigation active');check('Stop navigation')
+-- The real movement coroutine, view model, optional worker and GUI work
+-- together: map generation cannot stop movement or reload every frame.
+click('Show route map');tick(10)
+local image=assert(rects.PlayerNav_gui_route_map)
+assert(image.shown and image.w>300 and move and textureLoads==1)
+check('Stop navigation')
+tick(5);assert(textureLoads==1 and move)
+click('Hide route map');assert(not image.shown and move)
+-- Reset the synthetic stationary journey's stall timer before the original tests.
+click('Stop navigation');click('Marks');click('Visit mark');tick(12);click('Journey');assert(move)
 -- Scaling while a journey is active must leave movement intact.
 click(' +');assert(move and find('Minimize').fontSize==20)
 cmd('gui','size','22');assert(move and find('Minimize').fontSize==22)
@@ -268,4 +303,5 @@ reopened.destroy()
 for _,w in ipairs(all) do assert(w.destroyed and not w.shown) end
 assert(next(rects)==nil,'Primitive leak')
 io.open=open
+if generated then os.remove(actual) end
 print('GUI tabs, mark editing, route/visit, exact route-exit trace, font scaling, responsive scrolling, persistence, keyboard focus, drag and unload OK')

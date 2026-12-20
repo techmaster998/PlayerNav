@@ -1,19 +1,89 @@
--- Original, low-resolution route schematic from the user's baked mesh.
--- One BMP texture per plan; no external map images or native libraries.
+-- Original schematic tiles and journey atlas. Every zone has its own local
+-- coordinate system: the atlas connects cards in travel order, not geography.
+-- Tile pixels are compact strings, so completed legs retain no mesh objects.
 local M={}
-local W,H=160,80
+local W,H=224,128
+local floor,ceil,min,max=math.floor,math.ceil,math.min,math.max
+local rgb={
+    [0]={15,24,36}, [1]={42,65,80}, [2]={101,216,255}, [3]={123,232,172},
+    [4]={255,189,91}, [5]={22,35,50}, [6]={30,48,65}, [7]={69,98,117},
+    [8]={226,239,248}, [9]={145,169,186}, [10]={50,92,83},
+    [11]={113,193,175}, [12]={169,179,191}, [13]={245,198,112},
+    [14]={28,63,83}, [15]={29,40,52}, [16]={50,77,92},
+}
+local bgr,packed={},{}
+for k,c in pairs(rgb) do
+    packed[k]=string.char(k);bgr[packed[k]]=string.char(c[3],c[2],c[1])
+end
 local function pack(n,count)
     local s={}
-    for i=1,count do s[i]=string.char(n%256);n=math.floor(n/256) end
+    for i=1,count do s[i]=string.char(n%256);n=floor(n/256) end
     return table.concat(s)
 end
-local colors={
-    [0]=string.char(43,29,19), -- BGR background
-    [1]=string.char(73,57,40), -- mesh
-    [2]=string.char(255,209,103), -- route
-    [3]=string.char(156,225,111), -- start
-    [4]=string.char(85,181,255), -- destination
-}
+local function canvas(w,h,pause)
+    local pixels={}
+    local C={}
+    function C.set(x,y,c)
+        x,y=floor(x+.5),floor(y+.5)
+        if x>=0 and x<w and y>=0 and y<h then pixels[y*w+x]=c end
+    end
+    function C.rect(x,y,ww,hh,c)
+        for yy=max(0,floor(y)),min(h-1,floor(y+hh-1)) do
+            for xx=max(0,floor(x)),min(w-1,floor(x+ww-1)) do pixels[yy*w+xx]=c end
+            if yy%16==0 then pause() end
+        end
+    end
+    function C.line(ax,ay,bx,by,c,r,dash)
+        local n=max(1,ceil(max(math.abs(bx-ax),math.abs(by-ay))))
+        for i=0,n do
+            if not dash or floor(i/5)%2==0 then
+                local x,y=ax+(bx-ax)*i/n,ay+(by-ay)*i/n
+                for dy=-r,r do for dx=-r,r do C.set(x+dx,y+dy,c) end end
+            end
+        end
+    end
+    function C.dot(x,y,r,c)
+        for dy=-r,r do for dx=-r,r do
+            if dx*dx+dy*dy<=r*r then C.set(x+dx,y+dy,c) end
+        end end
+    end
+    function C.bytes()
+        local rows={}
+        for y=0,h-1 do
+            local row={}
+            for x=0,w-1 do row[x+1]=packed[pixels[y*w+x] or 0] end
+            rows[y+1]=table.concat(row)
+            if y%8==0 then pause() end
+        end
+        return table.concat(rows)
+    end
+    function C.blit(tile,x,y,ww,hh,recolor)
+        for dy=0,hh-1 do
+            local src=floor(dy*tile.height/hh)*tile.width
+            local dst=(y+dy)*w+x
+            for dx=0,ww-1 do
+                local c=tile.pixels:byte(src+floor(dx*tile.width/ww)+1)
+                pixels[dst+dx]=recolor and recolor[c] or c
+            end
+            if dy%8==0 then pause() end
+        end
+    end
+    return C
+end
+local function bmp(map,pause)
+    local w,h=map.width,map.height
+    local stride=ceil(w*3/4)*4
+    local size=stride*h
+    local header='BM'..pack(size+54,4)..pack(0,4)..pack(54,4)..pack(40,4)..
+        pack(w,4)..pack(h,4)..pack(1,2)..pack(24,2)..pack(0,4)..pack(size,4)..string.rep('\0',16)
+    local rows={header}
+    for y=h-1,0,-1 do
+        local row=map.pixels:sub(y*w+1,(y+1)*w):gsub('.',bgr)
+        rows[#rows+1]=row..string.rep('\0',stride-w*3)
+        if y%8==0 then pause() end
+    end
+    return table.concat(rows)
+end
 function M.project(map,p)
     if not p or not p.x or not p.y then return end
     local x=(p.x-map.minX)/(map.maxX-map.minX)
@@ -21,93 +91,202 @@ function M.project(map,p)
     if x<0 or x>1 or y<0 or y>1 then return end
     return x,y
 end
-function M.build(nav,mesh,route,origin,pause)
+function M.tile(nav,mesh,route,origin,pause)
     if not origin or not route or #route==0 then return end
     local minX,maxX,minY,maxY=origin.x,origin.x,origin.y,origin.y
     for _,p in ipairs(route) do
-        minX,maxX=math.min(minX,p.x),math.max(maxX,p.x)
-        minY,maxY=math.min(minY,p.y),math.max(maxY,p.y)
+        minX,maxX=min(minX,p.x),max(maxX,p.x);minY,maxY=min(minY,p.y),max(maxY,p.y)
     end
-    local scale=math.min((W-12)/math.max(1,maxX-minX),(H-12)/math.max(1,maxY-minY),4)
-    local cx,cy=(minX+maxX)*.5,(minY+maxY)*.5
+    local scale=min((W-24)/max(1,maxX-minX),(H-24)/max(1,maxY-minY),6)
+    local cx,cy=(minX+maxX)/2,(minY+maxY)/2
     local map={width=W,height=H,minX=cx-W/(2*scale),maxX=cx+W/(2*scale),
         minY=cy-H/(2*scale),maxY=cy+H/(2*scale)}
-    local pixels={}
-    local function xy(p) return (p.x-map.minX)*scale,(map.maxY-p.y)*scale end
-    local function set(x,y,c)
-        if x>=0 and x<W and y>=0 and y<H then pixels[y*W+x]=c end
-    end
-    -- Scan-convert convex coarse polygons onto the tiny raster. The
-    -- projection is a schematic, not a game-map asset or a floor detector.
+    local C=canvas(W,H,pause)
+    for x=12,W-1,20 do C.line(x,0,x,H-1,5,0) end
+    for y=12,H-1,20 do C.line(0,y,W-1,y,5,0) end
+    local function xy(p)return (p.x-map.minX)*scale,(map.maxY-p.y)*scale end
     local function polygon(vertices)
-        local points={}
-        local top,bottom=math.huge,-math.huge
+        local points={};local top,bottom=math.huge,-math.huge
         for i,v in ipairs(vertices) do
-            local x,y=xy(v);points[i]={x=x,y=y}
-            top=math.min(top,y);bottom=math.max(bottom,y)
+            local x,y=xy(v);points[i]={x=x,y=y};top=min(top,y);bottom=max(bottom,y)
         end
-        local low,high=math.max(0,math.floor(top)),math.min(H-1,math.floor(bottom))
-        for y=low,high do
-            local left,right=math.huge,-math.huge
-            local py=y+.5
+        for y=max(0,floor(top)),min(H-1,floor(bottom)) do
+            local left,right=math.huge,-math.huge;local py=y+.5
             for i,a in ipairs(points) do
                 local b=points[i%#points+1]
                 if (a.y<=py and b.y>py) or (b.y<=py and a.y>py) then
                     local x=a.x+(b.x-a.x)*(py-a.y)/(b.y-a.y)
-                    left=math.min(left,x);right=math.max(right,x)
+                    left,right=min(left,x),max(right,x)
                 end
             end
             if left<=right then
-                for x=math.max(0,math.floor(left)),math.min(W-1,math.floor(right)) do set(x,y,1) end
+                for x=max(0,floor(left)),min(W-1,floor(right)) do C.set(x,y,1) end
             end
         end
     end
-    nav.map_polygons(mesh,map,route,polygon,pause)
-    local function line(a,b)
-        local ax,ay=xy(a);local bx,by=xy(b)
-        local n=math.max(1,math.ceil(math.max(math.abs(bx-ax),math.abs(by-ay))))
-        for i=0,n do
-            local x=math.floor(ax+(bx-ax)*i/n+.5)
-            local y=math.floor(ay+(by-ay)*i/n+.5)
-            set(x,y,2);set(x+1,y,2);set(x,y+1,2)
+    if nav and mesh then nav.map_polygons(mesh,map,route,polygon,pause) end
+    -- A dark outline keeps the route readable over the mesh and grid.
+    for _,style in ipairs({{14,2},{2,1}}) do
+        local prev=origin
+        for i=#route,1,-1 do
+            local ax,ay=xy(prev);local bx,by=xy(route[i])
+            C.line(ax,ay,bx,by,style[1],style[2]);prev=route[i]
+            if i%32==0 then pause() end
         end
     end
-    local prev=origin
-    for i=#route,1,-1 do
-        line(prev,route[i]);prev=route[i]
-        if i%32==0 then pause() end
+    local x,y=xy(origin);C.dot(x,y,5,0);C.dot(x,y,3,3)
+    x,y=xy(route[1]);C.dot(x,y,5,0);C.dot(x,y,3,4)
+    map.pixels=C.bytes()
+    return map
+end
+function M.build(nav,mesh,route,origin,pause)
+    local tile=M.tile(nav,mesh,route,origin,pause)
+    if tile then return tile,bmp(tile,pause) end
+end
+
+-- Compact, crisp block font for numbered zone cards; full zone names remain
+-- in the accessible GUI route list. Each glyph is a 5x7 bitmap.
+local glyph={
+ A={'01110','10001','10001','11111','10001','10001','10001'},B={'11110','10001','10001','11110','10001','10001','11110'},
+ C={'01111','10000','10000','10000','10000','10000','01111'},D={'11110','10001','10001','10001','10001','10001','11110'},
+ E={'11111','10000','10000','11110','10000','10000','11111'},F={'11111','10000','10000','11110','10000','10000','10000'},
+ G={'01111','10000','10000','10111','10001','10001','01111'},H={'10001','10001','10001','11111','10001','10001','10001'},
+ I={'11111','00100','00100','00100','00100','00100','11111'},J={'00111','00010','00010','00010','10010','10010','01100'},
+ K={'10001','10010','10100','11000','10100','10010','10001'},L={'10000','10000','10000','10000','10000','10000','11111'},
+ M={'10001','11011','10101','10101','10001','10001','10001'},N={'10001','11001','10101','10011','10001','10001','10001'},
+ O={'01110','10001','10001','10001','10001','10001','01110'},P={'11110','10001','10001','11110','10000','10000','10000'},
+ Q={'01110','10001','10001','10001','10101','10010','01101'},R={'11110','10001','10001','11110','10100','10010','10001'},
+ S={'01111','10000','10000','01110','00001','00001','11110'},T={'11111','00100','00100','00100','00100','00100','00100'},
+ U={'10001','10001','10001','10001','10001','10001','01110'},V={'10001','10001','10001','10001','10001','01010','00100'},
+ W={'10001','10001','10001','10101','10101','11011','10001'},X={'10001','10001','01010','00100','01010','10001','10001'},
+ Y={'10001','10001','01010','00100','00100','00100','00100'},Z={'11111','00001','00010','00100','01000','10000','11111'},
+ ['0']={'01110','10001','10011','10101','11001','10001','01110'},['1']={'00100','01100','00100','00100','00100','00100','01110'},
+ ['2']={'01110','10001','00001','00010','00100','01000','11111'},['3']={'11110','00001','00001','01110','00001','00001','11110'},
+ ['4']={'00010','00110','01010','10010','11111','00010','00010'},['5']={'11111','10000','10000','11110','00001','00001','11110'},
+ ['6']={'01110','10000','10000','11110','10001','10001','01110'},['7']={'11111','00001','00010','00100','01000','01000','01000'},
+ ['8']={'01110','10001','10001','01110','10001','10001','01110'},['9']={'01110','10001','10001','01111','00001','00001','01110'},
+ ["'"]={'00100','00100','01000','00000','00000','00000','00000'},
+ ['-']={'00000','00000','00000','11111','00000','00000','00000'},
+ ['.']={'00000','00000','00000','00000','00000','00100','00100'},
+}
+local function label(C,x,y,s,scale,col,limit)
+    s=tostring(s):upper()
+    if #s>limit then s=s:sub(1,max(1,limit-2))..'..' end
+    for i=1,#s do
+        local g=glyph[s:sub(i,i)]
+        if g then
+            for row=1,7 do for k=1,5 do
+                if g[row]:sub(k,k)=='1' then
+                    for dy=0,scale-1 do for dx=0,scale-1 do
+                        C.set(x+(i-1)*6*scale+(k-1)*scale+dx,y+(row-1)*scale+dy,col)
+                    end end
+                end
+            end end
+        end
     end
-    local function dot(p,c)
-        local x,y=xy(p);x,y=math.floor(x+.5),math.floor(y+.5)
-        for dy=-2,2 do for dx=-2,2 do if dx*dx+dy*dy<=5 then set(x+dx,y+dy,c) end end end
+end
+local function short(name)
+    return tostring(name):gsub('Northern ','N. '):gsub('Southern ','S. '):gsub('Eastern ','E. '):gsub('Western ','W. '):gsub('The ','')
+end
+-- Serpentine cards keep consecutive zones adjacent even when coordinates
+-- differ, a route re-enters the same zone, or the route wraps onto a new row.
+function M.atlas(view,mode,name,pause)
+    local legs=view.legs
+    local n=#legs
+    if n==0 then return end
+    local localMode=mode=='local'
+    local count=localMode and 1 or n
+    local cols=count==1 and 1 or count<=6 and 2 or count<=15 and 3 or min(6,max(4,ceil(count/6)))
+    local rows=ceil(count/cols)
+    local width=512
+    local gap=12
+    local cardW=floor((width-gap*(cols+1))/cols)
+    local cardH=count==1 and 254 or max(74,min(172,floor(cardW*.72)))
+    local height=rows*(cardH+gap)+gap
+    local C=canvas(width,height,pause)
+    local map={width=width,height=height,id=view.id,revision=view.mapRevision,mode=mode,boxes={}}
+    local positions={}
+    for k=1,count do
+        local i=localMode and view.index or k
+        local row=floor((k-1)/cols);local col=(k-1)%cols
+        if row%2==1 then col=cols-1-col end
+        local x,y=gap+col*(cardW+gap),gap+row*(cardH+gap)
+        positions[k]={x=x,y=y,i=i}
     end
-    dot(origin,3);dot(route[1],4)
-    -- 24-bit BI_RGB BMP: width is a multiple of four, rows bottom-up.
-    local size=W*H*3
-    local header='BM'..pack(size+54,4)..pack(0,4)..pack(54,4)..pack(40,4)..
-        pack(W,4)..pack(H,4)..pack(1,2)..pack(24,2)..pack(0,4)..pack(size,4)..
-        pack(0,4)..pack(0,4)..pack(0,4)..pack(0,4)
-    local rows={header}
-    for y=H-1,0,-1 do
-        local row={}
-        for x=0,W-1 do row[#row+1]=colors[pixels[y*W+x] or 0] end
-        rows[#rows+1]=table.concat(row)
-        if y%16==0 then pause() end
+    for k=1,#positions-1 do
+        local a,b=positions[k],positions[k+1]
+        local color=legs[a.i].completed and 3 or a.i==view.index and 2 or 7
+        if a.y==b.y then
+            local y=a.y+floor(cardH/2);local dir=b.x>a.x and 1 or -1
+            local x=dir==1 and a.x+cardW or a.x-1
+            C.line(x,y,x+dir*(gap-1),y,color,1)
+            C.line(x+dir*(gap-6),y-3,x+dir*(gap-2),y,color,0)
+            C.line(x+dir*(gap-6),y+3,x+dir*(gap-2),y,color,0)
+        else
+            local x=a.x+floor(cardW/2);local y=a.y+cardH
+            C.line(x,y,x,y+gap-1,color,1)
+            C.line(x-3,y+gap-6,x,y+gap-2,color,0);C.line(x+3,y+gap-6,x,y+gap-2,color,0)
+        end
     end
-    return map,table.concat(rows)
+    for _,p in ipairs(positions) do
+        local i,x,y=p.i,p.x,p.y
+        local leg=legs[i]
+        local current=i==view.index and not leg.completed
+        local border=leg.completed and 11 or current and 2 or 7
+        C.rect(x,y,cardW,cardH,border);C.rect(x+2,y+2,cardW-4,cardH-4,15)
+        local scale=cardW>=190 and 2 or 1
+        local titleH=scale*7+8
+        local footH=scale*7+8
+        local tile=leg.map
+        local contentX,contentY=x+4,y+titleH+2
+        local contentW,contentH=cardW-8,cardH-titleH-footH-4
+        C.rect(x+2,y+2,cardW-4,titleH,current and 14 or leg.completed and 10 or 6)
+        label(C,x+7,y+5,('%02d %s'):format(i,short(name(leg.zone))),scale,8,floor((cardW-14)/(scale*6)))
+        if tile and tile.pixels then
+            local ratio=min(contentW/tile.width,contentH/tile.height)
+            local tw,th=max(1,floor(tile.width*ratio)),max(1,floor(tile.height*ratio))
+            local tx=contentX+floor((contentW-tw)/2);local ty=contentY+floor((contentH-th)/2)
+            local colors=leg.completed and {[2]=11,[3]=11,[4]=11,[14]=10} or
+                not current and {[2]=12,[3]=11,[4]=13,[14]=6} or nil
+            C.blit(tile,tx,ty,tw,th,colors)
+            map.boxes[i]={x=tx,y=ty,w=tw,h=th,minX=tile.minX,maxX=tile.maxX,minY=tile.minY,maxY=tile.maxY}
+        else
+            local cx,cy=contentX+contentW/2,contentY+contentH/2
+            if leg.source=='arrival' then
+                C.dot(cx,cy,8,10);C.dot(cx,cy,5,leg.completed and 3 or 4)
+            elseif leg.origin and leg.goal then
+                -- Approximate future route uses only known endpoints in
+                -- that zone. Never draw a fictitious winding corridor.
+                local dx,dy=leg.goal.x-leg.origin.x,leg.origin.y-leg.goal.y
+                local scale=min((contentW-20)/max(1,math.abs(dx)),(contentH-20)/max(1,math.abs(dy)))
+                local ax,ay,bx,by=cx-dx*scale/2,cy-dy*scale/2,cx+dx*scale/2,cy+dy*scale/2
+                C.line(ax,ay,bx,by,13,1,true)
+                C.dot(ax,ay,3,3);C.dot(bx,by,3,4)
+            else
+                C.dot(cx,cy,5,7)
+                label(C,cx-12,cy-4,'...',1,9,3)
+            end
+        end
+        local status=leg.completed and 'COMPLETE' or leg.source=='arrival' and 'ARRIVAL' or
+            current and leg.source=='mesh' and 'CURRENT LEG' or leg.source=='preview' and 'MESH PREVIEW' or
+            leg.previewFailed and (leg.origin and leg.goal and 'ESTIMATE ONLY' or 'PATH UNKNOWN') or 'AWAITING PATH'
+        label(C,x+7,y+cardH-footH+4,status,scale,leg.completed and 3 or current and 2 or 9,floor((cardW-14)/(scale*6)))
+        pause()
+    end
+    map.pixels=C.bytes()
+    local data=bmp(map,pause)
+    map.pixels=nil
+    return map,data
 end
 function M.open(dir,ensure)
     local generation=0
-    return function(nav,mesh,route,origin,pause)
+    return function(view,mode,name,pause)
         if not ensure(dir) then return end
-        local map,data=M.build(nav,mesh,route,origin,pause)
+        local map,data=M.atlas(view,mode,name,pause)
         if not map then return end
-        -- Bounded cache; changing names avoids stale texture reuse.
         generation=generation+1
-        local slot=(generation-1)%8+1
-        local path=dir..('journey-map-%d.bmp'):format(slot)
-        local f=io.open(path,'wb')
-        if not f then return end
+        local path=dir..('journey-atlas-%d.bmp'):format((generation-1)%4+1)
+        local f=io.open(path,'wb');if not f then return end
         local ok=f:write(data);local closed=f:close()
         if not ok or not closed then return end
         map.path=path;map.generation=generation

@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.8-test.1'
+_addon.version = '0.8.8-test.2'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -21,8 +21,7 @@ local journey=assert(loadfile(windower.addon_path..'modules/journey_log.lua'))()
     windower.addon_path..'diagnostics/',clock,windower.addon_path..'data/',ensure_diagnostics)
 local function say(t) journey.event('CHAT',t); windower.add_to_chat(207,'[PN] '..t) end
 local journeyView=assert(loadfile(windower.addon_path..'modules/journey_view.lua'))()(clock)
-local journeyMap=assert(loadfile(windower.addon_path..'modules/journey_map.lua'))().open(
-    windower.addon_path..'cache/',ensure_diagnostics)
+local journeyMap=assert(loadfile(windower.addon_path..'modules/journey_map.lua'))()
 local function sample_journey(now,j,m,v,d)
     journeyView.sample(now,j,m)
     journey.sample(now,j,m,v,d)
@@ -1182,11 +1181,11 @@ local cache=assert(loadfile(windower.addon_path..'modules/zone_mesh.lua'))()(nav
 local worldPlanner=assert(loadfile(windower.addon_path..'modules/world_route.lua'))()
 local follower=assert(loadfile(windower.addon_path..'modules/route_follow.lua'))()
 local function has_mesh(z) return cache.file(z)~=nil end
--- Optional texture generation is isolated from the navigation coroutine:
--- if a cache write or renderer capability fails, the route still runs.
+-- Retain a compact current-leg tile. If the optional display fails,
+-- leave route following unchanged.
 local function preview_map(mesh,route,origin,pause)
     if not (windower.prim and windower.prim.set_texture) then return end
-    local task=coroutine.create(function() return journeyMap(nav,mesh,route,origin,pause) end)
+    local task=coroutine.create(function() return journeyMap.tile(nav,mesh,route,origin,pause) end)
     while true do
         local ok,result=coroutine.resume(task)
         if not ok then journey.event('MAP_PREVIEW_FAILED',tostring(result));return end
@@ -1917,6 +1916,12 @@ local function zoneName(id)
     local entry=id and res.zones and res.zones[id]
     return entry and entry.en or (id and ('Zone '..id) or 'Unknown zone')
 end
+local journeyPreview=assert(loadfile(windower.addon_path..'modules/journey_preview.lua'))()(
+    journeyView,nav,journeyMap,function(z,pause)
+        local file=cache.file(z)
+        -- Display-only work never loads into the live current-zone cache.
+        return file and nav.load(file,pause)
+    end,clock,journeyMap.open(windower.addon_path..'cache/',ensure_diagnostics),zoneName,journey.event)
 local function guiFailed(err)
     if gui then pcall(gui.destroy);gui=nil end
     say('PlayerNav GUI unavailable: '..tostring(err))
@@ -1927,6 +1932,7 @@ do
         return factory({
             version=_addon.version,command=command,marks=destinations.list,getMark=destinations.get,
             edit=edit_destination,zoneName=zoneName,journey=function() return journeyView.snapshot(S,position()) end,
+            journeyMap=journeyPreview.get,
             state=function()
                 return {zone=zone(),busy=S~=nil,status=S and S.name or nil,
                     stage=S and (S.task and S.stage or S.phase) or nil,
@@ -1958,6 +1964,12 @@ windower.register_event('prerender',function()
         local ok,err=pcall(gui.tick)
         if not ok then guiFailed(err) end
     end
+    -- Make optional previews only when requested. Give movement and live
+    -- planning priority; drop an unloaded mesh before a live replan starts.
+    local mode=gui and gui.mapRequest()
+    local allow=not S or (S.phase=='pnav' and not S.task)
+    local ok,err=pcall(journeyPreview.tick,mode,allow,clock())
+    if not ok then journeyPreview.clear();journey.event('MAP_PREVIEW_FAILED',tostring(err)) end
 end)
 windower.register_event('prerender',function()
     quiet.tick()
@@ -2181,6 +2193,7 @@ windower.register_event('prerender',function()
     windower.ffxi.run(dx,dy); running=true
 end)
 windower.register_event('zone change',function(newZone)
+    journeyPreview.cancel()
     if gui then pcall(gui.cancelEditor) end
     cache.reset()
     if mark then mark.gap=true;mark.points={} end
@@ -2199,10 +2212,12 @@ windower.register_event('zone change',function(newZone)
     elseif S.phase~='travel' and S.phase~='query' then finish('Zone changed; stopped.') end
 end)
 windower.register_event('logout',function()
+    journeyPreview.clear()
     if gui then pcall(gui.cancelEditor) end
     cache.reset(); mark=nil; protection_end={}; finish()
 end)
 windower.register_event('unload',function()
+    journeyPreview.clear()
     if gui then pcall(gui.destroy);gui=nil end
     stopmove();journey.finish('Addon unloaded')
 end)

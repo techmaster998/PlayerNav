@@ -30,7 +30,9 @@ jobs:
           lua5.1 tests/route_catchup.lua && luajit tests/route_catchup.lua
       - name: Run journey dashboard and map regressions
         run: |
-          luac5.1 -p modules/journey_view.lua && luac5.1 -p modules/journey_map.lua && luac5.1 -p modules/gui.lua
+          luac5.1 -p modules/journey_view.lua && luac5.1 -p modules/journey_map.lua && luac5.1 -p modules/journey_preview.lua && luac5.1 -p modules/gui.lua
           lua5.1 tests/journey_view.lua && luajit tests/journey_view.lua
           lua5.1 tests/journey_map.lua && luajit tests/journey_map.lua
           lua5.1 tests/journey_gui.lua && luajit tests/journey_gui.lua
+          lua5.1 tests/journey_preview.lua && luajit tests/journey_preview.lua
+          lua5.1 tests/gui.lua && luajit tests/gui.lua

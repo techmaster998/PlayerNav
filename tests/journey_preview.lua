@@ -1,0 +1,52 @@
+local viewFactory=assert(loadfile('modules/journey_view.lua'))()
+local previewFactory=assert(loadfile('modules/journey_preview.lua'))()
+local now=0
+local view=viewFactory(function()return now end)
+local function p(x,y,z)return{x=x,y=y or 0,z=z or 0}end
+local loads,renders,plans,fail=0,0,0,false
+local function clock()now=now+.0005;return now end
+local map={tile=function(nav,mesh,route,origin,pause)
+    pause();return {pixels='tile'}
+end}
+local nav={start=function(g,p,pause)pause();return{id=1}end,
+    goal=function(g,p,pause)pause();return{id=2}end,
+    pair=function(g,a,b,pause)pause();return a.id,b.id end,
+    plan=function(g,a,b,p,pause)plans=plans+1;pause();if not fail then return {p} end end}
+local worker=previewFactory(view,nav,map,function(z,pause)
+    loads=loads+1;pause();pause();return{zone=z}
+end,clock,function(s,mode,name,pause)
+    renders=renders+1;pause();pause();return{id=s.id,revision=s.mapRevision,mode=mode,path='atlas.bmp'}
+end,function(z)return 'zone '..z end)
+local function start()
+    view.begin(1,p(0),{zone=3,x=50,y=0,z=0},false)
+    view.itinerary({{from=1,to=2,a=p(10),b=p(11),arrival=p(100)},
+                    {from=2,to=3,a=p(130),b=p(131),arrival=p(10)}})
+    view.plan(1,{p(10)},10,p(0),{a=p(10),b=p(11),arrival=p(100)},{pixels='current'})
+end
+local function tick(mode,allow,n)
+    for _=1,n do now=now+.03;worker.tick(mode,allow,now) end
+end
+start()
+tick(nil,true,100);assert(loads==0 and renders==0)
+tick('atlas',false,100);assert(loads==0 and renders==0)
+tick('local',true,100);assert(loads==0 and renders==1 and worker.get().mode=='local')
+tick('atlas',true,200)
+local s=view.snapshot()
+assert(loads==2 and plans==2 and renders==4 and s.legs[2].source=='preview' and s.legs[3].source=='preview')
+assert(worker.get().revision==s.mapRevision)
+local oldLoads,oldRenders=loads,renders
+tick('atlas',true,100)
+assert(loads==oldLoads and renders==oldRenders,'Unchanged map must not redraw')
+view.enter(2,now)
+worker.cancel();assert(worker.get().id==s.id)
+tick('atlas',false,100);assert(renders==oldRenders,'Do not render while live loading')
+view.plan(2,{p(130)},30,p(100),{a=p(130),b=p(131),arrival=p(10)},{pixels='live'})
+tick('atlas',true,100);assert(worker.get().revision==view.snapshot().mapRevision)
+-- Route cancellation and failed previews retain honest rough estimates.
+start();worker.clear();fail=true
+tick('atlas',true,200)
+s=view.snapshot();assert(s.legs[2].previewFailed and s.legs[3].previewFailed and s.legs[2].source=='direct')
+local n=loads;tick('atlas',true,100);assert(loads==n,'Failed previews should not retry every frame')
+start();worker.clear();tick('atlas',true,4);view.finish('Stopped')
+n=loads;tick('atlas',true,100);assert(loads==n and not view.snapshot().legs[2].map)
+print('Display worker: on-demand budgeted future planning, no redraw loop, live priority, failure and cancellation OK')

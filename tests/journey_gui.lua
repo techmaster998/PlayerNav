@@ -24,17 +24,18 @@ windower={addon_path='./',get_windower_settings=function()return{ui_x_res=screen
         set_color=function()end,
         set_texture=function(id,path)loads=loads+1;rects[id].texture=path end,
     }}
-local view={destination={name='Church',zone=3},active=true,elapsed=12,eta=60,totalEta=72,travelled=40,remaining=150,
+local view={id=1,mapRevision=1,destination={name='Church',zone=3},active=true,elapsed=12,eta=60,totalEta=72,travelled=40,remaining=150,
     progress=.21,speed=4.5,stationary=3,legElapsed=12,detours=1,recoveries=2,catchups=3,crossings=8,
     rough=true,complete=0,index=1,player={x=0,y=0},
-    map={path='cache/route.bmp',generation=1,minX=-10,maxX=30,minY=-10,maxY=10},
     legs={{zone=1,eta=20,remaining=60,source='mesh'},{zone=2,eta=30,remaining=80,source='direct'},
           {zone=3,eta=10,remaining=10,source='direct'}}}
+local atlas={id=1,revision=1,mode='atlas',width=512,height=196,path='cache/route.bmp',generation=1,
+    boxes={[1]={x=10,y=30,w=220,h=130,minX=-10,maxX=30,minY=-10,maxY=10}}}
 local busy=true
 local gui=assert(loadfile('modules/gui.lua'))()({
     version='test',state=function()return {zone=1,busy=busy,logging=true,status=busy and 'Walking' or nil}end,
     marks=function()return{}end,zoneName=function(z)return({'Port','Forest','Church city'})[z]end,
-    journey=function()return view end,command=function(cmd)if cmd=='stop' then busy=false;view.active=false end end,
+    journey=function()return view end,journeyMap=function()return atlas end,command=function(cmd)if cmd=='stop' then busy=false;view.active=false end end,
 },function()return now end,os.tmpname())
 local function find(s)
     for _,t in ipairs(texts)do if t.shown and t.label:find(s,1,true) then return t end end
@@ -47,14 +48,18 @@ end
 local function tick()now=now+1;gui.tick()end
 gui.open();click('Journey');check('Destination: Church');check('ETA remaining');check('Estimated trip duration')
 assert(check('> Port').y<check('Forest').y and check('Forest').y<check('  Church city').y)
-check('Rough ETA')
+check('ETA uses predicted')
 click('Show route map')
 local image=assert(rects.PlayerNav_gui_route_map);local marker=assert(rects.PlayerNav_gui_route_marker)
-assert(image.shown and marker.shown and loads==1)
+assert(image.shown and marker.shown and loads==1 and image.w>400 and gui.mapRequest()=='atlas')
 local prior=marker.x;view.player.x=12;tick();assert(marker.x>prior and loads==1)
-view.map.generation=2;tick();assert(loads==2)
-click('Marks');assert(not image.shown and not marker.shown)
-click('Journey');assert(image.shown and loads==2)
+atlas.generation=2;tick();assert(loads==2)
+click('Current zone');assert(gui.mapRequest()=='local' and not image.shown)
+atlas.mode='local';atlas.generation=3;tick();assert(image.shown and loads==3)
+click('Entire journey');assert(gui.mapRequest()=='atlas' and not image.shown)
+atlas.mode='atlas';atlas.generation=4;tick();assert(image.shown and loads==4)
+click('Marks');assert(not image.shown and not marker.shown and not gui.mapRequest())
+click('Journey');assert(image.shown and loads==4)
 click('Hide route map');assert(not image.shown)
 click('Show route map');assert(image.shown)
 screenW,screenH=640,480;tick()

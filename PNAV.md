@@ -226,31 +226,40 @@ The fourth test argument is the filtered 2,180 polygon Northern San d'Oria bake.
 - Names are case-insensitive, shared across characters using this addon installation, and cannot overwrite existing names. Use visit for names such as aa or travel that conflict with legacy return options.
 - Local data/destinations.tsv is an append-only journal. Keep it when updating the addon. Named destinations require installed meshes; unnamed marks and trail retracing are unchanged.
 
-### Journey dashboard and route map (0.8.8-test.1)
+### Journey dashboard and route atlas (0.8.8-test.2)
 
 Open **Journey** while previewing or visiting a destination. The ordered area
 list includes repeated areas, the current leg, and completed legs with their
-actual elapsed time. The header gives the remaining ETA, estimated total trip
-duration, elapsed time, horizontal distance walked and remaining, estimated
-progress, observed (or initially assumed) movement speed, sampled stationary
-time, and recovery counters. Completed or stopped trips and route previews
-remain visible until a new PNAV journey starts; logging need not be enabled.
+actual elapsed time. The header gives remaining ETA, estimated total trip
+duration, elapsed time, horizontal distance, progress, movement speed, sampled
+stationary time and recovery counters. Completed or stopped trips and route
+previews remain visible until a new PNAV journey starts; logging is optional.
 
-The current leg uses the already planned mesh corridor, including its remaining
-waypoints and any exit crossing. Future legs marked `*` use direct distances
-between known arrival and exit coordinates, not full mesh routes. Missing
-coordinates produce an unknown ETA rather than a fabricated value. Estimates
-include a zone transition allowance (initially 15 seconds) and adapt to sampled
-movement. A route preview calculates the first local leg without moving.
-Estimates are not guarantees and exclude unforeseen combat, doors, interruptions
-and detours until detected.
+Select **Show route map** to display the full journey atlas. Every area has its
+own numbered mesh panel, connected in traversal order (including re-entry into
+the same zone). Cyan marks the current route, green completed legs, gray
+future mesh previews, and gold dashed lines estimated future paths. The white
+marker is the player's live position. **Current zone** zooms into a single
+local map; **Entire journey** restores the full overview. Scroll within the
+Journey tab to see additional analytics; Stop Navigation remains accessible.
 
-Select **Show route map** (scroll within Journey if necessary) to see a small
-current-zone schematic: cyan planned path, green start, orange leg endpoint,
-and white live position. It is a top-down projection of the existing coarse
-mesh corridor and immediate neighbors rather than the official in-game map;
-stacked floors can overlap in this projection. The image is generated only on
-a new local plan or detour, not on every GUI refresh. An eight-file rotating BMP
-cache is kept in `PlayerNav/cache/`, separate from meshes and diagnostics.
-If texture generation fails, normal route following is unaffected. No new bake,
-world-index regeneration, or new map assets are required.
+Zones have independent coordinate systems. These panels are schematics of
+the existing coarse mesh corridor and neighbors, not a single geographically
+registered world map or the official FFXI map. Stacked floors can overlap.
+Future sections initially use known arrival/exit coordinates or an unknown
+path indicator. With Entire journey selected, a display-only coroutine
+loads and calculates one future leg at a time, outside the live zone cache,
+with a small per-tick budget. It never changes the itinerary or starts movement;
+it pauses during live planning and zone transitions, and cancels when the
+map closes or the route changes. Predicted arrivals and exits are not live
+validated, so estimates remain marked `*`. The live local plan replaces
+the preview when you actually enter a zone; completed compact tiles remain.
+No mesh rebaking, Manager changes, map assets or world-index regeneration
+are required. Four rotating atlas BMP files in `PlayerNav/cache/` are
+separate from meshes and diagnostics. No per-frame rasterization occurs.
+
+Current-leg ETA uses live mesh waypoints; future ETA uses the calculated
+preview distance where available and otherwise a rough direct distance.
+Missing coordinates are shown as unknown. Estimates include an adaptive zone
+transition allowance and observed (or initially assumed) speed. Combat, doors,
+live obstacles and detours may change the actual travel time.

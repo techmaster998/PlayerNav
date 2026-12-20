@@ -2,7 +2,8 @@
 -- searches, file reads, or movement commands occur in this model.
 return function(clock)
     local M={}
-    local trip
+    local trip,serial,revision=nil,0,0
+    local function changed() revision=revision+1 end
     local DEFAULT_SPEED=4.5
     local DEFAULT_TRANSITION=15 -- loading/settling estimate, refined in-session
     local function point(p)
@@ -19,12 +20,13 @@ return function(clock)
         local crossing=edge and distance(point(edge.a),point(edge.b)) or 0
         if edge and d and crossing then d=d+crossing end
         return {zone=zone,origin=point(origin),goal=point(goal),crossing=crossing,
-            nextZone=edge and edge.to or nil,distance=d,source='direct',travelled=0,stationary=0}
+            nextZone=edge and edge.to or nil,edge=edge,distance=d,source='direct',travelled=0,stationary=0}
     end
     function M.begin(z,m,dest,preview)
         local now=clock()
         local target=dest or {}
-        trip={active=true,preview=not not preview,started=now,origin=point(m),
+        serial=serial+1;changed()
+        trip={id=serial,active=true,preview=not not preview,started=now,origin=point(m),
             destination={name=target.name,zone=target.zone or z,point=point(target)},
             legs={roughLeg(z,m,(not target.zone or target.zone==z) and target or nil)},index=1,travelled=0,stationary=0,
             movementSeconds=0,movementDistance=0,detours=0,catchups=0,recoveries=0,
@@ -45,7 +47,7 @@ return function(clock)
             if not target then last.distance=0;last.source='arrival' end
             legs[#legs+1]=last
         end
-        if #legs>0 then trip.legs=legs;trip.index=1 end
+        if #legs>0 then trip.legs=legs;trip.index=1;changed() end
     end
     -- Route is the reverse stack used by the follower. Prefix lengths
     -- are immutable for the plan; popping points is O(1) to account for.
@@ -53,7 +55,16 @@ return function(clock)
         if not trip or not trip.active or not route or #route==0 then return end
         local leg=trip.legs[trip.index]
         if not leg or leg.zone~=z then return end
-        if edge then leg.crossing=distance(point(edge.a),point(edge.b)) or 0 end
+        if edge then
+            leg.crossing=distance(point(edge.a),point(edge.b)) or 0
+            local nextLeg=trip.legs[trip.index+1]
+            local new=point(edge.arrival)
+            if nextLeg and new and (not nextLeg.origin or distance(new,nextLeg.origin)>.01 or new.z~=nextLeg.origin.z) then
+                local replacement=roughLeg(nextLeg.zone,new,nextLeg.goal,nextLeg.edge)
+                if nextLeg.source=='arrival' then replacement.source='arrival';replacement.distance=0 end
+                trip.legs[trip.index+1]=replacement
+            end
+        end
         local lengths={[1]=0}
         for i=2,#route do lengths[i]=lengths[i-1]+distance(route[i-1],route[i]) end
         leg.source='mesh'
@@ -64,7 +75,7 @@ return function(clock)
         leg.route=route
         leg.goal=point(route[1])
         leg.last=point(origin)
-        leg.map=map
+        leg.map=map;changed()
         leg.plannedAt=clock()
         if trip.transitionStart then
             -- Measure from beginning the zone crossing through the next
@@ -92,8 +103,8 @@ return function(clock)
         now=now or clock()
         leg.elapsed=math.max(0,now-trip.legStarted)
         leg.completed=true
-        -- Retain scalar analytics, not old zone geometry/routes.
-        leg.route=nil;leg.lengths=nil;leg.map=nil
+        -- Keep only the compact tile and analytics; no full geometry/routes.
+        leg.route=nil;leg.lengths=nil;changed()
         trip.index=trip.index+1;trip.legStarted=now;trip.enteredAt=now
         trip.previous=nil
     end
@@ -151,7 +162,33 @@ return function(clock)
              reason:find('PNAV reached edge',1,true) or reason:find('Reached ',1,true))~=nil
         local leg=trip.legs[trip.index]
         if leg and trip.success then leg.completed=true;leg.elapsed=now-trip.legStarted end
-        trip.previous=nil
+        trip.previewReady=trip.preview and type(reason)=='string' and reason:find('preview only',1,true)~=nil
+        trip.previous=nil;changed()
+    end
+    function M.identity() if trip then return trip.id,revision end end
+    -- The display worker may calculate a future leg independently. The
+    -- token is the exact leg object, so stale/cancelled work cannot publish.
+    function M.preview_request()
+        if not trip or not (trip.active or trip.previewReady) then return end
+        for i=trip.index+1,#trip.legs do
+            local leg=trip.legs[i]
+            if leg.source=='direct' and not leg.previewFailed and leg.origin and leg.goal and
+               type(leg.origin.z)=='number' and type(leg.goal.z)=='number' then
+                return {id=trip.id,index=i,token=leg,zone=leg.zone,origin=point(leg.origin),goal=point(leg.goal),edge=leg.edge}
+            end
+        end
+    end
+    function M.preview_valid(req)
+        return trip and trip.id==req.id and (trip.active or trip.previewReady) and
+            req.index>trip.index and trip.legs[req.index]==req.token and req.token.source=='direct' and not req.token.previewFailed
+    end
+    function M.preview_publish(req,result)
+        if not M.preview_valid(req) then return false end
+        local leg=req.token
+        if result and result.map and result.distance then
+            leg.map=result.map;leg.distance=result.distance+(leg.crossing or 0);leg.source='preview'
+        else leg.previewFailed=true end
+        changed();return true
     end
     function M.snapshot(j,m)
         if not trip then return end
@@ -161,14 +198,14 @@ return function(clock)
         if not j or not currentLeg or j.zone~=currentLeg.zone then j=nil;m=nil end
         local speed=trip.movementSeconds>=3 and trip.movementDistance/trip.movementSeconds or DEFAULT_SPEED
         speed=math.max(.5,math.min(20,speed))
-        local state={active=trip.active,preview=trip.preview,success=trip.success,reason=trip.reason,
+        local state={id=trip.id,mapRevision=revision,active=trip.active,preview=trip.preview,success=trip.success,reason=trip.reason,
             destination=trip.destination,elapsed=math.max(0,now-trip.started),travelled=trip.travelled,
             stationary=trip.stationary,speed=speed,measured=trip.movementSeconds>=3,
             detours=trip.detours,catchups=trip.catchups,recoveries=trip.recoveries,
             index=trip.index,legs={},remaining=0,eta=0,rough=false,unknown=false,complete=0}
         for i,leg in ipairs(trip.legs) do
             local d=i==trip.index and remaining(leg,j,m) or (leg.completed and 0 or leg.distance)
-            local rough=leg.source=='direct' and not leg.completed
+            local rough=(leg.source=='direct' or leg.source=='preview') and not leg.completed
             local eta=d and d/speed+(not leg.completed and leg.nextZone and trip.transition or 0) or nil
             if eta and trip.active and i==trip.index and trip.enteredAt and leg.source~='mesh' then
                 eta=eta+math.max(0,trip.transition-(now-(trip.transitionStart or trip.enteredAt))+(trip.transitionWalking or 0))
@@ -179,7 +216,9 @@ return function(clock)
             if d then state.remaining=state.remaining+d end
             if eta then state.eta=state.eta+eta end
             state.legs[i]={zone=leg.zone,completed=leg.completed,source=leg.source,distance=leg.distance,
-                remaining=d,eta=eta,elapsed=leg.elapsed,travelled=leg.travelled,nextZone=leg.nextZone}
+                remaining=d,eta=eta,elapsed=leg.elapsed,travelled=leg.travelled,nextZone=leg.nextZone,
+                map=leg.map,origin=leg.origin,goal=leg.goal,previewFailed=leg.previewFailed or
+                    (leg.source=='direct' and (not leg.origin or not leg.goal or type(leg.origin.z)~='number' or type(leg.goal.z)~='number'))}
         end
         if state.unknown then state.eta=nil;state.remaining=nil end
         if state.eta then state.totalEta=state.eta+(trip.preview and 0 or state.elapsed) end
