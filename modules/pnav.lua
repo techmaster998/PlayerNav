@@ -366,7 +366,9 @@ local function shared(g,a,b)
         end
     end
 end
-function M.neighbor(g,a,b,m)
+-- Exact shared edge proximity and layer agreement for an *observed*
+-- position. This does not certify a shortcut or issue a movement command.
+function M.near_portal(g,a,b,m,radius)
     local i,j=shared(g,a,b)
     if not i then return false end
     local sx,sy=g.x[j]-g.x[i],g.y[j]-g.y[i]
@@ -374,10 +376,11 @@ function M.neighbor(g,a,b,m)
     if len<1e-8 then return false end
     local t=math.max(0,math.min(1,((m.x-g.x[i])*sx+(m.y-g.y[i])*sy)/len))
     local x,y=g.x[i]+t*sx,g.y[i]+t*sy
-    if (m.x-x)^2+(m.y-y)^2>1.5^2 then return false end
+    if (m.x-x)^2+(m.y-y)^2>radius^2 then return false end
     local za,zb=height(g,a,x,y,true),height(g,b,x,y,true)
     return za and zb and abs(za-zb)<=.45 and abs(m.z-zb)<1.25
 end
+function M.neighbor(g,a,b,m) return M.near_portal(g,a,b,m,1.5) end
 -- Check the full straight segment through the ordered route corridor.
 -- Crossing each real reciprocal portal in sequence prevents wall cutting;
 -- sample detail heights in each polygon as well, including both portal sides.

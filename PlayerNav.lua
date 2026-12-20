@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.7-test.11'
+_addon.version = '0.8.7-test.12'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -1536,7 +1536,11 @@ local function mesh_tick(now)
         end
     end
     local route=j.route
-    local n,onCurrent=follower.advance(j,nav,mesh,m)
+    local n,onCurrent,catchup=follower.advance(j,nav,mesh,m)
+    if catchup then
+        journey.event('ROUTE_CATCHUP',('zone=%d expected_poly=%d actual_poly=%d crossings=%d height_delta=%.3f'):format(
+            j.zone,catchup.expected,catchup.actual,catchup.crossings,catchup.delta))
+    end
     local v=route[n]
     local d=distance(m.x,m.y,v.x,v.y)
     if not onCurrent then

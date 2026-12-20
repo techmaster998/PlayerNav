@@ -170,7 +170,7 @@ using default Manager exports. The second file is optional.
 and region (polygon count). Different regions lack a baked connection. When a moving route stops for a
 floor or corridor departure, the journey log includes a ROUTE_EXIT event
 with the exact final position, expected and actual polygon, height error
-and remaining waypoints. The follower may look through up to six portals only when the straight segment crosses each actual reciprocal shared edge in order and sampled detail heights remain continuous; a conservative two-portal and midpoint fallback remains available. If it is found on one of the two recently
+and remaining waypoints. A late game position sample may also be recognized up to six crossings ahead of the cursor when every intervening reciprocal portal is within 2.5 yalms, the portal layers agree, and the full-mesh floor probe identifies the exact upcoming polygon. This records observed progress as `ROUTE_CATCHUP`; it does not authorize an unverified movement shortcut. The follower may look through up to six portals only when the straight segment crosses each actual reciprocal shared edge in order and sampled detail heights remain continuous; a conservative two-portal and midpoint fallback remains available. If it is found on one of the two recently
 traversed polygons at a matching floor, it can restore the discarded
 waypoint(s) without restarting the journey. `ROUTE_RECOVER` records this
 event. Recovery is bounded to two retries per transition and eight per leg;

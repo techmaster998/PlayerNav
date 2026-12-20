@@ -27,3 +27,4 @@ jobs:
           lua5.1 tests/journey_log.lua && luajit tests/journey_log.lua
           lua5.1 tests/route_detour.lua && luajit tests/route_detour.lua
           lua5.1 tests/route_smooth.lua && luajit tests/route_smooth.lua
+          lua5.1 tests/route_catchup.lua && luajit tests/route_catchup.lua

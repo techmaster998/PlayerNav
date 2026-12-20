@@ -4,38 +4,65 @@ local M={}
 local function distance(a,b)
     return math.sqrt((a.x-b.x)^2+(a.y-b.y)^2)
 end
+local function discard(j,matched)
+    local route=j.route
+    local history=j.recentRoute or {}
+    j.recentRoute=history
+    for i=#route,matched+1,-1 do
+        history[#history+1]=route[i]
+        if #history>2 then table.remove(history,1) end
+        route[i]=nil
+    end
+    j.best=nil;j.off=nil
+end
 function M.advance(j,nav,g,m)
     local route=j.route
     local n=#route
-    while n>1 do
-        local p=route[n]
-        -- Both polygons can contain an exact portal boundary. Stay with
-        -- the current polygon until the player actually leaves it.
-        if nav.inside(g,p.poly,m) then return n,true end
-        local ahead=j.lookahead
-        local limit=n-1
-        -- A previous certified straight segment may span several thin
-        -- polygons between movement samples. Only advance through that
-        -- exact corridor; retain the conservative single/two-edge fallback.
-        if ahead and ahead.index and ahead.start>=n and ahead.index<n and
-           route[ahead.index].poly==ahead.to then
-            limit=ahead.index
-        elseif n>2 and ((ahead and ahead.from==p.poly and ahead.via==route[n-1].poly and
-                ahead.to==route[n-2].poly) or distance(p,m)<.75) then
-            limit=n-2
-        end
-        local matched
-        for i=n-1,limit,-1 do
-            if nav.inside(g,route[i].poly,m) then matched=i;break end
-        end
-        if not matched then return n,false end
-        local history=j.recentRoute or {}
-        j.recentRoute=history
-        history[#history+1]=p
-        if #history>2 then table.remove(history,1) end
-        route[n]=nil;n=n-1;j.best=nil;j.off=nil
+    local p=route[n]
+    -- Both polygons can contain an exact portal boundary. Stay with
+    -- the current polygon until the player actually leaves it.
+    if nav.inside(g,p.poly,m) then return n,true end
+    if n==1 then return n,false end
+    local ahead=j.lookahead
+    local limit=n-1
+    -- A previous certified straight segment may span several thin
+    -- polygons between movement samples. Only advance through that
+    -- exact corridor; retain the conservative single/two-edge fallback.
+    if ahead and ahead.index and ahead.start>=n and ahead.index<n and
+       route[ahead.index].poly==ahead.to then
+        limit=ahead.index
+    elseif n>2 and ((ahead and ahead.from==p.poly and ahead.via==route[n-1].poly and
+            ahead.to==route[n-2].poly) or distance(p,m)<.75) then
+        limit=n-2
     end
-    return n,not not nav.inside(g,route[n].poly,m)
+    for i=n-1,limit,-1 do
+        if nav.inside(g,route[i].poly,m) then
+            discard(j,i)
+            return i,true
+        end
+    end
+    -- A delayed game position sample can land several very small polygons
+    -- ahead even without a long lookahead command. Recognize observed
+    -- progress, not an assumed shortcut: every intervening reciprocal
+    -- portal must be within 2.5 yalms and on the local floor, and the
+    -- full-mesh floor probe must identify the exact upcoming route polygon.
+    -- This never authorizes new movement across a missing portal or wall.
+    if nav.near_portal and nav.probe then
+        local hit
+        for i=n-1,math.max(1,n-6),-1 do
+            if not nav.near_portal(g,route[i+1].poly,route[i].poly,m,2.5) then break end
+            if i<limit and nav.inside(g,route[i].poly,m) then
+                hit=hit or nav.probe(g,m,function()end)
+                if hit.id==route[i].poly and hit.delta and hit.delta<1.25 then
+                    local observed={expected=p.poly,actual=hit.id,crossings=n-i,delta=hit.delta}
+                    discard(j,i)
+                    j.lookahead=nil;j.nearAt=nil
+                    return i,true,observed
+                end
+            end
+        end
+    end
+    return n,false
 end
 function M.recover(j,nav,g,m)
     local history=j.recentRoute
