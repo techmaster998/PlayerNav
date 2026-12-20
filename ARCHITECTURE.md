@@ -87,3 +87,29 @@ No direct cyclic imports between modules. Each module should expose `init(contex
 - Preload the next zone cooperatively during walking; never replace the
   current live mesh. FFI output buffers accelerate both compression profiles
   when LuaJIT exposes FFI; the stock Lua decoder remains available.
+
+## Planning, recovery and display caches (0.8.9-test.5)
+
+- Treat sub-cell serialized arrival precision (0.015y horizontal, 0.05y
+  vertical) as unchanged for preview reuse. A genuinely changed arrival
+  still invalidates/recomputes its preview, and actual movement always
+  verifies the live start, goal and reciprocal topology.
+- Warm the next mesh and route fingerprint in one cooperative worker.
+  Transfer incomplete or completed warm work across the expected zone
+  boundary, then reread and compare the real payload before using it.
+  Back off after long background slices; avoid running display and mesh
+  workers together while following. Stopped planning uses 6ms world / 4ms
+  local time slices; expensive OS/GC operations can exceed those targets.
+- Capture future route points without eagerly rasterizing unused mesh
+  tiles. Share verified live map projections between the atlas and local
+  overlay. Prepare the alternate view after the visible view; a future
+  leg's revision does not invalidate an unchanged current-zone texture.
+- For observed same-floor catch-up, check nearby detailed surface samples
+  on the same genuine reciprocal edge when the closest point is missing
+  detailed coverage. Continue to require exact observed floor/route ID.
+  A stalled long shortcut gets a bounded verified single-portal retry before
+  an edge is excluded. Recovery allows three detours in a local cluster
+  (40y from its anchor), max twelve per leg; excluded edges stay excluded.
+- PLAN_TIMING, ROUTE_STALL and ROUTE_SHORT_RETRY events distinguish local
+  costs/recovery, and PERF includes the separate GUI callback. No changed
+  Manager formats, additional native dependency or mesh rebake required.

@@ -19,9 +19,9 @@ function M.load(g,p,u16,float,check,pause)
         check(t+3*nt-1<=#s)
         for j=0,nv-1 do
             local k=v+12*j
-            local a,b,c,d,e,f,h,i,j,l,m,n=byte(s,k,k+11)
-            check(bounded(a,b,c,d) and bounded(e,f,h,i) and bounded(j,l,m,n))
-            if j%32==0 then pause() end
+            local a,b,c,d,e,f,h,ii,jj,l,m,n=byte(s,k,k+11)
+            check(bounded(a,b,c,d) and bounded(e,f,h,ii) and bounded(jj,l,m,n))
+            if j%32==31 then pause() end
         end
         for j=t,t+3*nt-1 do check(byte(s,j)<nv) end
         g.detail[i]=p

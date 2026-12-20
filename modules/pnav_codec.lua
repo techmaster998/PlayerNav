@@ -25,7 +25,7 @@ local function u32(s,i)
     local a,b,c,d=byte(s,i,i+3);check(d)
     return a+256*b+65536*c+16777216*d
 end
-local function adler(s)
+local function adler(s,pause)
     local a,b,i,n=1,0,1,#s
     -- Reduce modulo once per <= 4096 bytes, not twice per four.
     while i<=n do
@@ -37,6 +37,7 @@ local function adler(s)
         end
         while i<=last do a=a+byte(s,i);b=b+a;i=i+1 end
         a=a%65521;b=b%65521
+        pause()
     end
     return b*65536+a
 end
@@ -90,7 +91,8 @@ local function inflate(s,expected,pause)
         local n=v%16;check(bits>=n)
         buf=floor(buf/pow[n]);bits=bits-n;return floor(v/16)
     end
-    local pieces,ends,literals={}, {}, {}
+    local pieces,ends,literals,buckets={}, {}, {}, {}
+    local nextBucket=1
     local out=ffi and ffi.new("uint8_t[?]",expected)
     local total,work=0,0
     local function append(x)
@@ -98,14 +100,22 @@ local function inflate(s,expected,pause)
         check(total+#x<=expected)
         if out then ffi.copy(out+total,x,#x) end
         total=total+#x
-        if not out then pieces[#pieces+1]=x;ends[#ends+1]=total end
+        if not out then
+            local k=#pieces+1
+            pieces[k],ends[k]=x,total
+            while nextBucket<=total do
+                buckets[floor((nextBucket-1)/32)]=k;nextBucket=nextBucket+32
+            end
+        end
     end
     local function flush()
         if #literals>0 then append(concat(literals));literals={} end
     end
     local function copy(from,n)
-        local lo,hi=1,#ends
-        while lo<hi do local m=floor((lo+hi)/2);if ends[m]<from then lo=m+1 else hi=m end end
+        local lo=buckets[floor((from-1)/32)]
+        while ends[lo]<from do lo=lo+1 end
+        local start=from-(ends[lo-1] or 0)
+        if from+n-1<=ends[lo] then return sub(pieces[lo],start,start+n-1) end
         local result={}
         while n>0 do
             local start=from-(ends[lo-1] or 0)
@@ -178,7 +188,7 @@ local function inflate(s,expected,pause)
                     end
                 end
                 work=work+1
-                if work%512==0 then pause() end
+                if work%128==0 then pause() end
             end
         end
         pause()
@@ -211,7 +221,7 @@ local function lz4_buffer(s,expected,pause)
         check(d>0 and d<=total)
         n=length(token%16)+4;check(total+n<=expected)
         buffer_match(out,total,n,d);total=total+n
-        work=work+1;if work%256==0 then pause() end
+        work=work+1;if work%128==0 then pause() end
     end
     check(total==expected)
     return ffi.string(out,expected)
@@ -264,7 +274,7 @@ local function lz4(s,expected,pause)
         end
         if n>d then x=sub(rep(x,math.ceil(n/d)),1,n) end
         add(x);work=work+1
-        if work%256==0 then pause() end
+        if work%128==0 then pause() end
     end
     check(total==expected)
     return concat(chunks)
@@ -289,7 +299,7 @@ function M.decode(s,pause)
         if stored<raw then
             if fast then block=(ffi and lz4_buffer or lz4)(block,raw,pause) else block=inflate(block,raw,pause) end
         else check(not fast) end
-        check(adler(block)==hash)
+        check(adler(block,pause)==hash)
         chunks[#chunks+1]=block;p=p+stored;n=n+raw;pause()
     end
     check(p==#s+1)

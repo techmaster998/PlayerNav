@@ -56,3 +56,22 @@ local n=loads;tick('atlas',true,100);assert(loads==n,'Failed previews should not
 start();worker.clear();tick('atlas',true,4);view.finish('Stopped')
 n=loads;tick('atlas',true,100);assert(loads==n and not view.snapshot().legs[2].map)
 print('Display worker: on-demand budgeted future planning, no redraw loop, live priority, failure and cancellation OK')
+
+-- Both views render ahead of the click, and a later future-zone update
+-- must not invalidate the current leg's unchanged image.
+start();worker.clear();fail=false
+for i=1,250 do now=now+.03;worker.tick('atlas',true,now,'local') end
+local localImage=assert(worker.get('local'))
+local atlasImage=assert(worker.get('atlas'))
+assert(localImage.path and atlasImage.path)
+local before=renders
+tick('local',true,100);tick('atlas',true,100)
+assert(renders==before and worker.get('local')==localImage)
+start();worker.clear()
+tick('local',true,100)
+localImage=worker.get('local');before=renders
+local req=view.preview_request()
+assert(view.preview_publish(req,{map={pixels='future'},distance=30}))
+tick('local',true,100)
+assert(renders==before and worker.get('local')==localImage and localImage.revision==view.snapshot().mapRevision)
+print('Companion pre-render and per-leg texture invalidation passed')

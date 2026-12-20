@@ -89,3 +89,11 @@ s=view.snapshot()
 assert(s.legs[2].source=='offline' and s.legs[2].distance==57 and s.legs[2].map==map)
 assert(s.legs[3].source=='preview' and s.legs[3].distance==48 and not view.preview_request())
 print('Static intermediate and live final routes already available before departure')
+
+-- Manager coordinates are written with finite precision. Keep a cached
+-- future leg across sub-cell float rounding, but not a real change of floor.
+view.plan(1,{p(8)},8,p(0),{a=p(8),b=p(10),arrival=p(1000.001,0,.000001)},map)
+assert(view.snapshot().legs[2].map==map and view.snapshot().legs[2].source=='offline')
+view.plan(1,{p(8)},8,p(0),{a=p(8),b=p(10),arrival=p(1000,0,.5)},map)
+assert(view.snapshot().legs[2].source=='direct' and not view.snapshot().legs[2].map)
+print('Rounded cached arrival retained; meaningful floor shift invalidated')

@@ -43,7 +43,7 @@ tick(10)
 assert(loads==1 and steps==10)
 cmd('route','105')
 tick(10)
-assert(loads==1 and steps>=20 and steps<=30,'World work must stay within the frame slice')
+assert(loads==1 and steps>=20 and steps<=40,'World work must stay within the frame slice')
 local beforeCancel=steps
 cmd('stop')
 tick(10)
@@ -77,3 +77,32 @@ assert(warmCache.get(1,warmCache.file(1),function()end)==current)
 assert(#loadedZones==2 and warmCache.status()=='Loaded 1.pnav')
 io.open=oldOpen
 print('Next-zone preloading retains current movement mesh and runs only once')
+
+-- Crossing before the warm finishes transfers that exact worker. The
+-- live load still checks the actual file bytes before using its result.
+local realOpen=io.open
+local t,work,finished,validations=0,0,0,0
+local warmData='original'
+io.open=function()return {close=function()end}end
+local navMock={load=function(path,pause,prepared)
+    if prepared then
+        validations=validations+1
+        if prepared.data==warmData then return prepared end
+    end
+    for i=1,5 do work=work+1;t=t+.003;pause() end
+    finished=finished+1;return {data=warmData}
+end,route_hash=function(g,pause)g.hash=123 end}
+local c=dofile('modules/zone_mesh.lua')(navMock,{zones={}},function()return t end)
+c.get(1,c.file(1),function()end)
+c.warm(2);c.warm(2)
+assert(work==7 and finished==1)
+c.reset(2)
+local arrived=c.get(2,c.file(2),function()end)
+assert(work==10 and finished==2 and validations==1 and arrived.hash==123,
+    'Partially warmed loader must survive zoning and be verified on arrival')
+c.warm(3);for i=1,8 do c.warm(3) end
+warmData='replacement'
+c.reset(3)
+assert(c.get(3,c.file(3),function()end).data=='replacement','Changed mesh reused stale preload')
+io.open=realOpen
+print('Partial preloads survive zoning and changed files are revalidated')

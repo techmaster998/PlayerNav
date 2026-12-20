@@ -31,10 +31,11 @@ local function link(g,i,k)
     local p=g.offset[i]
     return u16(g.data,p+1+2*(byte(g.data,p)+k))
 end
-function M.load(path,pause)
+function M.load(path,pause,preloaded)
     local s=codec.read(path,pause)
     if not s then return nil end
     age=age+1
+    if preloaded and preloaded.data==s then return preloaded end
     local saved=recent[path]
     if saved and saved.mesh.data==s then saved.age=age;return saved.mesh end
     recent[path]=nil
@@ -482,10 +483,22 @@ function M.near_portal(g,a,b,m,radius)
     local len=sx*sx+sy*sy
     if len<1e-8 then return false end
     local t=math.max(0,math.min(1,((m.x-g.x[i])*sx+(m.y-g.y[i])*sy)/len))
-    local x,y=g.x[i]+t*sx,g.y[i]+t*sy
-    if (m.x-x)^2+(m.y-y)^2>radius^2 then return false end
-    local za,zb=height(g,a,x,y,true),height(g,b,x,y,true)
-    return za and zb and abs(za-zb)<=.45 and abs(m.z-zb)<1.25
+    local function valid(f)
+        local x,y=g.x[i]+f*sx,g.y[i]+f*sy
+        if (m.x-x)^2+(m.y-y)^2>radius^2 then return false end
+        local za,zb=height(g,a,x,y,true),height(g,b,x,y,true)
+        return za and zb and abs(za-zb)<=.45 and abs(m.z-zb)<1.25
+    end
+    if valid(t) then return true end
+    -- A coarse edge can contain a hole in the detail surface. Test nearby
+    -- points on the *same reciprocal edge*, never another floor or edge.
+    -- The observed destination still needs an exact full-mesh floor match.
+    local step=.25/sqrt(len)
+    for k=1,math.min(10,math.ceil(radius/.25)) do
+        if t-k*step>=0 and valid(t-k*step) then return true end
+        if t+k*step<=1 and valid(t+k*step) then return true end
+    end
+    return false
 end
 function M.neighbor(g,a,b,m) return M.near_portal(g,a,b,m,1.5) end
 -- Check the full straight segment through the ordered route corridor.
@@ -529,6 +542,29 @@ local function smooth_line(g,m,route,k,p,geometryOnly)
         last=t
     end
     return z
+end
+-- A stalled long shortcut may be legal in the mesh but blocked by live
+-- collision. Retry just the next reciprocal portal before rerouting.
+-- Select a point inside its destination polygon and certify the entire
+-- line using the same detail-height rules as normal smoothing.
+function M.single_crossing(g,m,route)
+    local n=#route
+    if n<2 then return end
+    local a,b=route[n].poly,route[n-1].poly
+    local i,j=shared(g,a,b)
+    if not i then return end
+    for _,t in ipairs({.5,.35,.65,.2,.8}) do
+        local x,y=g.x[i]+(g.x[j]-g.x[i])*t,g.y[i]+(g.y[j]-g.y[i])*t
+        local dx,dy=g.cx[b]-x,g.cy[b]-y
+        local factor=math.min(1,.45/math.max(.001,sqrt(dx*dx+dy*dy)))
+        local p={x=x+dx*factor,y=y+dy*factor}
+        local z=smooth_line(g,m,route,n-1,p)
+        if z then p.z=z;p.poly=a;return p end
+    end
+end
+function M.certify_crossing(g,m,route,p)
+    if #route<2 then return end
+    return smooth_line(g,m,route,#route-1,p)
 end
 function M.smooth(g,m,route,previous)
     local n=#route

@@ -30,6 +30,14 @@ assert(#r==6)
 local job={route=r}
 local v=follow.target(job,nav,g,origin)
 assert(v.x==goal.x and v.y==goal.y and job.lookahead.index==1,'Expected a straight shot through five portals')
+-- If collision blocks a long shortcut, retry one real edge rather than
+-- skip polygons or blacklist a valid crossing immediately.
+local retry={route=assert(nav.plan(g,0,5,goal,no))}
+follow.target(retry,nav,g,origin)
+assert(follow.retry_crossing(retry,nav,g,origin,nav.probe(g,origin,no)))
+local short=follow.target(retry,nav,g,origin)
+assert(retry.lookahead.index==#retry.route-1 and nav.inside(g,1,short))
+assert(not follow.retry_crossing(retry,nav,g,origin,nav.probe(g,origin,no)))
 -- The same target is retained even after traversing several polygons.
 local p={x=7,y=1,z=0}
 local n,on=follow.advance(job,nav,g,p)

@@ -26,7 +26,12 @@ local function point(s,poly)
 end
 local function distance(a,b) return math.sqrt((a.x-b.x)^2+(a.y-b.y)^2) end
 local function close(a,b)
-    return a and b and type(b.z)=='number' and distance(a,b)<=.015 and math.abs(a.z-b.z)<1.25
+    return a and b and type(a.z)=='number' and type(b.z)=='number' and distance(a,b)<=.015 and math.abs(a.z-b.z)<1.25
+end
+-- The static route's arrival is serialized at finite precision. Ignore
+-- only sub-cell rounding; meaningful height changes need a fresh preview.
+function M.same_origin(a,b)
+    return close(a,b) and math.abs(a.z-b.z)<=.05
 end
 function M.load(root,zone,hash,catalog,extended,entry,exit,expected,origin,goal,pause)
     if not (hash and catalog and entry and exit and expected and origin and goal) then return end

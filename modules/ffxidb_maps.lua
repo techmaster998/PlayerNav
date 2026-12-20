@@ -148,33 +148,45 @@ local function deflate(s,pause)
 end
 -- Query only the current zone, keep separate runs on different maps/floors,
 -- and never join across an unresolved point. Geometry is display-only.
-function M.overlay(points,z,mapId,get,currentZone,pause)
+function M.overlay(points,z,mapId,get,currentZone,pause,shared)
     if not points or #points==0 or currentZone()~=z then return end
     local projected,count={},0
-    local function add(p)
+    local certified,complete={},true
+    local function add(p,keep,alreadyProjected)
         if currentZone()~=z then return false end
-        local q=M.point(get,z,p)
+        local q=alreadyProjected and p or M.point(get,z,p)
         projected[#projected+1]=q and q.map==mapId and
             {x=min(SIZE-1,q.x*SIZE/BASE),y=min(SIZE-1,q.y*SIZE/BASE)} or false
-        if projected[#projected] then count=count+1 end
+        if projected[#projected] then
+            count=count+1
+            if keep then certified[#certified+1]=q end
+        else complete=false end
         if #projected%16==0 then pause() end
         return true
     end
-    if not add(points[1]) then return end
-    for i=2,#points do
-        local a,b=points[i-1],points[i]
-        if finite(a.x) and finite(a.y) and finite(a.z) and finite(b.x) and finite(b.y) and finite(b.z) then
-            local dx,dy,dz=b.x-a.x,b.y-a.y,b.z-a.z
-            local n=max(1,math.ceil(math.sqrt(dx*dx+dy*dy+dz*dz)/8))
-            if n>128 then projected[#projected+1]=false
-            else
-                for j=1,n-1 do
-                    local t=j/n
-                    if not add({x=a.x+dx*t,y=a.y+dy*t,z=a.z+dz*t}) then return end
-                end
-            end
+    if shared and shared.id==mapId and shared.points and #shared.points>=2 then
+        -- The atlas provider already validated every sampled point against
+        -- the current zone API. Reuse that live (never offline) projection.
+        for _,p in ipairs(shared.points) do
+            if not add({x=p.x,y=p.y,map=mapId},true,true) then return end
         end
-        if not add(b) or #projected>8192 then return end
+    else
+        if not add(points[1],true) then return end
+        for i=2,#points do
+            local a,b=points[i-1],points[i]
+            if finite(a.x) and finite(a.y) and finite(a.z) and finite(b.x) and finite(b.y) and finite(b.z) then
+                local dx,dy,dz=b.x-a.x,b.y-a.y,b.z-a.z
+                local n=max(1,math.ceil(math.sqrt(dx*dx+dy*dy+dz*dz)/8))
+                if n>128 then projected[#projected+1]=false;complete=false
+                else
+                    for j=1,n-1 do
+                        local t=j/n
+                        if not add({x=a.x+dx*t,y=a.y+dy*t,z=a.z+dz*t}) then return end
+                    end
+                end
+            else complete=false end
+            if not add(b,true) or #projected>8192 then return end
+        end
     end
     if count==0 then return end
     local pixels={}
@@ -223,7 +235,7 @@ function M.overlay(points,z,mapId,get,currentZone,pause)
         chunk('PLTE',string.char(0,0,0,10,24,37,86,220,255,109,239,168,255,184,73),pause)..
         chunk('tRNS',string.char(0,255,255,255,255),pause)..
         chunk('IDAT',deflate(data,pause),pause)..chunk('IEND','',pause)
-    return png
+    return png,complete and #certified>=2 and {id=mapId,points=certified} or nil
 end
 function M.preference(path)
     local f=io.open(path,'r')
@@ -250,8 +262,9 @@ function M.open(w,dir,ensure,zone)
         end
         local asset,_,source=M.find(w.windower_path,leg.zone,mapId,w.addon_path)
         if not asset then return nil,'Map image missing; import Game maps in Manager.' end
-        local png=M.overlay(leg.map.points,leg.zone,mapId,w.ffxi.get_map_data,zone,pause)
+        local png,projection=M.overlay(leg.map.points,leg.zone,mapId,w.ffxi.get_map_data,zone,pause,leg.map.liveAtlas)
         if not png or zone()~=leg.zone then return nil,'No route on this map floor.' end
+        if projection then leg.map.liveAtlas=projection end
         if not ensure(dir) then return nil,'Cannot create PlayerNav cache.' end
         generation=generation+1
         local path=dir..('ffxidb-route-%d.png'):format(slot or (generation-1)%4+1)

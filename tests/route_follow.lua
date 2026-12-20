@@ -32,6 +32,17 @@ assert(r.restored==2 and #j.route==4 and j.route[4].poly==1 and j.route[3].poly=
 j={route=route(),recoveries=8}
 follow.advance(j,api,{},pos(2))
 assert(not follow.recover(j,api,{},pos(1)),'Leg retry cap not applied')
+-- Three local retries do not exhaust recovery for an entire long zone.
+local detourJob={route=route()}
+local function block(from,to,x)
+    detourJob.route={point(to,to,0),point(from,from,0)}
+    return follow.detour(detourJob,{id=from,delta=.2},true,{x=x,y=0})
+end
+assert(block(10,11,0));assert(block(10,12,1));assert(block(11,12,2))
+assert(not block(12,13,3),'Local retry budget must remain bounded')
+assert(block(20,21,45),'Independent distant obstruction must get a retry')
+assert(not block(10,11,90),'Failed edge must stay excluded')
+detourJob.detours=12;assert(not block(30,31,135),'Hard per-leg cap must remain bounded')
 print('Corridor boundary, rollback order, exact floor, unrelated polygon and retry limits OK')
 
 -- Synthetic three-polygon corridor: a narrow triangular turn with shared
@@ -69,10 +80,66 @@ do
 end
 print('Real PNAV narrow-turn lookahead and rejection checks passed')
 
+-- Synthetic version-2 fixture: coarse polygons share x=4, but detailed
+-- surface on the second polygon recedes from the edge above y=1.
+-- A player already on its true floor can be recognized only if a
+-- nearby part of that same reciprocal edge is actually walkable.
+do
+    local nav=dofile('modules/pnav.lua')
+    local function u16(n)return string.char(n%256,math.floor(n/256))end
+    local f={[0]=string.char(0,0,0,0),[1]=string.char(0,0,128,63),
+        [4]=string.char(0,0,128,64),[4.5]=string.char(0,0,144,64),[8]=string.char(0,0,0,65)}
+    local function v(x,y)return f[x]..f[y]..f[0]end
+    local function poly(ids,links)
+        local s=string.char(#ids)
+        for _,k in ipairs(ids) do s=s..u16(k) end
+        for _,k in ipairs(links) do s=s..u16(k) end
+        return s
+    end
+    local h=65535
+    local bytes='PNAV'..u16(2)..u16(6)..u16(2)..v(0,0)..v(4,0)..v(8,0)..v(0,4)..v(4,4)..v(8,4)..
+        poly({0,1,4,3},{h,1,h,h})..poly({1,2,5,4},{h,h,h,0})
+    bytes=bytes..u16(4)..u16(2)..v(0,0)..v(4,0)..v(4,4)..v(0,4)..string.char(0,1,2,0,2,3)..
+        u16(8)..u16(4)..v(4,0)..v(8,0)..v(8,1)..v(4,1)..v(4.5,1)..v(8,1)..v(8,4)..v(4.5,4)..
+        string.char(0,1,2,0,2,3,4,5,6,4,6,7)
+    local path=os.tmpname();local file=assert(io.open(path,'wb'));file:write(bytes);file:close()
+    local mesh=assert(nav.load(path,function()end));os.remove(path)
+    local m={x=5,y=2,z=0}
+    assert(nav.probe(mesh,m,function()end).id==1)
+    assert(nav.near_portal(mesh,0,1,m,1.5),'Valid nearby detail edge missed')
+    assert(not nav.near_portal(mesh,0,1,m,1.1),'No detail crossing within radius')
+    assert(not nav.near_portal(mesh,0,1,{x=5,y=2,z=3},1.5),'Wrong level accepted')
+end
+print('Synthetic detailed portal hole and floor rejection passed')
+
 if arg[1] then
     local nav=dofile('modules/pnav.lua')
     local no=function()end
     local mesh=assert(nav.load(arg[1],no))
+    -- Earlier test.4 trace: exact player polygon was two portals ahead.
+    -- Nearest edge projection lands in a detail hole; a neighboring
+    -- sampled point on the same reciprocal portal is valid.
+    local logged={x=-449.2953,y=-407.2064,z=-.3280}
+    local hit=nav.probe(mesh,logged,no)
+    assert(hit.id==18624 and hit.delta<.2)
+    local catchRoute=assert(nav.plan(mesh,18908,18624,logged,no))
+    assert(#catchRoute==3 and catchRoute[2].poly==18910)
+    local n,on,catch=follow.advance({route=catchRoute},nav,mesh,logged)
+    assert(n==1 and on and catch and catch.crossings==2)
+    print('Exact Jugner detail-gap catch-up reproduced and fixed')
+    -- Most recent reverse-direction trip stopped after three unrelated
+    -- detours, while steering a multi-portal shortcut from polygon 17619.
+    local stalled={x=-409.467,y=-355.296,z=-.196}
+    local final={x=-583.857,y=-441.110,z=-6.844}
+    local startId,goalId=nav.pair(mesh,nav.start(mesh,stalled,no),nav.goal(mesh,final,no),no)
+    assert(startId==17619)
+    local shortJob={route=assert(nav.plan(mesh,startId,goalId,final,no))}
+    follow.target(shortJob,nav,mesh,stalled)
+    assert(shortJob.lookahead and shortJob.lookahead.index<#shortJob.route-1)
+    assert(follow.retry_crossing(shortJob,nav,mesh,stalled,nav.probe(mesh,stalled,no)))
+    local shortTarget=follow.target(shortJob,nav,mesh,stalled)
+    assert(shortJob.lookahead.index==#shortJob.route-1 and nav.inside(mesh,17620,shortTarget))
+    print('Latest Jugner stall: verified shorter alternative steering target')
     local failure={x=224.6333,y=392.7881,z=.7793}
     local dest={x=-583.857,y=-441.110,z=-6.844}
     local a,b=nav.pair(mesh,nav.start(mesh,failure,no),nav.goal(mesh,dest,no),no)

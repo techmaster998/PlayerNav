@@ -18,16 +18,36 @@ return function(nav,res,clock)
         local legacy=dir..z..'.pnav'
         if exists(legacy) then return legacy end
     end
-    function M.reset() current,loaded,path,task,checked=nil,nil,nil,nil,nil;warm=nil end
+    function M.reset(entering)
+        current,loaded,path,task,checked=nil,nil,nil,nil,nil
+        if not warm or warm.zone~=entering then warm=nil end
+    end
     function M.file(z,force)
         return (not force and current==z and loaded and path) or resolve(z)
     end
     local function begin(z,file)
+        local arriving=warm and warm.zone==z and warm.file==file and warm
         M.reset()
         current,path,checked=z,file,true
         if file then
             task=coroutine.create(function()
-                return nav.load(file,function() if clock()>=deadline then coroutine.yield() end end)
+                local function pause() if clock()>=deadline then coroutine.yield() end end
+                local prepared
+                if arriving then
+                    -- Resume a partially completed preload instead of throwing
+                    -- away forty seconds of work at the zone boundary.
+                    prepared=arriving.mesh
+                    while arriving.task do
+                        local ok,result=coroutine.resume(arriving.task)
+                        if not ok then arriving.task=nil;break end
+                        if coroutine.status(arriving.task)=='dead' then
+                            prepared=result;arriving.task=nil
+                        else coroutine.yield() end
+                    end
+                end
+                -- Reread and compare actual payload bytes; installing/rebaking
+                -- a zone while walking cannot reuse stale warmed geometry.
+                return nav.load(file,pause,prepared)
             end)
         end
     end
@@ -38,6 +58,7 @@ return function(nav,res,clock)
         if coroutine.status(task)=='dead' then loaded=result;task=nil end
     end
     function M.get(z,file,pause,force)
+        if force then warm=nil end
         if force or current~=z or path~=file or (not loaded and not task) then
             begin(z,file)
         end
@@ -53,22 +74,31 @@ return function(nav,res,clock)
     -- Warm only the next zone, at low priority while walking. Completed
     -- data enters nav's bounded byte-exact cache; arrival rereads the file.
     function M.warm(z)
-        if not z or z==current then warm=nil;return end
+        if not z or z==current then return end
         if not warm or warm.zone~=z then
             local file=resolve(z)
-            warm={zone=z}
+            warm={zone=z,file=file,next=0}
             if file then
                 warm.task=coroutine.create(function()
-                    return nav.load(file,function()if clock()>=deadline then coroutine.yield() end end)
+                    local function pause()if clock()>=deadline then coroutine.yield() end end
+                    local mesh=nav.load(file,pause)
+                    if mesh and nav.route_hash then nav.route_hash(mesh,pause) end
+                    return mesh
                 end)
             end
         end
         if not warm.task then return end
-        deadline=clock()+.0015
+        local started=clock()
+        if started<warm.next then return end
+        deadline=started+.002
         local ok,result=coroutine.resume(warm.task)
+        local duration=clock()-started
+        -- Back off after an allocation/GC/IO spike rather than adding
+        -- another expensive background callback on the next frame.
+        if duration>.012 then warm.next=clock()+math.min(.5,duration*4) end
         if not ok then warm.task=nil;return 'Zone '..z..' preload unavailable: '..tostring(result) end
         if coroutine.status(warm.task)=='dead' then
-            warm.task=nil
+            warm.task=nil;warm.mesh=result
             if result then return 'Zone '..z..' preloaded.' end
         end
     end

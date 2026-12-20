@@ -102,8 +102,8 @@ end
 -- recently traversed polygon can identify a failing *directed* portal.
 -- Blacklist only that edge, only for this leg. Never replan from an
 -- unrelated polygon, a wrong floor, or an unresolved final approach.
-function M.detour(j,hit,stalled)
-    if (j.detours or 0)>=3 or not hit or hit.id==nil or
+function M.detour(j,hit,stalled,m)
+    if (j.detours or 0)>=12 or not hit or hit.id==nil or
        not hit.delta or not (hit.delta<1.25) then return end
     local route=j.route
     local n=#route
@@ -122,12 +122,20 @@ function M.detour(j,hit,stalled)
         end
     end
     if not to or from==to then return end
+    -- A new obstruction far beyond the prior recovery is not the same
+    -- failed crossing. Limit each local cluster to three attempts and
+    -- retain a hard ceiling and all exclusions for the entire leg.
+    local window=j.detourWindow or (j.detours or 0)
+    if m and j.detourAnchor and distance(m,j.detourAnchor)>=40 then window=0 end
+    if window>=3 then return end
     j.avoid=j.avoid or {}
     j.avoid[from]=j.avoid[from] or {}
     if j.avoid[from][to] then return end
     j.avoid[from][to]=true
     j.detours=(j.detours or 0)+1
-    return {from=from,to=to,target=route[1],attempt=j.detours}
+    j.detourWindow=window+1
+    if m and (window==0 or not j.detourAnchor) then j.detourAnchor={x=m.x,y=m.y} end
+    return {from=from,to=to,target=route[1],attempt=j.detours,window=j.detourWindow}
 end
 -- A same-floor unexpected polygon directly adjacent to the current route
 -- can safely become a new A* start. Do not blacklist an edge just because
@@ -148,6 +156,26 @@ function M.rejoin(j,nav,g,m,hit)
     j.rejoins=(j.rejoins or 0)+1
     return {from=hit.id,to=expected,target=route[1],attempt=j.rejoins,rejoin=true}
 end
+-- Do not immediately blacklist the first gate when a long, certified
+-- shortcut is obstructed. Attempt a shorter single-portal movement once
+-- per directed crossing; ordinary stall handling resumes if it fails.
+function M.retry_crossing(j,nav,g,m,hit)
+    local n=#j.route
+    local ahead=j.lookahead
+    if n<3 or not ahead or not ahead.index or ahead.index>=n-1 or
+       not hit or hit.id~=j.route[n].poly or not hit.delta or hit.delta>=1.25 or
+       not nav.single_crossing then return end
+    local a,b=j.route[n].poly,j.route[n-1].poly
+    local key=a..':'..b
+    j.shortRetries=j.shortRetries or {}
+    if j.shortRetries[key] then return end
+    local p=nav.single_crossing(g,m,j.route)
+    if not p then return end
+    j.shortRetries[key]=true
+    j.safeRetry={from=a,to=b,point=p}
+    j.lookahead=nil;j.best=nil
+    return true
+end
 -- Use a geometrically certified lookahead near a pair of portals. A
 -- successful command can legally land two polygons ahead on the next tick.
 function M.target(j,nav,g,m)
@@ -155,7 +183,19 @@ function M.target(j,nav,g,m)
     local v=j.route[n]
     local d=distance(v,m)
     local lookahead
-    if n>1 and nav.smooth then
+    local retry=j.safeRetry
+    if retry then
+        if n>1 and retry.from==v.poly and retry.to==j.route[n-1].poly and nav.certify_crossing then
+            local z=nav.certify_crossing(g,m,j.route,retry.point)
+            if z then
+                v={x=retry.point.x,y=retry.point.y,z=z,poly=v.poly}
+                d=distance(v,m)
+                lookahead={from=retry.from,to=retry.to,start=n,index=n-1,point=v}
+            end
+        end
+        if not lookahead then j.safeRetry=nil end
+    end
+    if not lookahead and n>1 and nav.smooth then
         local p,k=nav.smooth(g,m,j.route,j.lookahead)
         if p then
             lookahead={from=v.poly,to=j.route[k].poly,start=n,index=k,point=p}

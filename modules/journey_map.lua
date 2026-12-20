@@ -117,6 +117,17 @@ function M.project(map,p)
     if x<0 or x>1 or y<0 or y>1 then return end
     return x,y
 end
+-- Preserve the immutable route points immediately. Build the schematic
+-- raster only when a renderer actually needs it (game maps use the points).
+function M.capture(route,origin,pause)
+    if not origin or not route or #route==0 or #route>8191 then return end
+    local points={{x=origin.x,y=origin.y,z=origin.z}}
+    for i=#route,1,-1 do
+        local v=route[i];points[#points+1]={x=v.x,y=v.y,z=v.z}
+        if i%64==0 then pause() end
+    end
+    return {points=points,lazy=true}
+end
 function M.tile(nav,mesh,route,origin,pause,capture)
     if not origin or not route or #route==0 then return end
     local minX,maxX,minY,maxY=origin.x,origin.x,origin.y,origin.y
@@ -279,6 +290,18 @@ function M.atlas(view,mode,name,pause,provider)
         C.rect(x+2,y+2,cardW-4,titleH,current and 14 or leg.completed and 10 or 6)
         label(C,x+7,y+5,('%02d %s'):format(i,short(name(leg.zone))),scale,8,floor((cardW-14)/(scale*6)))
         local game=gameMode and provider(leg,current,pause)
+        if not game and tile and tile.lazy then
+            local route={}
+            for j=#tile.points,2,-1 do
+                route[#route+1]=tile.points[j]
+                if j%64==0 then pause() end
+            end
+            local raster=M.tile(nil,nil,route,tile.points[1],pause)
+            if raster then
+                for k,v in pairs(raster) do tile[k]=v end
+                tile.lazy=nil
+            end
+        end
         if game then
             local size=min(contentW,contentH)
             local tx=contentX+floor((contentW-size)/2);local ty=contentY+floor((contentH-size)/2)

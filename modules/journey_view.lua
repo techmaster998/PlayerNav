@@ -4,6 +4,8 @@ return function(clock)
     local M={}
     local trip,serial,revision=nil,0,0
     local review
+    local dir=debug.getinfo(1,'S').source:sub(2):match('^(.*[/\\])') or 'modules/'
+    local sameOrigin=assert(loadfile(dir..'gate_routes.lua'))().same_origin
     local function changed() revision=revision+1 end
     local DEFAULT_SPEED=4.5
     local DEFAULT_TRANSITION=15 -- loading/settling estimate, refined in-session
@@ -71,7 +73,7 @@ return function(clock)
             leg.crossing=distance(point(edge.a),point(edge.b)) or 0
             local nextLeg=trip.legs[trip.index+1]
             local new=point(edge.arrival)
-            if nextLeg and new and (not nextLeg.origin or distance(new,nextLeg.origin)>.01 or new.z~=nextLeg.origin.z) then
+            if nextLeg and new and not sameOrigin(nextLeg.origin,new) then
                 local replacement=roughLeg(nextLeg.zone,new,nextLeg.goal,nextLeg.edge)
                 if nextLeg.source=='arrival' then replacement.source='arrival';replacement.distance=0 end
                 trip.legs[trip.index+1]=replacement
@@ -177,9 +179,19 @@ return function(clock)
         trip.previewReady=trip.preview and type(reason)=='string' and reason:find('preview only',1,true)~=nil
         trip.previous=nil;changed()
     end
-    function M.identity()
-        if review then return review.id,revision end
-        if trip then return trip.id,revision end
+    function M.identity(mode)
+        local state=review or trip
+        if not state then return end
+        -- An atlas changes as other legs are planned or completed, but a
+        -- current-zone texture depends only on its own tile and status.
+        local signature
+        if mode and (mode=='local' or mode=='game-local' or mode:match('^ffxidb:')) then
+            local leg=state.legs[state.index]
+            if leg then
+                signature=table.concat({state.index,leg.zone,tostring(leg.map),leg.source or '',tostring(leg.completed),tostring(leg.previewFailed)},':')
+            end
+        end
+        return state.id,revision,signature
     end
     function M.resume()
         if not trip or not trip.previewReady or review then return false end

@@ -61,3 +61,12 @@ assert(game.boxes[2].mapId==0 and #gb==54+game.width*game.height*3)
 assert(gb:find(string.char(13,67,155),55,true),'Imported BGR map background')
 assert(gb:find(string.char(255,216,101),55,true),'Current route overlay')
 print('Game atlas: offline projection, floor rejection, multiple imported cards and fallback passed')
+
+local lazy=map.capture(route,p(0,0),no)
+assert(lazy.lazy and lazy.points and not lazy.pixels)
+local v={id=9,mapRevision=1,index=1,legs={{zone=1,source='offline',map=lazy}}}
+assert(map.atlas(v,'game-atlas',name,no,function()return tile end).gameCount==1)
+assert(lazy.lazy and not lazy.pixels,'Game image unnecessarily rasterized the mesh schematic')
+assert(map.atlas(v,'atlas',name,no).boxes[1])
+assert(not lazy.lazy and lazy.pixels,'Fallback schematic did not rasterize on demand')
+print('Lazy route tile shares captured points and rasterizes only on demand')

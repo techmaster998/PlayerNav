@@ -16,6 +16,7 @@ return function(api,clock,path)
     local mapData,mapBounds,mapRows,mapTexture,mapMarker,mapBackdrop,mapShadow,mapAsset
     local texturePool,activeTexture={},nil
     local mapRequestMode,assetVisible,assetFailed,lastMapLayout=nil,false,false,nil
+    local mapCompanionMode
     local drawMap
     local textureAvailable=rectangles and prim.set_texture
     local mapVisible=false
@@ -469,7 +470,7 @@ return function(api,clock,path)
         if state.busy then line('Navigation active. Stop before changes.','muted') end
     end
     local function build(state,marks)
-        groups={};mapData=nil;mapRows=nil;mapRequestMode=nil
+        groups={};mapData=nil;mapRows=nil;mapRequestMode=nil;mapCompanionMode=nil
         if hidden then return end
         if not expanded then
             line(state.busy and ' [PN *] ' or ' [PN] ','title','title')
@@ -570,6 +571,9 @@ return function(api,clock,path)
                             realPoint=api.ffxidbPosition(view.legs[view.index].zone,view.player)
                             if mapMode=='local' and realPoint then mapRequestMode='ffxidb:'..realPoint.map end
                         end
+                        if mapMode=='atlas' then
+                            mapCompanionMode=enabled and (view.historyReview and 'game-local' or realPoint and not assetFailed and ('ffxidb:'..realPoint.map)) or 'local'
+                        else mapCompanionMode=enabled and 'game-atlas' or 'atlas' end
                         local atlas=api.journeyMap(mapRequestMode)
                         if atlas and atlas.id==view.id and atlas.mode==mapRequestMode and atlas.path then
                             local layout=atlas.mode..':'..atlas.width..':'..atlas.height
@@ -770,7 +774,7 @@ return function(api,clock,path)
         if modal then cancelEdit();refresh(true) end
     end
     function M.mapRequest()
-        if not hidden and expanded and tab=='Journey' and mapOpen and textureAvailable then return mapRequestMode end
+        if not hidden and expanded and tab=='Journey' and mapOpen and textureAvailable then return mapRequestMode,mapCompanionMode end
     end
     function M.tick()
         if press and windower.has_focus and not windower.has_focus() then

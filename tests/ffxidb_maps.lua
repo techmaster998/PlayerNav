@@ -81,3 +81,15 @@ assert(not missing and reason:find('Manager',1,true))
 zone=232;assert(not provider(view,'ffxidb:0',function()end))
 io.open=old
 print('FFXIDB map provider: opt-in, image discovery, dimension checks, valid transparent PNG, separated floors and fallback OK')
+
+-- Whole journey and local overlay can share a verified live projection.
+zone=231
+local single={p(0,0,0),p(10,10,0)}
+local queries=0
+local function lookup(x,y,z)queries=queries+1;return 0,x+256,y+256 end
+local png,projection=f.overlay(single,231,0,lookup,current,function()end)
+assert(png and projection and queries>0)
+local before=queries
+local reused=assert(f.overlay(single,231,0,lookup,current,function()end,projection))
+assert(queries==before and reused==png,'Same map projection recalculated')
+print('Shared current-map projection reused without additional game lookups')

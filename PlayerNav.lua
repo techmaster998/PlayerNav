@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.9-test.4'
+_addon.version = '0.8.9-test.5'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -1189,12 +1189,17 @@ local exits=assert(loadfile(windower.addon_path..'modules/crossings.lua'))()
 local nav=assert(loadfile(windower.addon_path..'modules/pnav.lua'))()
 local cache=assert(loadfile(windower.addon_path..'modules/zone_mesh.lua'))()(nav,res,clock)
 local worldPlanner=assert(loadfile(windower.addon_path..'modules/world_route.lua'))()
+previewState.sameOrigin=assert(loadfile(windower.addon_path..'modules/gate_routes.lua'))().same_origin
 local follower=assert(loadfile(windower.addon_path..'modules/route_follow.lua'))()
 local function has_mesh(z) return cache.file(z)~=nil end
 -- Retain a compact current-leg tile. If the optional display fails,
 -- leave route following unchanged.
 local function preview_map(mesh,route,origin,pause,force)
     if not force and not (windower.prim and windower.prim.set_texture) then return end
+    if not force and not mesh then
+        local captured=journeyMap.capture(route,origin,pause)
+        if captured then return captured end
+    end
     local task=coroutine.create(function() return journeyMap.tile(nav,mesh,route,origin,pause,true) end)
     while true do
         local ok,result=coroutine.resume(task)
@@ -1253,6 +1258,7 @@ local function begin_mesh(z,m,dest,mode,tracking,carry)
         end
         if job.trip and job.trip[1].auto then
             local edge=job.trip[1]
+            local started=clock()
             local function check(candidate)
                 local ok,reason,detail=exits.bind(nav,mesh,a,candidate,pause)
                 if not ok then
@@ -1272,6 +1278,7 @@ local function begin_mesh(z,m,dest,mode,tracking,carry)
                 end
                 edge=fallback;job.trip[1]=edge
             end
+            journey.event('PLAN_TIMING',('stage=exit_bind zone=%d seconds=%.3f'):format(z,clock()-started))
             dest=edge.a;job.dest=dest
             say(('Catalog exit %d -> %d | approach %.1f %.1f | line %.1f %.1f'):format(z,edge.to,dest.x,dest.y,edge.b.x,edge.b.y))
         end
@@ -1282,8 +1289,8 @@ local function begin_mesh(z,m,dest,mode,tracking,carry)
             local target=nextEdge and nextEdge.a or trip.dest
             local stored=nextEdge and nextEdge.cached
             if not nextEdge then stored=trip.finalCached end
-            if target and arrival and (not stored or not stored.origin or
-                distance(stored.origin.x,stored.origin.y,arrival.x,arrival.y)>.01 or stored.origin.z~=arrival.z) then
+            if target and arrival and (not stored or not previewState.sameOrigin(stored.origin,arrival)) then
+                local started=clock()
                 local function loadFuture(id,p)
                     local path=cache.file(id)
                     return path and nav.load(path,p)
@@ -1292,6 +1299,7 @@ local function begin_mesh(z,m,dest,mode,tracking,carry)
                 local revised=previewState.future(z2,arrival,target,pause,loadFuture)
                 if not revised then return 'Preview incomplete: corrected arrival path unavailable.' end
                 revised.map=preview_map(nil,revised.route,revised.origin,pause,true)
+                journey.event('PLAN_TIMING',('stage=corrected_arrival zone=%d seconds=%.3f'):format(z2,clock()-started))
                 if nextEdge then nextEdge.cached=revised else trip.finalCached=revised end
             end
             journeyView.itinerary(trip)
@@ -1310,12 +1318,14 @@ local function begin_mesh(z,m,dest,mode,tracking,carry)
         local target=b.approach or dest
         local stored=job.trip and job.trip[1] and job.trip[1].cached or job.cachedPlan
         local route
+        local started=clock()
         if stored and not a.entry then
             route=nav.cached_plan(mesh,first,goal,target,stored,pause,job.avoid)
             journey.event('STATIC_ROUTE',route and 'Validated cached corridor from actual start polygon.' or 'Cached corridor does not match live arrival; using A*.')
         end
         local reused=route~=nil
         if not route then route=nav.plan(mesh,first,goal,target,pause) end
+        journey.event('PLAN_TIMING',('stage=local_corridor zone=%d seconds=%.3f cached=%s'):format(z,clock()-started,tostring(reused)))
         if not route then return 'PNAV: disconnected floors. No movement.' end
         if b.approach then
             say(('PNAV: goal %.2f yalms off mesh. Approaching edge at %.2f %.2f.'):format(
@@ -1330,10 +1340,12 @@ local function begin_mesh(z,m,dest,mode,tracking,carry)
         end
         journey.route(z,route,total,clock()-job.start,pause)
         local map
+        started=clock()
         if reused and stored.map and stored.origin and
             distance(origin.x,origin.y,stored.origin.x,stored.origin.y)<=.25 and math.abs(origin.z-stored.origin.z)<=.25 then
             map=stored.map
         else map=preview_map(mesh,route,origin,pause,mode=='route') end
+        journey.event('PLAN_TIMING',('stage=route_tile zone=%d seconds=%.3f'):format(z,clock()-started))
         journeyView.plan(z,route,total,origin,job.trip and job.trip[1],map)
         local info=('PNAV %s | %d crossings | %.1f horizontal yalms'):format(reused and 'cached' or 'A*',#route-1,total)
         if mode=='route' then
@@ -1440,18 +1452,19 @@ end
 -- A failed detour never falls back to an unsafe straight-line command.
 local function detour_mesh(j,m,hit,stalled,now)
     if j.readiness then return false end
-    local plan=follower.detour(j,hit,stalled)
+    local plan=follower.detour(j,hit,stalled,m)
     if not plan and not stalled then plan=follower.rejoin(j,nav,j.mesh,m,hit) end
     if not plan then return false end
     stopmove()
     local origin={x=m.x,y=m.y,z=m.z}
     j.detourOrigin=origin
     j.stage='planning';j.stageStart=now;j.stageNotice=nil
-    j.route=nil;j.recentRoute=nil;j.lookahead=nil;j.best=nil;j.off=nil;j.nearAt=nil;j.at=nil
+    j.route=nil;j.recentRoute=nil;j.lookahead=nil;j.safeRetry=nil;j.best=nil;j.off=nil;j.nearAt=nil;j.at=nil
     journeyView.count('detours')
     journey.event('ROUTE_DETOUR',('zone=%d from=%d to=%d attempt=%d reason=%s'):format(
         j.zone,plan.from,plan.to,plan.attempt,plan.rejoin and 'neighbor' or stalled and 'stall' or 'rollback'))
-    say((plan.rejoin and 'PNAV entered an adjacent polygon. Rejoining route (%d/3).' or 'PNAV crossing blocked. Checking alternate route (%d/3).'):format(plan.attempt))
+    say(plan.rejoin and ('PNAV entered an adjacent polygon. Rejoining route (%d/3).'):format(plan.attempt) or
+        ('PNAV crossing blocked. Alternate route %d (local attempt %d/3).'):format(plan.attempt,plan.window))
     j.task=coroutine.create(function()
         local function pause()
             if clock()>=j.slice then coroutine.yield() end
@@ -1591,8 +1604,9 @@ local function mesh_tick(now)
             say(('PNAV %s... %.0fs elapsed. //pn stop cancels.'):format(j.stage,elapsed))
             j.stageNotice=now
         end
-        -- World planning is read-only and CPU-bound; keep each frame bounded.
-        j.slice=clock()+(j.world and .004 or .002)
+        -- Stopped planning gets a slightly larger slice than background
+        -- walking work. Keep the callback cooperative and cancellable.
+        j.slice=clock()+(j.world and .006 or .004)
         local ok,result=coroutine.resume(j.task)
         if not ok then return finish('PNAV: '..tostring(result)) end
         if coroutine.status(j.task)~='dead' then return end
@@ -1703,6 +1717,11 @@ local function mesh_tick(now)
     if d<.001 or now-j.at>2 then
         stopmove()
         local hit=nav.probe(mesh,m,function()end)
+        journey.event('ROUTE_STALL',('zone=%d expected=%d actual=%s delta=%s remaining=%d detours=%d'):format(j.zone,route[n].poly,tostring(hit.id),tostring(hit.delta),n,j.detours or 0))
+        if onCurrent and follower.retry_crossing(j,nav,mesh,m,hit) then
+            journey.event('ROUTE_SHORT_RETRY',('zone=%d from=%d to=%d'):format(j.zone,route[n].poly,route[n-1].poly))
+            return
+        end
         if detour_mesh(j,m,hit,true,now) then return end
         return finish('PNAV blocked. Stopped at polygon '..v.poly..'.')
     end
@@ -2156,6 +2175,7 @@ windower.register_event('keyboard',function(...)
     return result
 end)
 windower.register_event('prerender',function()
+    local started=clock()
     if gui then
         local ok,err=pcall(gui.tick)
         if not ok then guiFailed(err) end
@@ -2163,10 +2183,12 @@ windower.register_event('prerender',function()
     -- Make optional previews only when requested. Give movement and live
     -- planning priority; drop an unloaded mesh before a live replan starts.
     if previewState.cacheReset then journeyPreview.clear();previewState.cacheReset=nil end
-    local mode=gui and gui.mapRequest()
+    local mode,companion
+    if gui then mode,companion=gui.mapRequest() end
     local allow=not S or (S.phase=='pnav' and not S.task)
-    local ok,err=pcall(journeyPreview.tick,mode,allow,clock())
+    local ok,err=pcall(journeyPreview.tick,mode,allow,clock(),companion)
     if not ok then journeyPreview.clear();journey.event('MAP_PREVIEW_FAILED',tostring(err)) end
+    previewState.uiSeconds=clock()-started
 end)
 windower.register_event('prerender',function()
     quiet.tick()
@@ -2179,6 +2201,11 @@ windower.register_event('prerender',function()
     end
     if S and (S.phase=='learn' or S.phase=='cross' or S.phase=='settle') then
         local ok,err=pcall(travel_tick,now)
+        if ok and S and (S.phase=='cross' or S.phase=='settle') then
+            local future=S.phase=='settle' and S.zone or S.trip and S.trip[1] and S.trip[1].to
+            local notice=cache.warm(future)
+            if notice then journey.event('MESH_WARM',notice) end
+        end
         if not ok then finish('Walking exit stopped: '..tostring(err)) end
         return
     end
@@ -2190,11 +2217,12 @@ windower.register_event('prerender',function()
         local mode=S.task and 'planning' or 'following'
         local started=clock()
         local ok,err=pcall(mesh_tick,now)
-        if ok and S and S.phase=='pnav' and not S.task and not S.readiness and S.trip and S.trip[1] then
+        if ok and S and S.phase=='pnav' and not S.task and not S.readiness and S.trip and S.trip[1] and not journeyPreview.busy() then
             local notice=cache.warm(S.trip[1].to)
             if notice then journey.event('MESH_WARM',notice) end
         end
-        journey.performance(now,clock()-started,mode)
+        journey.performance(now,clock()-started+(previewState.uiSeconds or 0),mode)
+        previewState.uiSeconds=nil
         if not ok then finish('PNAV stopped: '..tostring(err)) end
         return
     end
@@ -2397,7 +2425,7 @@ windower.register_event('zone change',function(newZone)
     previewState.pending=nil;journeyView.cancel_preview()
     journeyPreview.cancel()
     if gui then pcall(gui.cancelEditor) end
-    cache.reset()
+    cache.reset(newZone or zone())
     if mark then mark.gap=true;mark.points={} end
     geo_checkpoint=nil;last_seen=nil;stopmove()
     if not S then return end
