@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.7-test.12'
+_addon.version = '0.8.8-test.1'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -20,6 +20,13 @@ end
 local journey=assert(loadfile(windower.addon_path..'modules/journey_log.lua'))().open(
     windower.addon_path..'diagnostics/',clock,windower.addon_path..'data/',ensure_diagnostics)
 local function say(t) journey.event('CHAT',t); windower.add_to_chat(207,'[PN] '..t) end
+local journeyView=assert(loadfile(windower.addon_path..'modules/journey_view.lua'))()(clock)
+local journeyMap=assert(loadfile(windower.addon_path..'modules/journey_map.lua'))().open(
+    windower.addon_path..'cache/',ensure_diagnostics)
+local function sample_journey(now,j,m,v,d)
+    journeyView.sample(now,j,m)
+    journey.sample(now,j,m,v,d)
+end
 -- The saved player file contains only the successfully located character name.
 local target_path=windower.addon_path..'data/last_player.txt'
 local last_player
@@ -45,7 +52,7 @@ local function finish(t)
     if S and S.map and S.phase=='search' and not S.map.direct and zone()==S.zone then
         checkpoint={name=S.name,zone=S.zone,goal=S.map.goal,from=S.map.from,visited=S.map.visited,plan=S.map.plan}
     end
-    stopmove(); S=nil; if t then say(t) end; journey.finish(t or 'Task ended') end
+    stopmove(); journeyView.finish(t or 'Task ended'); S=nil; if t then say(t) end; journey.finish(t or 'Task ended') end
 local function aa(t) windower.send_command('lua c autoattack '..t) end
 -- Read-only status duration tracking, using the same clock as AutoAttack.
 local protection_end = {}
@@ -1175,12 +1182,25 @@ local cache=assert(loadfile(windower.addon_path..'modules/zone_mesh.lua'))()(nav
 local worldPlanner=assert(loadfile(windower.addon_path..'modules/world_route.lua'))()
 local follower=assert(loadfile(windower.addon_path..'modules/route_follow.lua'))()
 local function has_mesh(z) return cache.file(z)~=nil end
-local function begin_mesh(z,m,dest,mode,tracking)
+-- Optional texture generation is isolated from the navigation coroutine:
+-- if a cache write or renderer capability fails, the route still runs.
+local function preview_map(mesh,route,origin,pause)
+    if not (windower.prim and windower.prim.set_texture) then return end
+    local task=coroutine.create(function() return journeyMap(nav,mesh,route,origin,pause) end)
+    while true do
+        local ok,result=coroutine.resume(task)
+        if not ok then journey.event('MAP_PREVIEW_FAILED',tostring(result));return end
+        if coroutine.status(task)=='dead' then return result end
+        coroutine.yield()
+    end
+end
+local function begin_mesh(z,m,dest,mode,tracking,carry)
     local origin={x=m.x,y=m.y,z=m.z}
     local job={tracking=tracking,dest=dest,zone=z,phase='pnav',name='PNAV '..mode,start=clock()}
     job.stage='loading';job.stageStart=job.start
     S=job
     if mode~='mesh' and mode~='maps' then
+        if not carry then journeyView.begin(z,origin,dest,mode=='route') end
         local logError=journey.start(z,origin,dest,mode)
         if logError then say(logError) end
         journey.event('LEG',('zone=%d mode=%s'):format(z,mode))
@@ -1254,6 +1274,8 @@ local function begin_mesh(z,m,dest,mode,tracking)
             prev=v
         end
         journey.route(z,route,total,clock()-job.start,pause)
+        local map=preview_map(mesh,route,origin,pause)
+        journeyView.plan(z,route,total,origin,job.trip and job.trip[1],map)
         local info=('PNAV A* | %d crossings | %.1f horizontal yalms'):format(#route-1,total)
         if mode=='route' then return info..' | preview only.' end
         job.entry=a.entry
@@ -1270,16 +1292,16 @@ local function next_leg(trip,m)
     local edge=trip[1]
     if not edge then
         if not trip.dest then return finish('Entered destination zone '..zone()..'.') end
-        return begin_mesh(trip.dest.zone,m,trip.dest,'return')
+        return begin_mesh(trip.dest.zone,m,trip.dest,'return',nil,true)
     end
     if edge.from~=zone() then return finish('Wrong departure zone.') end
-    begin_mesh(edge.from,m,edge.a,'exit')
+    begin_mesh(edge.from,m,edge.a,'exit',nil,true)
     S.trip=trip
 end
 
 local function travel_tick(now)
     local s=S
-    journey.sample(now,s,position(),nil,nil)
+    sample_journey(now,s,position(),nil,nil)
     if now>s.untilTime then return finish('Walking exit timed out. Stopped.') end
     local z=zone()
     if s.phase=='learn' then
@@ -1349,6 +1371,7 @@ local function detour_mesh(j,m,hit,stalled,now)
     j.detourOrigin=origin
     j.stage='planning';j.stageStart=now;j.stageNotice=nil
     j.route=nil;j.recentRoute=nil;j.lookahead=nil;j.best=nil;j.off=nil;j.nearAt=nil;j.at=nil
+    journeyView.count('detours')
     journey.event('ROUTE_DETOUR',('zone=%d from=%d to=%d attempt=%d reason=%s'):format(
         j.zone,plan.from,plan.to,plan.attempt,plan.rejoin and 'neighbor' or stalled and 'stall' or 'rollback'))
     say((plan.rejoin and 'PNAV entered an adjacent polygon. Rejoining route (%d/3).' or 'PNAV crossing blocked. Checking alternate route (%d/3).'):format(plan.attempt))
@@ -1421,11 +1444,14 @@ local function detour_mesh(j,m,hit,stalled,now)
                     prev=v
                 end
                 journey.route(j.zone,nextRoute,total,clock()-now,pause)
-                -- Logging the route also yields. Confirm the start again
-                -- before publishing it to the movement loop.
+                -- Logging and the optional map can yield. Do not publish
+                -- a route unless the player's start is still verified.
+                local map
+                if aligned() then map=preview_map(j.mesh,nextRoute,start,pause) end
                 if aligned() then
                     j.routeTimeout=math.max(j.routeTimeout or 120,clock()-j.start+math.ceil(total/4+60))
                     j.route=nextRoute
+                    journeyView.plan(j.zone,nextRoute,total,start,j.trip and j.trip[1],map)
                     journey.event('ROUTE_DETOUR_ANCHOR',('zone=%d actual=%d planned_from=%d retry=%d'):format(
                         j.zone,at.id,plan.from,retry))
                     journey.event('ROUTE_DETOUR_READY',('zone=%d crossings=%d distance=%.2f'):format(j.zone,#nextRoute-1,total))
@@ -1470,7 +1496,7 @@ local function mesh_tick(now)
             if now>=track.replan then
                 stopmove()
                 track.replan=now+1
-                return begin_mesh(j.zone,m,{x=t.x,y=t.y,z=t.z},'approach',track)
+                return begin_mesh(j.zone,m,{x=t.x,y=t.y,z=t.z},'approach',track,true)
             end
             stopmove();j.waiting=true
         else j.waiting=nil end
@@ -1504,7 +1530,7 @@ local function mesh_tick(now)
             local trip=j.tripReady
             say('Region-connected walking route: '..j.routeName)
             if j.preview then
-                begin_mesh(j.zone,m,trip[1].a,'route')
+                begin_mesh(j.zone,m,trip[1].a,'route',nil,true)
                 S.trip=trip
             else
                 next_leg(trip,m)
@@ -1538,6 +1564,7 @@ local function mesh_tick(now)
     local route=j.route
     local n,onCurrent,catchup=follower.advance(j,nav,mesh,m)
     if catchup then
+        journeyView.count('catchups')
         journey.event('ROUTE_CATCHUP',('zone=%d expected_poly=%d actual_poly=%d crossings=%d height_delta=%.3f'):format(
             j.zone,catchup.expected,catchup.actual,catchup.crossings,catchup.delta))
     end
@@ -1546,6 +1573,7 @@ local function mesh_tick(now)
     if not onCurrent then
         local recovered=follower.recover(j,nav,mesh,m)
         if recovered then
+            journeyView.count('recoveries')
             stopmove()
             journey.event('ROUTE_RECOVER',('zone=%d expected_poly=%d actual_poly=%d restored=%d retry=%d height_delta=%.3f'):format(
                 j.zone,recovered.expected,recovered.actual,recovered.restored,recovered.count,recovered.delta))
@@ -1553,7 +1581,7 @@ local function mesh_tick(now)
         end
     end
     v,d=follower.target(j,nav,mesh,m)
-    journey.sample(now,j,m,v,d)
+    sample_journey(now,j,m,v,d)
     if n==1 and track and d<=1.65 and math.abs(m.z-v.z)<1.25 then
         stopmove();j.check=nil
         if not j.nearAt then j.nearAt=now end
@@ -1565,6 +1593,7 @@ local function mesh_tick(now)
             return finish(j.trip[1].auto and 'Cannot reach the catalog exit safely on this mesh.' or 'Cannot reach the recorded exit safely.')
         end
         stopmove()
+        journeyView.cross(now)
         S={phase='cross',name='Walking exit',zone=j.zone,trip=j.trip,untilTime=now+50,walkUntil=now+exits.walk_time(j.trip[1]),readiness=j.readiness}
         say('Walking to zone '..j.trip[1].to..'. //pn stop cancels.')
         return travel_tick(now)
@@ -1670,6 +1699,7 @@ local function go_zone(z,m,goal,dest,preview)
         name='World route',stage='checking world route',start=clock()}
     job.stageStart=job.start
     S=job
+    journeyView.begin(z,origin,dest or {zone=goal},preview)
     local logError=journey.start(z,origin,dest or {zone=goal},preview and 'route' or 'travel')
     if logError then say(logError) end
     say(('Checking region-connected route %d -> %d. //pn stop cancels.'):format(z,goal))
@@ -1694,6 +1724,7 @@ local function go_zone(z,m,goal,dest,preview)
         local planner=worldPlanner(exits,nav,has_mesh,load,notice,pause,function(id) return cache.file(id) end)
         local trip,detail=planner.plan(z,goal,origin,dest)
         if not trip then return detail end
+        journeyView.itinerary(trip)
         job.tripReady,job.routeName=trip,detail
     end)
 end
@@ -1895,7 +1926,7 @@ do
         local factory=assert(loadfile(windower.addon_path..'modules/gui.lua'))()
         return factory({
             version=_addon.version,command=command,marks=destinations.list,getMark=destinations.get,
-            edit=edit_destination,zoneName=zoneName,
+            edit=edit_destination,zoneName=zoneName,journey=function() return journeyView.snapshot(S,position()) end,
             state=function()
                 return {zone=zone(),busy=S~=nil,status=S and S.name or nil,
                     stage=S and (S.task and S.stage or S.phase) or nil,
@@ -2161,6 +2192,7 @@ windower.register_event('zone change',function(newZone)
         return finish(ok and msg or 'Could not save exit.')
     elseif S.phase=='cross' then
         if z~=S.trip[1].to then return finish('Unexpected zone. Return stopped.') end
+        journeyView.enter(z,clock())
         table.remove(S.trip,1)
         S={phase='settle',zone=z,trip=S.trip,name='Waiting for zone',untilTime=clock()+60}
         say('Entered zone '..z..'. Waiting for normal movement.')

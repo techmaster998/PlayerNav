@@ -15,3 +15,5 @@ PreviewCache/
 /data/journey-*.tsv
 /data/journey-index.txt
 /diagnostics/
+
+/cache/

@@ -1,0 +1,198 @@
+-- In-memory journey analytics, independent of diagnostic logging. No mesh
+-- searches, file reads, or movement commands occur in this model.
+return function(clock)
+    local M={}
+    local trip
+    local DEFAULT_SPEED=4.5
+    local DEFAULT_TRANSITION=15 -- loading/settling estimate, refined in-session
+    local function point(p)
+        if p and type(p.x)=='number' and type(p.y)=='number' then
+            return {x=p.x,y=p.y,z=p.z}
+        end
+    end
+    local function distance(a,b)
+        if not a or not b then return nil end
+        return math.sqrt((a.x-b.x)^2+(a.y-b.y)^2)
+    end
+    local function roughLeg(zone,origin,goal,edge)
+        local d=distance(point(origin),point(goal))
+        local crossing=edge and distance(point(edge.a),point(edge.b)) or 0
+        if edge and d and crossing then d=d+crossing end
+        return {zone=zone,origin=point(origin),goal=point(goal),crossing=crossing,
+            nextZone=edge and edge.to or nil,distance=d,source='direct',travelled=0,stationary=0}
+    end
+    function M.begin(z,m,dest,preview)
+        local now=clock()
+        local target=dest or {}
+        trip={active=true,preview=not not preview,started=now,origin=point(m),
+            destination={name=target.name,zone=target.zone or z,point=point(target)},
+            legs={roughLeg(z,m,(not target.zone or target.zone==z) and target or nil)},index=1,travelled=0,stationary=0,
+            movementSeconds=0,movementDistance=0,detours=0,catchups=0,recoveries=0,
+            transition=DEFAULT_TRANSITION,transitions=0,legStarted=now}
+    end
+    function M.itinerary(edges)
+        if not trip or not trip.active then return end
+        local legs={}
+        local origin=trip.origin
+        for i,e in ipairs(edges) do
+            legs[i]=roughLeg(e.from,origin,e.a,e)
+            origin=e.arrival
+        end
+        if #edges>0 then
+            local z=edges[#edges].to
+            local target=trip.destination.point
+            local last=roughLeg(z,origin,target)
+            if not target then last.distance=0;last.source='arrival' end
+            legs[#legs+1]=last
+        end
+        if #legs>0 then trip.legs=legs;trip.index=1 end
+    end
+    -- Route is the reverse stack used by the follower. Prefix lengths
+    -- are immutable for the plan; popping points is O(1) to account for.
+    function M.plan(z,route,total,origin,edge,map)
+        if not trip or not trip.active or not route or #route==0 then return end
+        local leg=trip.legs[trip.index]
+        if not leg or leg.zone~=z then return end
+        if edge then leg.crossing=distance(point(edge.a),point(edge.b)) or 0 end
+        local lengths={[1]=0}
+        for i=2,#route do lengths[i]=lengths[i-1]+distance(route[i-1],route[i]) end
+        leg.source='mesh'
+        leg.planned=total+(leg.crossing or 0)
+        leg.distance=leg.travelled+leg.planned
+        leg.crossings=#route-1
+        leg.lengths=lengths
+        leg.route=route
+        leg.goal=point(route[1])
+        leg.last=point(origin)
+        leg.map=map
+        leg.plannedAt=clock()
+        if trip.transitionStart then
+            -- Measure from beginning the zone crossing through the next
+            -- local plan, excluding sampled walking during the crossing.
+            local elapsed=math.max(0,clock()-trip.transitionStart-(trip.transitionWalking or 0))
+            if elapsed<=90 then
+                trip.transitions=trip.transitions+1
+                trip.transition=(trip.transition*(trip.transitions-1)+math.max(3,elapsed))/trip.transitions
+            end
+            trip.transitionStart=nil;trip.transitionWalking=nil;trip.enteredAt=nil
+        end
+        trip.previous=nil
+    end
+    function M.count(which)
+        if trip and trip.active and trip[which]~=nil then trip[which]=trip[which]+1 end
+    end
+    function M.cross(now)
+        if trip and trip.active then trip.transitionStart=now or clock();trip.transitionWalking=0 end
+    end
+    function M.enter(z,now)
+        if not trip or not trip.active then return end
+        local leg=trip.legs[trip.index]
+        local nextLeg=trip.legs[trip.index+1]
+        if not leg or not nextLeg or nextLeg.zone~=z then return end
+        now=now or clock()
+        leg.elapsed=math.max(0,now-trip.legStarted)
+        leg.completed=true
+        -- Retain scalar analytics, not old zone geometry/routes.
+        leg.route=nil;leg.lengths=nil;leg.map=nil
+        trip.index=trip.index+1;trip.legStarted=now;trip.enteredAt=now
+        trip.previous=nil
+    end
+    function M.sample(now,j,m)
+        if not trip or not trip.active or trip.preview or not m then return end
+        local leg=trip.legs[trip.index]
+        if not leg or j.zone~=leg.zone then return end
+        local p=trip.previous
+        if p then
+            local dt=now-p.time
+            if dt>0 and dt<=1 then
+                local dx,dy=m.x-p.x,m.y-p.y
+                local d=math.sqrt(dx*dx+dy*dy)
+                -- Reject teleport/discontinuous samples. Never count a
+                -- coordinate change across zones as walking distance.
+                if d<=20*dt+1 then
+                    trip.travelled=trip.travelled+d;leg.travelled=leg.travelled+d
+                    if d/dt<.1 then
+                        trip.stationary=trip.stationary+dt;leg.stationary=leg.stationary+dt
+                    else
+                        trip.movementSeconds=trip.movementSeconds+dt
+                        trip.movementDistance=trip.movementDistance+d
+                        if j.phase=='cross' and trip.transitionStart then
+                            trip.transitionWalking=trip.transitionWalking+dt
+                        end
+                    end
+                end
+            end
+        end
+        if not p then p={};trip.previous=p end
+        p.x,p.y,p.time=m.x,m.y,now
+        leg.last=leg.last or {}
+        leg.last.x,leg.last.y,leg.last.z=m.x,m.y,m.z
+    end
+    local function remaining(leg,j,m)
+        if leg.completed then return 0 end
+        if leg.source=='arrival' then return 0 end
+        local pos=point(m) or leg.last
+        if j and j.phase=='cross' and j.trip and j.trip[1] then
+            return distance(pos,point(j.trip[1].b)) or leg.crossing
+        end
+        local route=j and j.route or leg.route
+        if leg.lengths and route and #route>0 and leg.lengths[#route] then
+            return (distance(pos,route[#route]) or 0)+leg.lengths[#route]+(leg.crossing or 0)
+        end
+        if leg.source=='mesh' and leg.planned then return leg.planned end
+        return leg.distance
+    end
+    function M.finish(reason)
+        if not trip or not trip.active then return end
+        local now=clock()
+        trip.active=false;trip.ended=now;trip.reason=reason
+        trip.success=type(reason)=='string' and
+            (reason:find('PNAV arrived',1,true) or reason:find('Entered destination zone',1,true) or
+             reason:find('PNAV reached edge',1,true) or reason:find('Reached ',1,true))~=nil
+        local leg=trip.legs[trip.index]
+        if leg and trip.success then leg.completed=true;leg.elapsed=now-trip.legStarted end
+        trip.previous=nil
+    end
+    function M.snapshot(j,m)
+        if not trip then return end
+        local now=trip.ended or clock()
+        if not trip.active then j=nil;m=nil end
+        local currentLeg=trip.legs[trip.index]
+        if not j or not currentLeg or j.zone~=currentLeg.zone then j=nil;m=nil end
+        local speed=trip.movementSeconds>=3 and trip.movementDistance/trip.movementSeconds or DEFAULT_SPEED
+        speed=math.max(.5,math.min(20,speed))
+        local state={active=trip.active,preview=trip.preview,success=trip.success,reason=trip.reason,
+            destination=trip.destination,elapsed=math.max(0,now-trip.started),travelled=trip.travelled,
+            stationary=trip.stationary,speed=speed,measured=trip.movementSeconds>=3,
+            detours=trip.detours,catchups=trip.catchups,recoveries=trip.recoveries,
+            index=trip.index,legs={},remaining=0,eta=0,rough=false,unknown=false,complete=0}
+        for i,leg in ipairs(trip.legs) do
+            local d=i==trip.index and remaining(leg,j,m) or (leg.completed and 0 or leg.distance)
+            local rough=leg.source=='direct' and not leg.completed
+            local eta=d and d/speed+(not leg.completed and leg.nextZone and trip.transition or 0) or nil
+            if eta and trip.active and i==trip.index and trip.enteredAt and leg.source~='mesh' then
+                eta=eta+math.max(0,trip.transition-(now-(trip.transitionStart or trip.enteredAt))+(trip.transitionWalking or 0))
+            end
+            if leg.completed then state.complete=state.complete+1 end
+            if not d then state.unknown=true end
+            if rough then state.rough=true end
+            if d then state.remaining=state.remaining+d end
+            if eta then state.eta=state.eta+eta end
+            state.legs[i]={zone=leg.zone,completed=leg.completed,source=leg.source,distance=leg.distance,
+                remaining=d,eta=eta,elapsed=leg.elapsed,travelled=leg.travelled,nextZone=leg.nextZone}
+        end
+        if state.unknown then state.eta=nil;state.remaining=nil end
+        if state.eta then state.totalEta=state.eta+(trip.preview and 0 or state.elapsed) end
+        if state.remaining then
+            local total=state.remaining+state.travelled
+            state.progress=total>0 and state.travelled/total or (trip.success and 1 or 0)
+        end
+        local leg=trip.legs[trip.index]
+        if leg then
+            state.map=leg.map;state.player=point(m) or leg.last;state.crossings=(leg.completed and 0) or (j and j.route and #j.route-1) or (leg.route and #leg.route-1) or leg.crossings
+            state.legElapsed=math.max(0,now-trip.legStarted)
+        end
+        return state
+    end
+    return M
+end

@@ -11,6 +11,12 @@ return function(api,clock,path)
     local tab,page,selected='Marks',1,nil
     local press,nextTick,signature=nil,0,nil
     local modal,notice,captured=nil,nil,{}
+    local mapOpen=false
+    local mapData,mapBounds,mapRows,mapTexture,mapMarker
+    local drawMap
+    local textureAvailable=rectangles and prim.set_texture
+    local mapVisible=false
+    local markerVisible=false
     local width,height=80,22
     local pad,rowHeight,gridWidth,rowsAvailable=4,32,550,20
     local cols,perPage=46,6
@@ -87,6 +93,7 @@ return function(api,clock,path)
         -- opening, zooming or switching tabs do not corrupt the preference.
         if dragX then anchorX,anchorY=x,y end
         for _,r in ipairs(widgets) do if r.active then place(r) end end
+        if drawMap then drawMap() end
     end
     local function allocate(i)
         if widgets[i] then return widgets[i] end
@@ -125,6 +132,67 @@ return function(api,clock,path)
     local function hit(r,mx,my)
         return r and r.active and mx>=r.x and mx<r.x+r.w and my>=r.y and my<r.y+r.h
     end
+    local function map_visibility(show,marker)
+        if mapTexture and show~=mapVisible then
+            prim.set_visibility(mapTexture.id,show);mapVisible=show
+        end
+        if mapMarker and marker~=markerVisible then
+            prim.set_visibility(mapMarker.id,marker);markerVisible=marker
+        end
+    end
+    -- Only two extra primitives: a cached, static generated image and a
+    -- live player marker. Reposition the marker without regenerating the
+    -- texture or touching the game map. Hide on scrolling/minimizing.
+    drawMap=function()
+        if not textureAvailable or not mapOpen or not mapData or not mapData.map or not mapBounds then
+            map_visibility(false,false);return
+        end
+        local map=mapData.map
+        if not map.path then map_visibility(false,false);return end
+        if not mapTexture then
+            mapTexture={id='PlayerNav_gui_route_map'}
+            prim.create(mapTexture.id);prim.set_visibility(mapTexture.id,false)
+            prim.set_color(mapTexture.id,255,255,255,255)
+            if prim.set_fit_to_texture then prim.set_fit_to_texture(mapTexture.id,false) end
+            mapMarker={id='PlayerNav_gui_route_marker'}
+            prim.create(mapMarker.id);prim.set_visibility(mapMarker.id,false)
+            prim.set_color(mapMarker.id,255,255,255,255)
+        end
+        if mapTexture.path~=map.path or mapTexture.generation~=map.generation then
+            local ok=pcall(prim.set_texture,mapTexture.id,map.path)
+            if not ok then
+                textureAvailable=false;map_visibility(false,false);return
+            end
+            mapTexture.path=map.path;mapTexture.generation=map.generation
+        end
+        local mh=math.max(10,math.min(mapBounds.h-4,math.floor((width-2*pad)/2)))
+        local mw=mh*2
+        local mx=x+math.floor((width-mw)/2)
+        local my=y+mapBounds.dy+math.floor((mapBounds.h-mh)/2)
+        if mapTexture.x~=mx or mapTexture.y~=my then
+            prim.set_position(mapTexture.id,mx,my);mapTexture.x,mapTexture.y=mx,my
+        end
+        if mapTexture.w~=mw or mapTexture.h~=mh then
+            prim.set_size(mapTexture.id,mw,mh);mapTexture.w,mapTexture.h=mw,mh
+        end
+        local p=mapData.player
+        local marker=false
+        if p then
+            local u=(p.x-map.minX)/(map.maxX-map.minX)
+            local v=(map.maxY-p.y)/(map.maxY-map.minY)
+            if u>=0 and u<=1 and v>=0 and v<=1 then
+                local d=math.max(3,math.min(7,math.floor(mh/16)))
+                local px=mx+math.floor(u*(mw-d))
+                local py=my+math.floor(v*(mh-d))
+                if mapMarker.x~=px or mapMarker.y~=py then
+                    prim.set_position(mapMarker.id,px,py);mapMarker.x,mapMarker.y=px,py
+                end
+                if mapMarker.d~=d then prim.set_size(mapMarker.id,d,d);mapMarker.d=d end
+                marker=true
+            end
+        end
+        map_visibility(true,marker)
+    end
     local function redraw()
         -- Compute the entire visible layout first, then update pooled objects
         -- in place. No show/hide/measure cycle every time a status changes.
@@ -150,9 +218,19 @@ return function(api,clock,path)
         else
             visible=groups;scrollOffset=1;scrollLast=0;scrollCount=0
         end
+        mapBounds=nil
         if #visible==0 then
             for _,r in ipairs(widgets) do hideWidget(r) end
+            drawMap()
             return
+        end
+        local firstMap,countMap
+        countMap=0
+        for row,group in ipairs(visible) do
+            if group[1].maprow then firstMap=firstMap or row;countMap=countMap+1 end
+        end
+        if mapRows and countMap==mapRows and firstMap then
+            mapBounds={dy=(firstMap-1)*rowHeight,h=mapRows*rowHeight}
         end
         width=expanded and gridWidth or math.ceil(visible[1][1].units*fontSize*.73)+pad*2+8
         height=#visible*rowHeight
@@ -174,6 +252,13 @@ return function(api,clock,path)
                 if press and press.row==r and
                     (r.id~=spec.id or r.dx~=dx or r.dy~=dy or r.w~=w or r.h~=h) then press.invalid=true end
                 r.id,r.action,r.dx,r.dy=spec.id,spec.action,dx,dy
+                -- Reserve transparent space for the map texture. It may
+                -- overlap row cells that were allocated on an earlier tab.
+                local blank=spec.maprow and mapBounds~=nil
+                if r.prim and r.active and r.mapBlank~=blank then
+                    prim.set_visibility(r.prim,not blank)
+                end
+                r.mapBlank=blank
                 if r.w~=w or r.h~=h then
                     if r.prim then prim.set_size(r.prim,w-(i<#group and 1 or 0),h-1) end
                     r.w,r.h=w,h
@@ -201,7 +286,7 @@ return function(api,clock,path)
         for i=1,used do
             local r=widgets[i]
             if r.showPending then
-                if r.prim then prim.set_visibility(r.prim,true) end
+                if r.prim then prim.set_visibility(r.prim,not r.mapBlank) end
                 r.t:show()
                 r.showPending=false
             end
@@ -332,7 +417,7 @@ return function(api,clock,path)
         if state.busy then line('Navigation active. Stop before changes.','muted') end
     end
     local function build(state,marks)
-        groups={}
+        groups={};mapData=nil;mapRows=nil
         if hidden then return end
         if not expanded then
             line(state.busy and ' [PN *] ' or ' [PN] ','title','title')
@@ -361,15 +446,65 @@ return function(api,clock,path)
             line('Choose saved destinations in Marks.','muted')
             line('[ Status in chat ]','action','status',run('status'))
         elseif tab=='Journey' then
+            local view=api.journey and api.journey()
             line(state.busy and 'Navigation active' or 'Idle','title')
-            line(state.status or 'No journey running.')
+            line(state.status or (view and (view.preview and 'Route preview (no movement)' or 'Last journey') or 'No journey running.'))
+            line('[ Stop navigation ]',state.busy and 'stop' or 'muted',state.busy and 'stop' or nil,
+                state.busy and run('stop') or nil)
             if state.stage then line('Stage: '..state.stage,'muted') end
-            if state.remaining then line(('Remaining route points: %d'):format(state.remaining)) end
+            if view then
+                local function duration(sec)
+                    if not sec then return '?' end
+                    sec=math.max(0,math.floor(sec+.5))
+                    if sec>=3600 then return ('%dh %02dm'):format(math.floor(sec/3600),math.floor(sec/60)%60) end
+                    return ('%dm %02ds'):format(math.floor(sec/60),sec%60)
+                end
+                local function yards(n) return n and ('%.0fy'):format(n) or '?' end
+                local dest=view.destination
+                line('Destination: '..(dest.name or api.zoneName(dest.zone)),'title')
+                if dest.name then line(api.zoneName(dest.zone),'muted') end
+                if view.success then line('Arrived | '..duration(view.elapsed)..' elapsed','good')
+                elseif not view.active and not view.preview then line('Stopped | '..duration(view.elapsed)..' elapsed','stop')
+                else
+                    local eta=view.eta and ('~'..duration(view.eta)) or 'Pending'
+                    line('ETA remaining: '..eta..' | Elapsed '..duration(view.elapsed),'good')
+                    line('Estimated trip duration: '..(view.totalEta and ('~'..duration(view.totalEta)) or 'Pending'),'muted')
+                    if view.rough then line('* Rough ETA: mesh path not yet planned','muted') end
+                end
+                local progress=view.progress and (' | %d%%'):format(math.min(view.success and 100 or 99,math.floor(view.progress*100+.5))) or ''
+                line('Walked '..yards(view.travelled)..' | Left '..yards(view.remaining)..progress)
+                line(('Planned route (%d/%d areas completed)'):format(view.complete,#view.legs),'title')
+                for i,leg in ipairs(view.legs) do
+                    local prefix=leg.completed and 'OK ' or i==view.index and '> ' or '  '
+                    local time=leg.completed and duration(leg.elapsed) or (leg.eta and '~'..duration(leg.eta) or '?')
+                    local d=leg.completed and leg.travelled or leg.remaining
+                    local name=fit(api.zoneName(leg.zone),23)
+                    local rough=leg.source=='direct' and not leg.completed and '*' or ''
+                    line(prefix..name..' '..time..rough..' '..yards(d),leg.completed and 'good' or i==view.index and 'selected' or 'normal')
+                end
+                line(('Speed %.2f y/s (%s)'):format(view.speed,view.measured and 'observed' or 'assumed'))
+                line('Sampled idle '..duration(view.stationary)..' | Leg '..duration(view.legElapsed),'muted')
+                line(('Reroutes %d | Recoveries %d | Catch-ups %d'):format(view.detours,view.recoveries,view.catchups),'muted')
+                if view.crossings then line(('Local crossings left: %d'):format(view.crossings),'muted') end
+                if view.map and textureAvailable then
+                    local toggleOffset=math.max(1,#groups-1)
+                    line(mapOpen and '[ Hide route map ]' or '[ Show route map ]','action','journey-map',
+                        function()mapOpen=not mapOpen;scrollOffset=mapOpen and toggleOffset or 1 end)
+                    if mapOpen then
+                        line('Mesh corridor | white: you | orange: goal','muted')
+                        mapData=view
+                        mapRows=math.max(1,math.min(4,rowsAvailable-5))
+                        for i=1,mapRows do
+                            line(' ','normal')
+                            groups[#groups][1].maprow=true
+                        end
+                    end
+                elseif view.active or view.preview then line(textureAvailable and 'Map available after local route planning.' or 'Route map texture unavailable.','muted') end
+                if view.reason and not view.active and not view.preview and not view.success then line(view.reason,'muted') end
+            elseif state.remaining then line(('Remaining route points: %d'):format(state.remaining)) end
             line(state.cache or 'No mesh selected.','muted')
             line(state.logging and 'Journey logging: On' or 'Journey logging: Off')
             line('[ Show latest log path ]','action','log-last',run('log','last'))
-            line('[ Stop navigation ]',state.busy and 'stop' or 'muted',state.busy and 'stop' or nil,
-                state.busy and run('stop') or nil)
         else
             line(('GUI size: %d pt'):format(requestedSize),'title')
             if fontSize<requestedSize then line('Fitted to current window: '..fontSize..' pt','muted') end
@@ -387,7 +522,7 @@ return function(api,clock,path)
     end
     local function refresh(force)
         if hidden then
-            if signature~='hidden' then groups={};redraw();signature='hidden' end
+            if signature~='hidden' then groups={};mapData=nil;mapBounds=nil;redraw();signature='hidden' end
             return
         end
         local state=api.state()
@@ -409,7 +544,7 @@ return function(api,clock,path)
         end
         sig[#sig+1]=sw;sig[#sig+1]=sh
         sig=table.concat(sig,'\n')
-        if force or sig~=signature then signature=sig;redraw() end
+        if force or sig~=signature then signature=sig;redraw() else drawMap() end
     end
     local function open()
         hidden=false;expanded=true;press=nil;scrollOffset=1;refresh(true)
@@ -522,6 +657,8 @@ return function(api,clock,path)
             if r.t then pcall(r.t.destroy,r.t) end
         end
         widgets={}
+        if mapTexture then pcall(prim.delete,mapTexture.id);mapTexture=nil end
+        if mapMarker then pcall(prim.delete,mapMarker.id);mapMarker=nil end
     end
     local ok,err=pcall(refresh,true)
     if not ok then pcall(M.destroy);error(err,0) end

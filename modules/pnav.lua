@@ -460,6 +460,35 @@ function M.smooth(g,m,route,previous)
         if checked>=2 then break end
     end
 end
+-- Read-only projected coarse mesh for the GUI's generated route map.
+-- Restrict to the route island and viewport. No pathfinding or collision
+-- decisions use this display data.
+function M.map_polygons(g,bounds,route,visit,pause)
+    -- Render just the planned corridor and its immediate mesh neighbors.
+    -- Avoid a whole-zone raster scan on long trips or low-FPS clients.
+    local ids,seen={},{}
+    local function add(i)
+        if i~=65535 and not seen[i] then seen[i]=true;ids[#ids+1]=i end
+    end
+    for n,p in ipairs(route) do
+        local i=p.poly
+        add(i)
+        for k=0,byte(g.data,g.offset[i])-1 do add(link(g,i,k)) end
+        if n%32==0 then pause() end
+    end
+    for k,i in ipairs(ids) do
+        if g.xmax[i]>=bounds.minX and g.xmin[i]<=bounds.maxX and
+            g.ymax[i]>=bounds.minY and g.ymin[i]<=bounds.maxY then
+            local vertices={}
+            for j=0,byte(g.data,g.offset[i])-1 do
+                local v=corner(g,i,j)
+                vertices[#vertices+1]={x=g.x[v],y=g.y[v]}
+            end
+            visit(vertices)
+        end
+        if k%32==0 then pause() end
+    end
+end
 function M.inside(g,poly,m)
     if m.x<g.xmin[poly] or m.x>g.xmax[poly] or m.y<g.ymin[poly] or m.y>g.ymax[poly] then return false end
     local h=height(g,poly,m.x,m.y,true)
