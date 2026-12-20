@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.9-test.5'
+_addon.version = '0.8.10-test.1'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -26,8 +26,12 @@ local previewState={history=assert(loadfile(windower.addon_path..'modules/route_
 local journeyMap=assert(loadfile(windower.addon_path..'modules/journey_map.lua'))()
 local ffxidbMaps=assert(loadfile(windower.addon_path..'modules/ffxidb_maps.lua'))()
 local ffxidbPreference=ffxidbMaps.preference(windower.addon_path..'data/ffxidb-map.txt')
+previewState.mounts=assert(loadfile(windower.addon_path..'modules/mounts.lua'))().open(
+    windower.addon_path..'data/mounts.txt',res,windower.ffxi,windower.send_command,clock)
+journeyView.mount_policy(previewState.mounts.expected)
+
 local function sample_journey(now,j,m,v,d)
-    journeyView.sample(now,j,m)
+    journeyView.sample(now,j,m,previewState.mounts.riding(windower.ffxi.get_player()))
     journey.sample(now,j,m,v,d)
 end
 -- The saved player file contains only the successfully located character name.
@@ -1178,7 +1182,7 @@ local locations=assert(loadfile(windower.addon_path..'modules/locations.lua'))()
 local function position()
     local m=windower.ffxi.get_mob_by_target('me')
     local p=windower.ffxi.get_player()
-    if p and p.status==0 and m and type(m.x)=='number' and type(m.y)=='number' and type(m.z)=='number' then return m end
+    if previewState.mounts.mobile(p) and m and type(m.x)=='number' and type(m.y)=='number' and type(m.z)=='number' then return m end
 end
 local function describe(m)
     local z=m.zone or zone()
@@ -1196,7 +1200,7 @@ local function has_mesh(z) return cache.file(z)~=nil end
 -- leave route following unchanged.
 local function preview_map(mesh,route,origin,pause,force)
     if not force and not (windower.prim and windower.prim.set_texture) then return end
-    if not force and not mesh then
+    if force or not mesh then
         local captured=journeyMap.capture(route,origin,pause)
         if captured then return captured end
     end
@@ -1229,6 +1233,7 @@ local function begin_mesh(z,m,dest,mode,tracking,carry)
     if not carry then previewState.pending=nil end
     local job={tracking=tracking,dest=dest,zone=z,phase='pnav',name='PNAV '..mode,start=clock()}
     job.stage='loading';job.stageStart=job.start
+    job.autoMount=mode=='exit' or mode=='goto' or mode=='return'
     S=job
     if mode~='mesh' and mode~='maps' then
         if not carry then journeyView.begin(z,origin,dest,mode=='route') end
@@ -1559,6 +1564,18 @@ end
 local function mesh_tick(now)
     local j=S
     if zone()~=j.zone then return finish('Zone changed; stopped.') end
+    if j.mountState and j.mountState.pending then
+        local action=previewState.mounts.step(j,windower.ffxi.get_player(),now,say)
+        if action=='wait' then stopmove();return end
+        if action=='blocked' then return finish('PNAV: movement state changed while mounting.') end
+        j.start=now;j.next=nil
+        if j.readiness then readiness.reset(j.readiness) end
+    end
+    if j.dismountState then
+        local action=previewState.mounts.exit(j,windower.ffxi.get_player(),now,say)
+        if action=='wait' then stopmove();return end
+        if action=='blocked' then return finish('PNAV: could not dismount before entering the next area.') end
+    end
     local m=position()
     if not m then
         if j.readiness and now<j.readiness.deadline then stopmove(); readiness.reset(j.readiness); return end
@@ -1631,6 +1648,12 @@ local function mesh_tick(now)
         end
         if not j.route then return finish(result) end
     end
+    if not j.mountState then
+        stopmove()
+        local action=previewState.mounts.step(j,windower.ffxi.get_player(),now,say)
+        if action=='wait' then return end
+        if action=='blocked' then return finish('PNAV: normal movement state required.') end
+    end
     if j.next and now<j.next then return end
     j.next=now+.055
     if now-j.start>(j.routeTimeout or 120) then return finish('PNAV: route timed out.') end
@@ -1684,6 +1707,9 @@ local function mesh_tick(now)
             return finish(j.trip[1].auto and 'Cannot reach the catalog exit safely on this mesh.' or 'Cannot reach the recorded exit safely.')
         end
         stopmove()
+        local action=previewState.mounts.exit(j,windower.ffxi.get_player(),now,say)
+        if action=='wait' then return end
+        if action=='blocked' then return finish('PNAV: could not dismount before entering the next area.') end
         journeyView.cross(now)
         S={phase='cross',name='Walking exit',zone=j.zone,trip=j.trip,untilTime=now+50,walkUntil=now+exits.walk_time(j.trip[1]),readiness=j.readiness}
         say('Walking to zone '..j.trip[1].to..'. //pn stop cancels.')
@@ -1818,8 +1844,10 @@ local function go_zone(z,m,goal,dest,preview)
             -- trace; show actionable planning progress without chat spam.
             if kind~='WORLD_INDEX' and kind~='WORLD_GATE' then say(msg) end
         end
-        local planner=worldPlanner(exits,nav,has_mesh,load,notice,pause,function(id) return cache.file(id) end)
+        local planner=worldPlanner(exits,nav,has_mesh,load,notice,pause,function(id) return cache.file(id) end,previewState.mounts.expected)
+        local started=clock()
         local trip,detail=planner.plan(z,goal,origin,dest)
+        journey.event('PLAN_TIMING',('stage=world_planner seconds=%.3f'):format(clock()-started))
         if not trip then return detail end
         -- A requested preview must finish all legs before offering Begin.
         -- Only fill gaps in the Manager's static cache; hold one extra mesh
@@ -1837,6 +1865,7 @@ local function go_zone(z,m,goal,dest,preview)
                 if not trip.finalCached then return 'Preview incomplete: destination path unavailable.' end
             end
         end
+        started=clock()
         -- Every Manager-certified intermediate route is immediately available
         -- for analytics and map rendering, without loading another mesh.
         for _,e in ipairs(trip) do
@@ -1848,6 +1877,7 @@ local function go_zone(z,m,goal,dest,preview)
         if trip.finalCached then
             trip.finalCached.map=preview_map(nil,trip.finalCached.route,trip.finalCached.origin,pause,preview)
         end
+        journey.event('PLAN_TIMING',('stage=preview_capture seconds=%.3f'):format(clock()-started))
         journeyView.itinerary(trip)
         job.tripReady,job.routeName=trip,detail
     end)
@@ -1926,6 +1956,11 @@ local function command(cmd,name,y,alt,extra,...)
     if cmd=='log' then return say(journey.command(name)) end
     if S and (S.phase=='pnav' or S.trip or S.phase=='learn' or S.returnMark) and cmd~='status' and cmd~='stop' and cmd~='pos' then
         return say('PNAV active. Use //pn stop first.')
+    end
+    if cmd=='mount' then
+        local args={y,alt,extra,...};local parts={}
+        for _,v in ipairs(args) do parts[#parts+1]=tostring(v) end
+        return say(previewState.mounts.command(name,table.concat(parts,' ')))
     end
     if cmd=='begin' then
         if S then return say('Stop the current task first.') end
@@ -2090,7 +2125,7 @@ local function command(cmd,name,y,alt,extra,...)
     elseif cmd=='status' then say(S and (S.name..': '..S.phase..' (zone '..tostring(S.zone or '?')..')') or ('Idle. Saved player: '..(last_player or 'none')))
         waypoint('status')
         if cache.status() then say(cache.status()) end
-    else say('//pn gui | begin | cancel | history | marks | mark <name> | visit <name> | npc [name] | snapshot | mesh | maps | mark | route [zone] | travel <zone> | learn | return [travel|aa] | retrace | goto X Y Z | find <name> | search [free|fresh|quiet|legacy] | follow <name> | farm [name] | handoff [name] | stop | status | pos | ffxidb [on|off|status] | quiet [on|off|status|debug]') end
+    else say('//pn gui | begin | cancel | history | marks | mark <name> | visit <name> | npc [name] | snapshot | mesh | maps | mark | route [zone] | travel <zone> | learn | return [travel|aa] | retrace | goto X Y Z | find <name> | search [free|fresh|quiet|legacy] | follow <name> | farm [name] | handoff [name] | stop | status | pos | mount [on|off|random|chocobo|select] | ffxidb [on|off|status] | quiet [on|off|status|debug]') end
 end
 local function zoneName(id)
     local entry=id and res.zones and res.zones[id]
@@ -2142,7 +2177,7 @@ do
             version=_addon.version,command=command,marks=destinations.list,getMark=destinations.get,
             edit=edit_destination,zoneName=zoneName,journey=function() return journeyView.snapshot(S,position()) end,
             journeyMap=journeyPreview.get,history=previewState.history.list,
-            ffxidbEnabled=ffxidbPreference.enabled,
+            ffxidbEnabled=ffxidbPreference.enabled,mounts=previewState.mounts.settings,
             ffxidbPosition=function(z,p)
                 if ffxidbPreference.enabled() and zone()==z then
                     return ffxidbMaps.point(windower.ffxi.get_map_data,z,p)
@@ -2150,7 +2185,7 @@ do
             end,
             state=function()
                 return {zone=zone(),busy=S~=nil,status=S and S.name or nil,
-                    stage=S and (S.task and S.stage or S.phase) or nil,
+                    stage=S and (S.mountState and S.mountState.pending and 'mounting' or S.task and S.stage or S.phase) or nil,
                     remaining=S and S.route and #S.route or nil,
                     cache=cache.status(),mark=mark,logging=journey.enabled()}
             end

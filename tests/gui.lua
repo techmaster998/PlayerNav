@@ -43,7 +43,7 @@ local move
 local clipboard,chatOpen,focused='',false,true
 local screenW,screenH=1024,768
 local trace={}
-package.loaded.resources={zones={[231]={en='Northern San d\'Oria'},[230]={en='Southern San d\'Oria'}}}
+package.loaded.resources={mounts={[0]={en='Chocobo'},[1]={en='Raptor'}},zones={[231]={en='Northern San d\'Oria'},[230]={en='Southern San d\'Oria'}}}
 package.loaded.socket={gettime=function()return now end}
 _addon={}
 windower={addon_path='./',register_event=on,add_to_chat=function(_,s)chat[#chat+1]=s end,
@@ -52,7 +52,7 @@ windower={addon_path='./',register_event=on,add_to_chat=function(_,s)chat[#chat+
     get_windower_settings=function()return {ui_x_res=screenW,ui_y_res=screenH} end,
     send_command=function()error('GUI must not send external commands')end,
     ffxi={get_info=function()return {zone=231}end,get_player=function()return {status=0}end,
-    get_mob_by_target=function()return m end,run=function(x,y)move=x and {x,y} or nil end}}
+    get_key_items=function()return {3072,3073}end,get_mob_by_target=function()return m end,run=function(x,y)move=x and {x,y} or nil end}}
 windower.prim={
     create=function(id) assert(not rects[id]);rects[id]={} end,
     delete=function(id) assert(rects[id]);rects[id]=nil end,
@@ -67,6 +67,7 @@ local saved={}
 for i=1,8 do saved[#saved+1]=('S\tDestination %02d\t231\t16\t0\t0\t1'):format(i) end
 saved[#saved+1]='S\tTest Mark With Spaces\t231\t16\t0\t0\t1'
 local positionFile='24\t150\n'
+local mountFile
 -- Self-contained U-shaped corridor; optional external fixture still works.
 local actual=arg[1]
 local generated=not actual
@@ -101,6 +102,7 @@ io.open=function(path,mode)
     if mode=='w' and path:match('journey%-%d+%.tsv$') then
         return {write=function(_,v)trace[#trace+1]=v;return true end,flush=function()end,close=function()return true end}
     end
+    if path=='./data/mounts.txt' and mode=='w' then return {write=function(_,v)mountFile=v;return true end,close=function()return true end} end
     if path=='./data/231.pnav' then return open(actual,mode) end
     if mode=='wb' and path:match('cache/journey%-atlas%-%d+%.bmp$') then
         return {write=function(_,v) assert(v:sub(1,2)=='BM');return true end,close=function()return true end}
@@ -204,6 +206,10 @@ assert(not emit('keyboard',30,true,0,false))
 focused=true;assert(not find('New mark at current position'))
 click('New mark');assert(not emit('mouse',1,1000,740,0,false))
 assert(not emit('keyboard',30,true,0,false))
+click('Mounts');check('Automatic mounts: On');check('Preferred: Chocobo');check('Raptor')
+click('Raptor');check('Preferred: Raptor');assert(mountFile=='on\nRaptor\n')
+click('Random');check('Preferred: Random');click('Disable');check('Automatic mounts: Off')
+click('Enable');click('Chocobo');check('Preferred: Chocobo');assert(mountFile=='on\nChocobo\n')
 click('Settings');check('Logging is enabled.');check('GUI size: 18 pt')
 click(' Larger');check('GUI size: 20 pt');assert(find('Minimize').fontSize==20)
 click(' Smaller');check('GUI size: 18 pt');assert(find('Minimize').fontSize==18)

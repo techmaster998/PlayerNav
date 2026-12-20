@@ -47,3 +47,7 @@ jobs:
         run: |
           luac5.1 -p modules/pnav_codec.lua
           lua5.1 tests/pnav_codec.lua && luajit tests/pnav_codec.lua
+      - name: Run fast endpoint and automatic mount regressions
+        run: |
+          lua5.1 tests/endpoint_routes.lua && luajit tests/endpoint_routes.lua
+          lua5.1 tests/mounts.lua && luajit tests/mounts.lua

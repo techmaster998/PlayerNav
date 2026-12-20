@@ -113,3 +113,24 @@ No direct cyclic imports between modules. Each module should expose `init(contex
 - PLAN_TIMING, ROUTE_STALL and ROUTE_SHORT_RETRY events distinguish local
   costs/recovery, and PERF includes the separate GUI callback. No changed
   Manager formats, additional native dependency or mesh rebake required.
+
+## Fast destination preview and mounts (0.8.10-test.1)
+
+- Manager **Validate All Zones** with precomputation enabled produces
+  `data/endpoint-routes/` for compressed v2 meshes in addition to the gate
+  routes. No rebake. Per-entry Dijkstra trees store 14 bytes per polygon
+  (parent ID + portal point); a sparse 32-yalm locator stores bounds and
+  detail offsets. It reads/checks only the original compressed blocks
+  containing the target, not an entire future zone. Encoded block header
+  identity, catalog/mesh fingerprints and exact floor are required.
+- Each selected endpoint corridor is provisional until the actual arrival
+  is verified on the full live mesh. Missing/changed data, ambiguous
+  floors, off-edge goals, unaudited gates or unusable trees fall back to
+  normal planning. Current-zone cold loads, map/history generation and
+  full fallbacks can still exceed the 2–3 second target.
+- Mounts tab: On by default, Chocobo preferred, select an owned mount or
+  random owned mount. Uses normal /mount and /dismount text commands and
+  waits for status confirmation. Conservative field allowlist; one attempt
+  per leg with a 60-second cooldown, six-second timeout, walk on failure.
+  Preview never summons; no automatic mounting for NPC approaches. Outdoor
+  destination arrival retains the mount. Settings in data/mounts.txt.

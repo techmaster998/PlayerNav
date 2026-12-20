@@ -27,3 +27,6 @@ PreviewCache/
 
 # Saved route previews and rendered maps
 /data/route-history/
+
+/data/endpoint-routes/
+/data/mounts.txt

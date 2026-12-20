@@ -279,6 +279,18 @@ local function lz4(s,expected,pause)
     check(total==expected)
     return concat(chunks)
 end
+-- Independently checked random-access block for the endpoint index.
+function M.block(bytes,raw,stored,hash,pause)
+    local fast=stored>=2147483648
+    if fast then stored=stored-2147483648 end
+    check(raw>=1 and raw<=65536 and stored>0 and stored<=raw and #bytes==stored)
+    local block=bytes
+    if stored<raw then
+        if fast then block=(ffi and lz4_buffer or lz4)(block,raw,pause) else block=inflate(block,raw,pause) end
+    else check(not fast) end
+    check(adler(block,pause)==hash)
+    return block
+end
 -- Header: "PNC1", raw length u32. Blocks: raw length, stored length,
 -- Adler-32 (all little endian u32), payload. Stored size high bit
 -- selects LZ4, otherwise DEFLATE; equal lengths denote an uncompressed block.

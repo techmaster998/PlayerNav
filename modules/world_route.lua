@@ -1,11 +1,12 @@
 -- Plan a journey using the Manager's audited gate connectivity. The live
 -- follower still binds every actual crossing to the current walkable mesh.
-return function(exits,nav,has,load,notice,pause,meshfile)
+return function(exits,nav,has,load,notice,pause,meshfile,mountPolicy)
     local preferred,hashes,heights={},{},{}
     local catalogHash,extendedHash
     local routeCosts={}
     local moduleDir=debug.getinfo(1,'S').source:sub(2):match('^(.*[/\\])') or 'modules/'
     local gateRoutes=assert(loadfile(moduleDir..'gate_routes.lua'))()
+    local endpoints=assert(loadfile(moduleDir..'endpoint_routes.lua'))()
     local function fingerprint(data) return gateRoutes.fingerprint(data,pause) end
     local f=windower and io.open(windower.addon_path..'data/world-index.tsv','r')
     if f then
@@ -125,10 +126,11 @@ return function(exits,nav,has,load,notice,pause,meshfile)
         local function d(a,b)
             return a and b and math.sqrt((a.x-b.x)^2+(a.y-b.y)^2) or 0
         end
+        local function zoneFactor(z) return mountPolicy and mountPolicy(z) and (1/1.8) or 1 end
         local function liveCost(prev,e)
             -- Scale a zone load/settle allowance into walking yalms.
             -- Unknown legs use straight-line estimates until live validation.
-            return (prev.key=='origin' and summaries[start] and summaries[start].startCosts[e.key] or routeCost(prev,e) or d(prev.arrival,e.a))+d(e.a,e.b)+60
+            return ((prev.key=='origin' and summaries[start] and summaries[start].startCosts[e.key] or routeCost(prev,e) or d(prev.arrival,e.a))+d(e.a,e.b))*zoneFactor(e.from)+60
         end
         local function overlap(a,b)
             for r in pairs(a or {}) do if b and b[r] then return true end end
@@ -176,8 +178,35 @@ return function(exits,nav,has,load,notice,pause,meshfile)
             end
             return cost,saved
         end
-        local function summary(z)
-            if summaries[z] then return summaries[z] end
+        local function summary(z,full)
+            if summaries[z] and (not full or not summaries[z].fast) then return summaries[z] end
+            if z==goal and z~=start and dest and weighted and meshfile and not full and catalogValid and hashes[z] then
+                local file=meshfile(z)
+                local prefix=windower.addon_path..('data/endpoint-routes/%d-%d-%d-%d'):format(z,hashes[z],catalogHash,extendedHash or 0)
+                local index=file and endpoints.open(prefix,file,hashes[z],dest,pause)
+                if index then
+                    deferred[z]=true
+                    local s={fast=true,goal={[1]=true},entry={},exit={},goalCosts={},goalPaths={},unknown={}}
+                    for _,edge in ipairs(incoming[z] or {}) do
+                        if installed(edge.from) then
+                            local arrival=correction(z,edge,'entry',edge.arrival)
+                            local cached
+                            if edge.auto and (not edge.extended or extendedValid) then cached=endpoints.path(index,edge.key,arrival,pause) end
+                            if cached then
+                                s.entry[edge.key]={[1]=true};s.goalCosts[edge.key]=cached.distance;s.goalPaths[edge.key]=cached
+                            elseif cached==nil then
+                                -- Missing/corrupt/unaudited gate: keep optimistic until selected.
+                                s.entry[edge.key]={[1]=true};s.unknown[edge.key]=true
+                            else s.entry[edge.key]={}
+                            end
+                        end
+                    end
+                    summaries[z]=s
+                    notice('WORLD_INDEX',('Fast endpoint index zone %d; exact destination floor and gate corridors, live validation deferred.'):format(z))
+                    return s
+                end
+            end
+            if full then deferred[z]=nil end
             notice('WORLD_CHECK',('Checking gate connectivity in zone %d.'):format(z))
             local g=load(z,pause)
             live=live+1
@@ -234,7 +263,7 @@ return function(exits,nav,has,load,notice,pause,meshfile)
         local function allowed(prev,e)
             if denied[prev.key] and denied[prev.key][e.key] then return false end
             local s=summaries[e.from]
-            if s and not overlap(prev.key=='origin' and s.origin or s.entry[prev.key],s.exit[e.key]) then return false end
+            if s and not s.fast and not overlap(prev.key=='origin' and s.origin or s.entry[prev.key],s.exit[e.key]) then return false end
             -- An unaudited or locally learned gate cannot be rejected by
             -- absence from the catalog index. Stale zones use live summaries.
             if audited(prev,e) and checked[e.from]~=false and (prefer or checked[e.from]) then
@@ -249,7 +278,8 @@ return function(exits,nav,has,load,notice,pause,meshfile)
         end
         local function search()
             if weighted then return exits.cost_route(start,goal,installed,origin,dest,allowed,accept,graph,pause,liveCost,function(e)
-                return summaries[goal] and summaries[goal].goalCosts[e.key]
+                local cost=summaries[goal] and summaries[goal].goalCosts[e.key]
+                return (cost or d(e.arrival,dest))*zoneFactor(goal)
             end) end
             return exits.route(start,goal,installed,origin,dest,allowed,accept,graph,pause)
         end
@@ -297,6 +327,9 @@ return function(exits,nav,has,load,notice,pause,meshfile)
         -- not an invitation to reload the mesh and repeat the Manager audit.
         while true do
             local trip=search()
+            if not trip and summaries[goal] and summaries[goal].fast then
+                summary(goal,true);trip=search()
+            end
             if not trip and prefer then
                 prefer=false
                 notice('WORLD_INDEX','No wholly indexed candidate; checking whether stale or unaudited zones allow a route.')
@@ -324,7 +357,10 @@ return function(exits,nav,has,load,notice,pause,meshfile)
             end
             if ok and weighted and dest then
                 local s=summaries[goal];local k=trip[#trip].key
-                if s and s.mesh and not s.goalDone[k] then
+                if s and s.fast and s.unknown[k] then
+                    summary(goal,true);ok=false
+                    notice('WORLD_INDEX','Selected destination entrance needs full live inspection.')
+                elseif s and s.mesh and not s.goalDone[k] then
                     s.goalDone[k]=true
                     s.goalCosts[k],s.goalPaths[k]=endpointPath(s.mesh,s.goalHits[k],s.goalHit,
                         s.goalOrigins[k],dest,s.budget)
@@ -371,7 +407,7 @@ return function(exits,nav,has,load,notice,pause,meshfile)
                         accepted=accepted+1
                         notice('WORLD_INDEX',('Using indexed connectivity in zone %d.'):format(e.from))
                     else
-                        local s=summary(e.from)
+                        local s=summary(e.from,true)
                         local entry=prev and s.entry[prev.key] or (not prev and s.origin)
                         if not overlap(entry,s.exit[e.key]) then
                             deny(prev or {key='origin'},e,'separate mesh regions or unvalidated crossing');ok=false;break

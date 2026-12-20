@@ -13,6 +13,7 @@ return function(api,clock,path)
     local modal,notice,captured=nil,nil,{}
     local mapOpen,mapMode,mapFocus=false,'atlas',false
     local historyOpen,historyPage,confirmClear=false,1,false
+    local mountOpen,mountPage=true,1
     local mapData,mapBounds,mapRows,mapTexture,mapMarker,mapBackdrop,mapShadow,mapAsset
     local texturePool,activeTexture={},nil
     local mapRequestMode,assetVisible,assetFailed,lastMapLayout=nil,false,false,nil
@@ -482,9 +483,9 @@ return function(api,clock,path)
             button(' + ',4,'size-up',function()changeSize(requestedSize+2)end,requestedSize<maxSize))
         if modal then return modalView() end
         local tabs={}
-        for _,name in ipairs({'Marks','Travel','Journey','Settings'}) do
+        for _,name in ipairs(api.mounts and {'Marks','Travel','Journey','Mounts','Settings'} or {'Marks','Travel','Journey','Settings'}) do
             local value=name
-            tabs[#tabs+1]=item(' '..name..' ',10,tab==name and 'selected' or 'action','tab:'..name,
+            tabs[#tabs+1]=item(api.mounts and name or ' '..name..' ',api.mounts and 9 or 10,tab==name and 'selected' or 'action','tab:'..name,
                 function()tab=value;scrollOffset=1;if value=='Journey' and mapOpen then mapFocus=true end end)
         end
         groups[#groups+1]=tabs
@@ -617,6 +618,28 @@ return function(api,clock,path)
             line(state.cache or 'No mesh selected.','muted')
             line(state.logging and 'Journey logging: On' or 'Journey logging: Off')
             line('[ Show latest log path ]','action','log-last',run('log','last'))
+        elseif tab=='Mounts' and api.mounts then
+                local mounts=api.mounts()
+                line(('Automatic mounts: %s'):format(mounts.enabled and 'On' or 'Off'),'title')
+                line('Preferred: '..mounts.selected,'good')
+                cells(button(' Enable ',22,'mount-on',run('mount','on'),not state.busy and not mounts.enabled),
+                      button(' Disable ',22,'mount-off',run('mount','off'),not state.busy and mounts.enabled))
+                cells(button(' Chocobo ',22,'mount-chocobo',run('mount','chocobo'),not state.busy and mounts.selected~='Chocobo'),
+                      button(' Random ',22,'mount-random',run('mount','random'),not state.busy and mounts.selected~='Random'))
+                line(('[ %s unlocked mounts (%d) ]'):format(mountOpen and 'Hide' or 'Show',#mounts.owned),'action','mount-list',function()mountOpen=not mountOpen;mountPage=1 end)
+                if mountOpen then
+                    local pages=math.max(1,math.ceil(#mounts.owned/5));mountPage=math.min(mountPage,pages)
+                    for i=(mountPage-1)*5+1,math.min(#mounts.owned,mountPage*5) do
+                        local name=mounts.owned[i]
+                        line((name==mounts.selected and '* ' or '  ')..name,not state.busy and 'action' or 'muted',
+                            not state.busy and ('mount:'..i) or nil,not state.busy and function()api.command('mount','select',name)end or nil)
+                    end
+                    if #mounts.owned==0 then line('No unlocked mounts detected.','muted') end
+                    cells(button(' < Previous ',15,'mount-prev',function()mountPage=mountPage-1 end,mountPage>1),
+                          item((' %d / %d '):format(mountPage,pages),13,'muted'),
+                          button(' Next > ',15,'mount-next',function()mountPage=mountPage+1 end,mountPage<pages))
+                end
+                line('Outdoor walking legs only.','muted')
         else
             line(('GUI size: %d pt'):format(requestedSize),'title')
             if fontSize<requestedSize then line('Fitted to current window: '..fontSize..' pt','muted') end

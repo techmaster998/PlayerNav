@@ -8,6 +8,8 @@ return function(clock)
     local sameOrigin=assert(loadfile(dir..'gate_routes.lua'))().same_origin
     local function changed() revision=revision+1 end
     local DEFAULT_SPEED=4.5
+    local mountPolicy
+    function M.mount_policy(fn) mountPolicy=fn end
     local DEFAULT_TRANSITION=15 -- loading/settling estimate, refined in-session
     local function point(p)
         if p and type(p.x)=='number' and type(p.y)=='number' then
@@ -33,7 +35,7 @@ return function(clock)
         trip={id=serial,active=true,preview=not not preview,started=now,origin=point(m),
             destination={name=target.name,zone=target.zone or z,point=point(target)},
             legs={roughLeg(z,m,(not target.zone or target.zone==z) and target or nil)},index=1,travelled=0,stationary=0,
-            movementSeconds=0,movementDistance=0,detours=0,catchups=0,recoveries=0,
+            movementSeconds=0,movementDistance=0,rideSeconds=0,rideDistance=0,footSeconds=0,footDistance=0,detours=0,catchups=0,recoveries=0,
             transition=DEFAULT_TRANSITION,transitions=0,legStarted=now}
     end
     function M.itinerary(edges)
@@ -57,7 +59,7 @@ return function(clock)
             if not target then last.distance=0;last.source='arrival'
             elseif edges.finalCached then
                 last.distance=edges.finalCached.distance
-                last.source='preview';last.map=edges.finalCached.map
+                last.source=edges.finalCached.deferred and 'offline' or 'preview';last.deferred=edges.finalCached.deferred;last.map=edges.finalCached.map
             end
             legs[#legs+1]=last
         end
@@ -122,11 +124,12 @@ return function(clock)
         trip.index=trip.index+1;trip.legStarted=now;trip.enteredAt=now
         trip.previous=nil
     end
-    function M.sample(now,j,m)
+    function M.sample(now,j,m,mounted)
         if not trip or not trip.active or trip.preview or not m then return end
         local leg=trip.legs[trip.index]
         if not leg or j.zone~=leg.zone then return end
         local p=trip.previous
+        if mounted~=nil then leg.mounted=mounted end
         if p then
             local dt=now-p.time
             if dt>0 and dt<=1 then
@@ -141,6 +144,10 @@ return function(clock)
                     else
                         trip.movementSeconds=trip.movementSeconds+dt
                         trip.movementDistance=trip.movementDistance+d
+                        if p.mounted==mounted then
+                            if mounted then trip.rideSeconds=trip.rideSeconds+dt;trip.rideDistance=trip.rideDistance+d
+                            else trip.footSeconds=trip.footSeconds+dt;trip.footDistance=trip.footDistance+d end
+                        end
                         if j.phase=='cross' and trip.transitionStart then
                             trip.transitionWalking=trip.transitionWalking+dt
                         end
@@ -149,7 +156,7 @@ return function(clock)
             end
         end
         if not p then p={};trip.previous=p end
-        p.x,p.y,p.time=m.x,m.y,now
+        p.x,p.y,p.time,p.mounted=m.x,m.y,now,mounted
         leg.last=leg.last or {}
         leg.last.x,leg.last.y,leg.last.z=m.x,m.y,m.z
     end
@@ -251,7 +258,15 @@ return function(clock)
         for i,leg in ipairs(trip.legs) do
             local d=i==trip.index and remaining(leg,j,m) or (leg.completed and 0 or leg.distance)
             local rough=(leg.source=='direct' or leg.source=='preview' or leg.source=='offline') and not leg.completed
-            local eta=d and d/speed+(not leg.completed and leg.nextZone and trip.transition or 0) or nil
+            local legSpeed=speed
+            if mountPolicy then
+                local riding=leg.mounted
+                if riding==nil then riding=mountPolicy(leg.zone) end
+                if riding then legSpeed=trip.rideSeconds>=3 and trip.rideDistance/trip.rideSeconds or DEFAULT_SPEED*1.8
+                else legSpeed=trip.footSeconds>=3 and trip.footDistance/trip.footSeconds or DEFAULT_SPEED end
+                legSpeed=math.max(.5,math.min(20,legSpeed))
+            end
+            local eta=d and d/legSpeed+(not leg.completed and leg.nextZone and trip.transition or 0) or nil
             if eta and trip.active and i==trip.index and trip.enteredAt and leg.source~='mesh' then
                 eta=eta+math.max(0,trip.transition-(now-(trip.transitionStart or trip.enteredAt))+(trip.transitionWalking or 0))
             end
