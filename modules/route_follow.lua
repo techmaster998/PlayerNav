@@ -11,19 +11,31 @@ function M.advance(j,nav,g,m)
         local p=route[n]
         -- Both polygons can contain an exact portal boundary. Stay with
         -- the current polygon until the player actually leaves it.
-        if nav.inside(g,p.poly,m) then break end
+        if nav.inside(g,p.poly,m) then return n,true end
         local ahead=j.lookahead
-        local verified=ahead and ahead.from==p.poly and n>2 and
-            ahead.via==route[n-1].poly and ahead.to==route[n-2].poly
-        if not nav.inside(g,route[n-1].poly,m) and
-           not (n>2 and (verified or distance(p,m)<.75) and nav.inside(g,route[n-2].poly,m)) then break end
+        local limit=n-1
+        -- A previous certified straight segment may span several thin
+        -- polygons between movement samples. Only advance through that
+        -- exact corridor; retain the conservative single/two-edge fallback.
+        if ahead and ahead.index and ahead.start>=n and ahead.index<n and
+           route[ahead.index].poly==ahead.to then
+            limit=ahead.index
+        elseif n>2 and ((ahead and ahead.from==p.poly and ahead.via==route[n-1].poly and
+                ahead.to==route[n-2].poly) or distance(p,m)<.75) then
+            limit=n-2
+        end
+        local matched
+        for i=n-1,limit,-1 do
+            if nav.inside(g,route[i].poly,m) then matched=i;break end
+        end
+        if not matched then return n,false end
         local history=j.recentRoute or {}
         j.recentRoute=history
         history[#history+1]=p
         if #history>2 then table.remove(history,1) end
         route[n]=nil;n=n-1;j.best=nil;j.off=nil
     end
-    return n
+    return n,not not nav.inside(g,route[n].poly,m)
 end
 function M.recover(j,nav,g,m)
     local history=j.recentRoute
@@ -90,6 +102,25 @@ function M.detour(j,hit,stalled)
     j.detours=(j.detours or 0)+1
     return {from=from,to=to,target=route[1],attempt=j.detours}
 end
+-- A same-floor unexpected polygon directly adjacent to the current route
+-- can safely become a new A* start. Do not blacklist an edge just because
+-- the game steered onto its neighbor. Bound independent rejoin attempts.
+function M.rejoin(j,nav,g,m,hit)
+    if (j.rejoins or 0)>=3 or not hit or hit.id==nil or
+       not hit.delta or not (hit.delta<1.25) or not nav.neighbor then return end
+    local route=j.route
+    local expected=route[#route].poly
+    if expected==hit.id or not nav.neighbor(g,expected,hit.id,m) then return end
+    for _,p in ipairs(j.recentRoute or {}) do
+        if p.poly==hit.id then return end -- exhausted rollback is a detour, not a rejoin
+    end
+    local key=expected..':'..hit.id
+    j.rejoinCount=j.rejoinCount or {}
+    if j.rejoinCount[key] then return end
+    j.rejoinCount[key]=true
+    j.rejoins=(j.rejoins or 0)+1
+    return {from=hit.id,to=expected,target=route[1],attempt=j.rejoins,rejoin=true}
+end
 -- Use a geometrically certified lookahead near a pair of portals. A
 -- successful command can legally land two polygons ahead on the next tick.
 function M.target(j,nav,g,m)
@@ -97,7 +128,14 @@ function M.target(j,nav,g,m)
     local v=j.route[n]
     local d=distance(v,m)
     local lookahead
-    if n>2 and nav.shortcut and distance(j.route[n-1],m)<=3 then
+    if n>1 and nav.smooth then
+        local p,k=nav.smooth(g,m,j.route,j.lookahead)
+        if p then
+            lookahead={from=v.poly,to=j.route[k].poly,start=n,index=k,point=p}
+            v=p;d=distance(v,m)
+        end
+    end
+    if not lookahead and n>2 and nav.shortcut and distance(j.route[n-1],m)<=3 then
         local via,to=j.route[n-1],j.route[n-2]
         local p=nav.shortcut(g,m,v.poly,via.poly,to.poly,via)
         if p then
@@ -105,7 +143,9 @@ function M.target(j,nav,g,m)
             v=p;d=distance(v,m)
         end
     end
-    if (not not lookahead)~=(not not j.lookahead) then j.best=nil end
+    local old=j.lookahead
+    if (not not lookahead)~=(not not old) or
+        (lookahead and old and (lookahead.to~=old.to or lookahead.index~=old.index)) then j.best=nil end
     j.lookahead=lookahead
     if not lookahead and n>1 and d<.48 and math.abs(m.z-v.z)<1.2 then
         local to=j.route[n-1].poly

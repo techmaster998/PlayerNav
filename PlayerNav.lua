@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.7-test.10'
+_addon.version = '0.8.7-test.11'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -1342,6 +1342,7 @@ end
 local function detour_mesh(j,m,hit,stalled,now)
     if j.readiness then return false end
     local plan=follower.detour(j,hit,stalled)
+    if not plan and not stalled then plan=follower.rejoin(j,nav,j.mesh,m,hit) end
     if not plan then return false end
     stopmove()
     local origin={x=m.x,y=m.y,z=m.z}
@@ -1349,8 +1350,8 @@ local function detour_mesh(j,m,hit,stalled,now)
     j.stage='planning';j.stageStart=now;j.stageNotice=nil
     j.route=nil;j.recentRoute=nil;j.lookahead=nil;j.best=nil;j.off=nil;j.nearAt=nil;j.at=nil
     journey.event('ROUTE_DETOUR',('zone=%d from=%d to=%d attempt=%d reason=%s'):format(
-        j.zone,plan.from,plan.to,plan.attempt,stalled and 'stall' or 'rollback'))
-    say(('PNAV crossing blocked. Checking alternate route (%d/3).'):format(plan.attempt))
+        j.zone,plan.from,plan.to,plan.attempt,plan.rejoin and 'neighbor' or stalled and 'stall' or 'rollback'))
+    say((plan.rejoin and 'PNAV entered an adjacent polygon. Rejoining route (%d/3).' or 'PNAV crossing blocked. Checking alternate route (%d/3).'):format(plan.attempt))
     j.task=coroutine.create(function()
         local function pause()
             if clock()>=j.slice then coroutine.yield() end
@@ -1392,6 +1393,10 @@ local function detour_mesh(j,m,hit,stalled,now)
             if not start then return failed('position did not settle near crossing') end
             local at=nav.probe(j.mesh,start,pause)
             if at.id~=plan.from and at.id~=plan.to then return failed('no matching floor at crossing') end
+            if plan.rejoin and at.id~=plan.from then
+                plan.from,plan.to=plan.to,plan.from
+                route=nil
+            end
             if not route then
                 route=nav.plan(j.mesh,plan.from,plan.target.poly,plan.target,pause,j.avoid)
                 if not route then return failed('no alternate corridor') end
@@ -1531,9 +1536,8 @@ local function mesh_tick(now)
         end
     end
     local route=j.route
-    local n=follower.advance(j,nav,mesh,m)
+    local n,onCurrent=follower.advance(j,nav,mesh,m)
     local v=route[n]
-    local onCurrent=nav.inside(mesh,v.poly,m)
     local d=distance(m.x,m.y,v.x,v.y)
     if not onCurrent then
         local recovered=follower.recover(j,nav,mesh,m)
@@ -1570,7 +1574,7 @@ local function mesh_tick(now)
     elseif n==1 and d<=.7 and math.abs(m.z-v.z)<1.25 then
         return finish(('PNAV arrived | %.2f yalms | %.1fs'):format(d,now-j.start))
     end
-    if not nav.inside(mesh,v.poly,m) then
+    if not onCurrent then
         if not j.off then j.off=now end
         if (not running and not onCurrent) or now-j.off>.25 then
             stopmove()
@@ -1939,7 +1943,10 @@ windower.register_event('prerender',function()
             trailClock=now
             record_step(position())
         end
+        local mode=S.task and 'planning' or 'following'
+        local started=clock()
         local ok,err=pcall(mesh_tick,now)
+        journey.performance(now,clock()-started,mode)
         if not ok then finish('PNAV stopped: '..tostring(err)) end
         return
     end

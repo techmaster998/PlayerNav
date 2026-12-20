@@ -156,7 +156,7 @@ It prefers the English Windower name followed by a space, hyphen, space and ID
 * `//pn goto X Y Z` walks to an explicit FFXI coordinate on the current mesh.
 * `//pn stop` cancels planning or movement. Avoid other movement tools during tests.
 
-The experimental follower aims at shared edge midpoints, may replan on a
+The experimental follower prefers a stable forward target through up to six verified shared edges (12 yalms), falls back to portal midpoints when the straight segment is not safe, and may replan on a
 confirmed blocked crossing, and stops if it cannot recover. Watch the first runs. Geometry
 can disagree with live doors, drops and obstacles. No special interactions,
 AutoAttack, player search or farm changes are included in this test.
@@ -170,9 +170,7 @@ using default Manager exports. The second file is optional.
 and region (polygon count). Different regions lack a baked connection. When a moving route stops for a
 floor or corridor departure, the journey log includes a ROUTE_EXIT event
 with the exact final position, expected and actual polygon, height error
-and remaining waypoints. The follower may use a short two-portal lookahead
-only when the line crosses both actual shared portal edges in order and its
-detail heights are continuous. If it is found on one of the two recently
+and remaining waypoints. The follower may look through up to six portals only when the straight segment crosses each actual reciprocal shared edge in order and sampled detail heights remain continuous; a conservative two-portal and midpoint fallback remains available. If it is found on one of the two recently
 traversed polygons at a matching floor, it can restore the discarded
 waypoint(s) without restarting the journey. `ROUTE_RECOVER` records this
 event. Recovery is bounded to two retries per transition and eight per leg;
@@ -187,7 +185,17 @@ crossing is prepended when available; unrelated floors still stop. Up to three
 alternate routes per leg are allowed.
 `ROUTE_DETOUR`, `ROUTE_DETOUR_READY` and `ROUTE_DETOUR_FAILED` record these
 attempts. Unrelated polygons, missing floors, and exhausted or impossible
-detours still stop movement; neither mesh files nor the world index change.
+detours still stop movement. If the player moves onto a directly adjacent
+polygon at the matching floor, near the real shared edge, local A* can
+rejoin the original goal/exit (three bounded rejoin attempts per leg,
+without assuming that a portal was blocked). Neither mesh files nor the
+world index change.
+
+`PERF` records aggregate navigation callback timing, observed prerender
+intervals and Lua memory every five seconds or on stage changes. These
+are not a GPU benchmark or proof that PlayerNav caused low FPS. The
+packed loader validates detail vertices without eagerly decoding every
+float, and a bounded active-corridor detail cache avoids repeat decoding.
 Only near-identical overlapping surfaces at the exact XY can substitute for
 one another. Endpoints still require a height error below 1.25 yalms.
 If a bake misses part of the road, `//pn retrace` explicitly follows your

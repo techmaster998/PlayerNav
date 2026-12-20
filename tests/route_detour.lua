@@ -133,6 +133,13 @@ end
 lateDrift=true
 resume_detour()
 assert(run and run[1]<0 and contains('ROUTE_DETOUR_REANCHOR') and contains('actual=1 planned_from=0'))
+-- Actual movement enters a real adjacent polygon outside the planned
+-- route. Rejoin without inventing a blocked crossing or losing the goal.
+start()
+m.y=4.05;tick();tick(.31)
+assert(not run and contains('reason=neighbor'))
+resume_detour()
+assert(run and contains('actual=2 planned_from=2') and contains('ROUTE_DETOUR_READY'))
 -- Cancel during stopped replanning; do not restart movement.
 start();tick(2.1);assert(not run and contains('ROUTE_DETOUR'))
 cmd('stop');tick();assert(not run and not contains('ROUTE_DETOUR_READY'))

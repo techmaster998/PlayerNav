@@ -64,7 +64,7 @@ do
     assert(not nav.shortcut(mesh,m,0,2,1,pnav[2]),'Non-adjacent shortcut')
     j={route=pnav}
     local v=follow.target(j,nav,mesh,m)
-    assert(j.lookahead and v.x==target.x and v.y==target.y)
+    assert(j.lookahead and nav.inside(mesh,2,v),'Smoothed target must enter verified third polygon')
     assert(follow.advance(j,nav,mesh,target)==1,'Verified two-portal advance failed')
 end
 print('Real PNAV narrow-turn lookahead and rejection checks passed')
@@ -156,6 +156,15 @@ if arg[1] then
     -- Rebuild for distance summary; the follower consumes waypoints.
     alternative=assert(nav.plan(mesh,detour.from,detour.target.poly,detour.target,no,j.avoid))
     print('Actual Jugner post-stop drift: verified reverse portal from 3658 to 3659')
+    local slipped={x=124.2513,y=172.4258,z=2.9767}
+    local actual=nav.probe(mesh,slipped,no)
+    assert(actual.id==7720 and nav.neighbor(mesh,7724,7720,slipped))
+    local intended=assert(nav.plan(mesh,7724,b,dest,no))
+    local j2={route=intended}
+    local rejoin=assert(follow.rejoin(j2,nav,mesh,slipped,actual))
+    assert(rejoin.from==7720 and rejoin.to==7724 and rejoin.target.poly==b)
+    assert(nav.plan(mesh,rejoin.from,rejoin.target.poly,rejoin.target,no))
+    print('Actual Jugner second slope: same-floor adjacent rejoin to original destination passed')
     print(('Actual Jugner detour: %d crossings, %.1f yalms; first crossing %d -> %d (original %.1f yalms)'):format(
         #alternative-1,length(alternative),3659,alternative[#alternative-1].poly,length(route)))
 end

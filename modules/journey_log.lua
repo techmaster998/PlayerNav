@@ -4,16 +4,16 @@ function M.open(dir,clock,legacy,ensure)
     local J={}
     local file,path,last,started,nextSample,bytes
     local enabled=true
-    local previous,metrics,leg
+    local previous,metrics,leg,perf
     local limit=4*1024*1024
     local function clean(s) return tostring(s or ''):gsub('[\r\n\t]',' ') end
-    local function write(kind,msg)
+    local function write(kind,msg,buffered)
         if not file then return end
         local line=('%s\t%.3f\t%s\t%s\n'):format(os.date('%Y-%m-%d %H:%M:%S'),clock()-started,kind,clean(msg))
         if bytes+#line>limit then file:write('LIMIT: trace capped at 4 MiB\n');file:close();file=nil;return end
         local ok=file:write(line)
         if not ok then file:close();file=nil;return end
-        bytes=bytes+#line;file:flush()
+        bytes=bytes+#line;if not buffered then file:flush() end
     end
     J.event=write
     local function xyz(p)
@@ -27,7 +27,7 @@ function M.open(dir,clock,legacy,ensure)
             if not ok then return 'Journey logging unavailable: '..tostring(err or 'cannot create diagnostics folder') end
         end
         started=clock();nextSample=0;bytes=0
-        previous=nil;leg=nil;metrics={distance=0,seconds=0,stationary=0}
+        previous=nil;leg=nil;perf=nil;metrics={distance=0,seconds=0,stationary=0}
         -- Rotate eight slots in the diagnostics directory. Legacy files are
         -- left untouched; a previous trace remains discoverable until a new one is written.
         local index=0
@@ -54,9 +54,10 @@ function M.open(dir,clock,legacy,ensure)
         write('PLAN',('zone=%d points=%d distance=%.2f elapsed=%.2f'):format(z,#route,total,elapsed))
         for i=#route,1,-1 do
             local p=route[i]
-            write('WAYPOINT',('zone=%d sequence=%d poly=%d xyz=%s'):format(z,#route-i+1,p.poly,xyz(p)))
+            write('WAYPOINT',('zone=%d sequence=%d poly=%d xyz=%s'):format(z,#route-i+1,p.poly,xyz(p)),true)
             if i%16==0 then pause() end
         end
+        if file then file:flush() end
     end
     function J.sample(now,j,m,v,d)
         if not file then return end
@@ -67,19 +68,49 @@ function M.open(dir,clock,legacy,ensure)
                 local dx,dy=m.x-previous.x,m.y-previous.y
                 local dist=math.sqrt(dx*dx+dy*dy)
                 speed=dist/dt
-                for _,a in ipairs({metrics,leg}) do
-                    a.distance=a.distance+dist;a.seconds=a.seconds+dt
-                    if speed<.1 then a.stationary=a.stationary+dt end
+                metrics.distance=metrics.distance+dist;metrics.seconds=metrics.seconds+dt
+                if speed<.1 then metrics.stationary=metrics.stationary+dt end
+                if leg then
+                    leg.distance=leg.distance+dist;leg.seconds=leg.seconds+dt
+                    if speed<.1 then leg.stationary=leg.stationary+dt end
                 end
             end
         end
-        previous=m and {x=m.x,y=m.y,time=now,zone=j.zone,phase=j.phase} or nil
+        if m then
+            previous=previous or {}
+            previous.x,previous.y,previous.time,previous.zone,previous.phase=m.x,m.y,now,j.zone,j.phase
+        else previous=nil end
         if now<nextSample then return end
         nextSample=now+5
         write('SPEED',('instant=%s mean=%.3f sampled_distance=%.2f stationary_seconds=%.2f'):format(speed and ('%.3f'):format(speed) or 'n/a',metrics.distance/math.max(.001,metrics.seconds),metrics.distance,metrics.stationary))
         write('SAMPLE',('zone=%s phase=%s xyz=%s target=%s poly=%s remaining=%s distance=%s best=%s readiness=%s'):format(tostring(j.zone),j.phase,xyz(m),xyz(v),tostring(v and v.poly),tostring(j.route and #j.route),tostring(d),tostring(j.best),tostring(j.readiness~=nil)))
     end
+    -- Callback timing is measured independently of movement samples.
+    -- Frame intervals are observed prerender cadence, not GPU utilization.
+    -- Do not emit every frame; aggregate the work for five seconds.
+    local function perf_summary(p)
+        if not p or p.frames==0 then return end
+        write('PERF',('mode=%s frames=%d mean_callback_ms=%.3f max_callback_ms=%.3f mean_frame_interval_ms=%.2f max_frame_interval_ms=%.2f lua_kib=%.0f'):format(
+            p.mode,p.frames,1000*p.work/p.frames,1000*p.maxWork,
+            1000*p.interval/math.max(1,p.intervals),1000*p.maxInterval,collectgarbage('count')))
+    end
+    function J.performance(now,elapsed,mode)
+        if not file then return end
+        if perf and (perf.mode~=mode or now-perf.start>=5) then
+            perf_summary(perf);perf=nil
+        end
+        if not perf then
+            perf={mode=mode,start=now,frames=0,interval=0,intervals=0,maxInterval=0,work=0,maxWork=0}
+        end
+        local p=perf
+        if p.last and now>p.last then
+            local dt=now-p.last
+            p.interval=p.interval+dt;p.intervals=p.intervals+1;p.maxInterval=math.max(p.maxInterval,dt)
+        end
+        p.last=now;p.frames=p.frames+1;p.work=p.work+elapsed;p.maxWork=math.max(p.maxWork,elapsed)
+    end
     function J.finish(reason)
+        perf_summary(perf);perf=nil
         summary('LEG_METRICS',leg)
         summary('JOURNEY_METRICS',metrics)
         write('END',reason)

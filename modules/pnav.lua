@@ -73,8 +73,11 @@ end
 
 -- Barycentric height lookup distinguishes overlapping floors. A point outside
 -- the baked surface is rejected instead of snapping through a wall.
-local function height(g,i,x,y)
-    if g.detail then return detail.height(g,i,x,y,float) end
+local function height(g,i,x,y,cached)
+    if g.detail then
+        if cached then return detail.cached_height(g,i,x,y,float) end
+        return detail.height(g,i,x,y,float)
+    end
     local a=corner(g,i,0)
     local dx,dy=x-g.x[a],y-g.y[a]
     for k=2,byte(g.data,g.offset[i])-1 do
@@ -306,7 +309,7 @@ end
 -- the segment crosses the actual shared edges in order; detailed heights
 -- must also agree throughout the segment. No arbitrary polygon skipping.
 function M.shortcut(g,m,from,via,to,target)
-    local startZ=height(g,from,m.x,m.y)
+    local startZ=height(g,from,m.x,m.y,true)
     if not startZ or abs(startZ-m.z)>=1.25 then return end
     local ux,uy=g.cx[to]-target.x,g.cy[to]-target.y
     local scale=math.min(1,.6/math.max(.001,sqrt(ux*ux+uy*uy)))
@@ -337,7 +340,7 @@ function M.shortcut(g,m,from,via,to,target)
         local n=math.max(1,math.ceil((b-a)*d/.15))
         for k=0,n do
             local t=a+(b-a)*k/n
-            local h=height(g,poly,m.x+t*dx,m.y+t*dy)
+            local h=height(g,poly,m.x+t*dx,m.y+t*dy,true)
             if not h or abs(h-z)>.45 then return false end
             z=h
         end
@@ -346,8 +349,117 @@ function M.shortcut(g,m,from,via,to,target)
     if not segment(from,0,t1) or not segment(via,t1,t2) or not segment(to,t2,1) then return end
     return {x=x,y=y,z=z,poly=from}
 end
+-- Directed shared-edge geometry; the reciprocal edge must have exactly
+-- the same two vertices reversed. Used both for smoothing and safe rejoining.
+local function shared(g,a,b)
+    if a==nil or b==nil or not g.offset[a] or not g.offset[b] then return end
+    local n=byte(g.data,g.offset[a])
+    local other=byte(g.data,g.offset[b])
+    for k=0,n-1 do
+        if link(g,a,k)==b then
+            local i,j=corner(g,a,k),corner(g,a,(k+1)%n)
+            for h=0,other-1 do
+                if link(g,b,h)==a and corner(g,b,h)==j and corner(g,b,(h+1)%other)==i then
+                    return i,j
+                end
+            end
+        end
+    end
+end
+function M.neighbor(g,a,b,m)
+    local i,j=shared(g,a,b)
+    if not i then return false end
+    local sx,sy=g.x[j]-g.x[i],g.y[j]-g.y[i]
+    local len=sx*sx+sy*sy
+    if len<1e-8 then return false end
+    local t=math.max(0,math.min(1,((m.x-g.x[i])*sx+(m.y-g.y[i])*sy)/len))
+    local x,y=g.x[i]+t*sx,g.y[i]+t*sy
+    if (m.x-x)^2+(m.y-y)^2>1.5^2 then return false end
+    local za,zb=height(g,a,x,y,true),height(g,b,x,y,true)
+    return za and zb and abs(za-zb)<=.45 and abs(m.z-zb)<1.25
+end
+-- Check the full straight segment through the ordered route corridor.
+-- Crossing each real reciprocal portal in sequence prevents wall cutting;
+-- sample detail heights in each polygon as well, including both portal sides.
+-- The lookahead is capped at 6 portals/12 yalms and avoids edge endpoints.
+local function smooth_line(g,m,route,k,p,geometryOnly)
+    local n=#route
+    if k>=n or n-k>6 then return end
+    local dx,dy=p.x-m.x,p.y-m.y
+    local dist=sqrt(dx*dx+dy*dy)
+    if dist<.15 or dist>12 then return end
+    local times={}
+    local last=0
+    for h=n,k+1,-1 do
+        local a,b=route[h].poly,route[h-1].poly
+        local i,j=shared(g,a,b)
+        if not i then return end
+        local sx,sy=g.x[j]-g.x[i],g.y[j]-g.y[i]
+        local det=dx*sy-dy*sx
+        if abs(det)<1e-7 then return end
+        local px,py=g.x[i]-m.x,g.y[i]-m.y
+        local t,u=(px*sy-py*sx)/det,(px*dy-py*dx)/det
+        local margin=math.max(.01,math.min(.10,.10/math.max(.001,sqrt(sx*sx+sy*sy))))
+        if t<=last+1e-6 or t>=1 or u<=margin or u>=1-margin then return end
+        times[h]=t;last=t
+    end
+    local z=height(g,route[n].poly,m.x,m.y,true)
+    if not z or abs(z-m.z)>=1.25 then return end
+    if geometryOnly then return true end
+    last=0
+    for h=n,k,-1 do
+        local t=times[h] or 1
+        local count=math.max(1,math.ceil((t-last)*dist/.25))
+        for step=0,count do
+            local f=last+(t-last)*step/count
+            local heightAt=height(g,route[h].poly,m.x+dx*f,m.y+dy*f,true)
+            if not heightAt or abs(heightAt-z)>.45 then return end
+            z=heightAt
+        end
+        last=t
+    end
+    return z
+end
+function M.smooth(g,m,route,previous)
+    local n=#route
+    -- Retain a certified target while approaching it, rather than repeatedly
+    -- choosing a different waypoint at each movement sample.
+    if previous and previous.point and previous.index and previous.start>=n then
+        local k=previous.index
+        if k<n and n-k<=6 and route[k].poly==previous.to then
+            local z=smooth_line(g,m,route,k,previous.point)
+            if z then
+                local p=previous.point
+                return {x=p.x,y=p.y,z=z,poly=route[n].poly},k
+            end
+        end
+    end
+    local checked=0
+    for k=math.max(1,n-6),n-1 do
+        local entry=route[k+1]
+        local id=route[k].poly
+        local ux,uy=g.cx[id]-entry.x,g.cy[id]-entry.y
+        local scale=math.min(1,.60/math.max(.001,sqrt(ux*ux+uy*uy)))
+        local p={x=entry.x+ux*scale,y=entry.y+uy*scale}
+        -- Aim straight at the final destination where genuinely visible,
+        -- then try the interior point near the entry portal if it is not.
+        if k==1 and (route[1].x-m.x)^2+(route[1].y-m.y)^2<=12^2 and
+           smooth_line(g,m,route,k,route[1],true) then
+            checked=checked+1
+            local z=smooth_line(g,m,route,k,route[1])
+            if z then return {x=route[1].x,y=route[1].y,z=z,poly=route[n].poly},k end
+        end
+        if smooth_line(g,m,route,k,p,true) then
+            checked=checked+1
+            local z=smooth_line(g,m,route,k,p)
+            if z then return {x=p.x,y=p.y,z=z,poly=route[n].poly},k end
+        end
+        if checked>=2 then break end
+    end
+end
 function M.inside(g,poly,m)
-    local h=height(g,poly,m.x,m.y)
+    if m.x<g.xmin[poly] or m.x>g.xmax[poly] or m.y<g.ymin[poly] or m.y>g.ymax[poly] then return false end
+    local h=height(g,poly,m.x,m.y,true)
     return h and abs(h-m.z)<1.5
 end
 return M
