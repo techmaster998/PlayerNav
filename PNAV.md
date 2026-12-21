@@ -239,7 +239,7 @@ Select **Show route map** to display the full journey atlas. Every area has its
 own numbered mesh panel, connected in traversal order (including re-entry into
 the same zone). Cyan marks the current route, green completed legs, gray
 future mesh previews, and gold dashed lines estimated future paths. The white
-marker is the player's live position. **Current zone** zooms into a single
+marker is the player's live position. **Current zone** shows a single
 local map; **Entire journey** restores the full overview. Scroll within the
 Journey tab to see additional analytics; Stop Navigation remains accessible.
 
@@ -459,3 +459,30 @@ supervised in-game acceptance run.
 Targeted in-game checks: Jugner -> Batallia, arrival maps, local zoom,
 cached route and cold preload profiling. Main remains at its existing
 release until supervised acceptance passes.
+
+### Release candidate follow-up (0.8.10-test.9)
+
+- Disable current-zone scroll zoom. Current-zone imported full-resolution
+  textures and route overlays remain available; the entire-journey atlas
+  and ordinary Journey tab scrolling are unchanged. No low-resolution
+  zoom tiles are requested.
+- Avoid the verified test.8 Jugner terrain crossing 10811 -> 10798 only
+  on the matching mesh payload (3,269,333 bytes, fingerprint 976496386).
+  The alternative is approximately 1,002.7 yalms versus 970.9 before;
+  in-game traversal still needs confirmation.
+- Learn modest height misses near a reciprocal outgoing portal only from
+  a recent verified movement sample on the same polygon. Stop steering,
+  wait briefly for a verified floor, and replan if it returns. A persistent
+  mismatch still stops; walk back to verified ground before retrying.
+  Up to 128 learned directed exclusions are saved in local
+  `data/terrain-avoid.tsv`; they are fingerprint-scoped and applied to A*
+  and cached corridors. To reset learned exclusions, unload the addon
+  and delete that file. The built-in Jugner exclusion remains.
+- Log cold future-zone load stages separately as `MESH_LOAD_TIMING`
+  (read/decode/vertices/polygons/detail/cache). Retain cooperative reads,
+  exact fingerprints and the moving decode guard; the test.8 cold
+  two-zone delay is not yet proven resolved. No rebake required.
+
+Acceptance: repeat Jugner -> Batallia mounted, verify full-resolution
+Current zone and Entire journey maps, and check the latest diagnostics
+for any remaining stop or long load. Main is unchanged.

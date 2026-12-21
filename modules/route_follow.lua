@@ -102,6 +102,23 @@ end
 -- recently traversed polygon can identify a failing *directed* portal.
 -- Blacklist only that edge, only for this leg. Never replan from an
 -- unrelated polygon, a wrong floor, or an unresolved final approach.
+-- Diagnose a modest height disagreement at the next reciprocal portal,
+-- based on the immediately preceding verified movement sample. This never
+-- grants movement permission; the caller stops until the floor is verified.
+function M.terrain_miss(j,nav,g,m,hit,now)
+    local n=#j.route
+    local prev=j.lastVerified
+    if n<2 or not prev or now-prev.at>1 or not hit or hit.id~=nil or
+        hit.nearest~=j.route[n].poly or not hit.delta or hit.delta<1.5 or hit.delta>2.25 or
+        prev.poly~=hit.nearest or distance(prev,m)>2 or math.abs(prev.z-m.z)>1.5 or
+        not nav.portal_distance then return end
+    local from,to=hit.nearest,j.route[n-1].poly
+    local gap=nav.portal_distance(g,from,to,m)
+    if not gap or gap>1.5 then return end
+    local old=nav.probe(g,prev,function()end)
+    if old.id~=from or not old.delta or old.delta>=1.25 then return end
+    return from,to
+end
 function M.detour(j,hit,stalled,m)
     if (j.detours or 0)>=12 or not hit or hit.id==nil or
        not hit.delta or not (hit.delta<1.25) then return end

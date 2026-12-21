@@ -33,3 +33,5 @@ PreviewCache/
 
 /data/preload-mode.txt
 /data/gui-position.tsv.compact
+
+/data/terrain-avoid.tsv

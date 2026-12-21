@@ -22,6 +22,14 @@ local moduleDir=debug.getinfo(1,'S').source:sub(2):match('^(.*[/\\])') or 'modul
 local detail=assert(loadfile(moduleDir..'pnav_detail.lua'))()
 local codec=assert(loadfile(moduleDir..'pnav_codec.lua'))()
 local gateRoutes=assert(loadfile(moduleDir..'gate_routes.lua'))()
+local terrainFactory=assert(loadfile(moduleDir..'terrain_avoid.lua'))()
+local terrain=terrainFactory.open()
+function M.configure_terrain(path) terrain=terrainFactory.open(path) end
+function M.route_blocked(hash,route,pause) return terrain.blocked(hash,route,pause) end
+local function terrain_avoid(g,pause,avoid)
+    if terrain.has_size(#g.data) then return terrain.edges(#g.data,M.route_hash(g,pause),avoid) end
+    return avoid
+end
 M.read_payload=codec.read
 M.is_compressed=codec.compressed
 local recent,age={},0
@@ -313,6 +321,7 @@ local function portal(g,i,k)
 end
 -- Same centroid/portal costs as Manager. Binary min-heap with lazy duplicates.
 function M.plan(g,start,goal,target,pause,avoid)
+    avoid=terrain_avoid(g,pause,avoid)
     local ids,keys,closed,cost,parent,edge={},{},{},{[start]=0},{},{}
     local function push(id,key)
         local j=#ids+1
@@ -445,7 +454,7 @@ local function rebuild(g,start,goal,target,cached,pause,avoid,last)
     return route
 end
 function M.cached_plan(g,start,goal,target,cached,pause,avoid)
-    return rebuild(g,start,goal,target,cached,pause,avoid,cached and cached.route and #cached.route)
+    return rebuild(g,start,goal,target,cached,pause,terrain_avoid(g,pause,avoid),cached and cached.route and #cached.route)
 end
 -- Resume against the actual primary floor hits. A later polygon on the
 -- same stored corridor needs only its suffix. A neighboring arrival may
@@ -458,6 +467,7 @@ function M.resume_cached(g,a,b,target,cached,pause,avoid)
     if stored[1].poly~=b.id or (target.x-stored[1].x)^2+(target.y-stored[1].y)^2>.001
         or math.abs(target.z-stored[1].z)>=1.25 then return nil,'goal' end
     if M.route_hash(g,pause)~=cached.hash then return nil,'fingerprint' end
+    avoid=terrain_avoid(g,pause,avoid)
     for i=#stored,1,-1 do
         if stored[i].poly==a.id then
             local route=rebuild(g,a.id,b.id,target,cached,pause,avoid,i)
@@ -573,6 +583,20 @@ function M.near_portal(g,a,b,m,radius)
 end
 function M.neighbor(g,a,b,m) return M.near_portal(g,a,b,m,1.5) end
 function M.reciprocal(g,a,b) return shared(g,a,b)~=nil end
+-- Horizontal distance to the exact reciprocal portal; diagnostic only.
+function M.portal_distance(g,a,b,m)
+    local i,j=shared(g,a,b)
+    if not i then return end
+    local sx,sy=g.x[j]-g.x[i],g.y[j]-g.y[i]
+    local len=sx*sx+sy*sy
+    if len<1e-8 then return end
+    local t=math.max(0,math.min(1,((m.x-g.x[i])*sx+(m.y-g.y[i])*sy)/len))
+    return sqrt((m.x-g.x[i]-t*sx)^2+(m.y-g.y[i]-t*sy)^2)
+end
+function M.remember_terrain(g,from,to,pause)
+    if not M.reciprocal(g,from,to) then return false end
+    return terrain.remember(#g.data,M.route_hash(g,pause),from,to)
+end
 -- Check the full straight segment through the ordered route corridor.
 -- Crossing each real reciprocal portal in sequence prevents wall cutting;
 -- sample detail heights in each polygon as well, including both portal sides.

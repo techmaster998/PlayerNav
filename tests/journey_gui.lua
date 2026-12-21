@@ -98,23 +98,14 @@ local asset=assert(rects.PlayerNav_gui_ffxidb_asset)
 assert(asset.shown and image.shown and marker.shown and asset.w==image.w and asset.h==image.h)
 local prior=marker.x
 realX=260;tick();assert(marker.x>prior)
--- Wheel over a visible current-zone image changes render mode even
--- when there are no scrollable statistics. Zoomed marker uses crop.
-local original=atlas
-assert(gui.mouse(10,image.x+image.w/2,image.y+image.h/2,120,false))
-assert(gui.mapRequest()=='game-local@2')
-atlas={id=1,revision=1,mode='game-local@2',width=208,height=248,path='cache/zoom.bmp',generation=21,slot=3,
-    boxes={[1]={game=true,mapId=0,x=8,y=24,w=192,h=192,crop={x=.25,y=0,w=.5,h=.5}}},gameCount=1}
+-- Scrolling the map never switches to a rasterized zoom tile.
+local beforeWheel=loads
+gui.mouse(10,image.x+image.w/2,image.y+image.h/2,120,false)
 tick()
-local zoomImage=assert(rects.PlayerNav_gui_route_map_3)
-marker=assert(rects.PlayerNav_gui_route_marker)
-assert(zoomImage.shown and marker.shown)
-realX=500;tick();assert(not marker.shown,'Marker outside cropped viewport was drawn')
-realX=260;tick();assert(marker.shown)
-assert(gui.mouse(10,zoomImage.x+zoomImage.w/2,zoomImage.y+zoomImage.h/2,-120,false))
-assert(gui.mapRequest()=='ffxidb:0')
-atlas=original;tick();marker=assert(rects.PlayerNav_gui_route_marker)
-assert(image.shown and not zoomImage.shown)
+assert(gui.mapRequest()=='ffxidb:0' and image.shown and asset.shown)
+gui.mouse(10,image.x+image.w/2,image.y+image.h/2,-120,false)
+tick()
+assert(gui.mapRequest()=='ffxidb:0' and loads==beforeWheel)
 floor=1;tick();assert(gui.mapRequest()=='ffxidb:1' and not image.shown and not asset.shown)
 atlas.asset=nil;atlas.mode='ffxidb:1';atlas.fallback='No compatible FFXIDB map image.';atlas.width=512;atlas.height=278;atlas.generation=7;tick()
 assert(image.shown and not asset.shown);check('No compatible FFXIDB')

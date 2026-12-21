@@ -197,7 +197,7 @@ return function(clock)
         -- An atlas changes as other legs are planned or completed, but a
         -- current-zone texture depends only on its own tile and status.
         local signature
-        if mode and (mode=='local' or mode=='game-local' or mode:match('^local@') or mode:match('^game%-local@') or mode:match('^ffxidb:')) then
+        if mode and (mode=='local' or mode=='game-local' or mode:match('^ffxidb:')) then
             local leg=state.legs[state.index]
             if leg then
                 signature=table.concat({state.index,leg.zone,tostring(leg.map),leg.source or '',tostring(leg.completed),tostring(leg.previewFailed)},':')

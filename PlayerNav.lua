@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.10-test.8'
+_addon.version = '0.8.10-test.9'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -1194,6 +1194,7 @@ local function describe(m)
 end
 local exits=assert(loadfile(windower.addon_path..'modules/crossings.lua'))()
 local nav=assert(loadfile(windower.addon_path..'modules/pnav.lua'))()
+nav.configure_terrain(windower.addon_path..'data/terrain-avoid.tsv')
 local cache=assert(loadfile(windower.addon_path..'modules/zone_mesh.lua'))()(nav,res,clock)
 local worldPlanner=assert(loadfile(windower.addon_path..'modules/world_route.lua'))()
 previewState.sameOrigin=assert(loadfile(windower.addon_path..'modules/gate_routes.lua'))().same_origin
@@ -1403,6 +1404,9 @@ local function begin_mesh(z,m,dest,mode,tracking,carry)
             previewState.pending={zone=z,origin=origin,dest=job.trip and job.trip.dest or dest,trip=job.trip,cached=saved}
             return info..' | preview only.'
         end
+        -- Cache the exact payload fingerprint during stationary planning,
+        -- never hash megabytes on the frame that detects an obstruction.
+        nav.route_hash(mesh,pause)
         job.entry=a.entry
         job.route=route
         job.routeTimeout=math.max(120,math.ceil(total/4+60))
@@ -1498,7 +1502,7 @@ local function detour_mesh(j,m,hit,stalled,now)
     local origin={x=m.x,y=m.y,z=m.z}
     j.detourOrigin=origin
     j.stage='planning';j.stageStart=now;j.stageNotice=nil
-    j.route=nil;j.recentRoute=nil;j.lookahead=nil;j.safeRetry=nil;j.best=nil;j.off=nil;j.nearAt=nil;j.at=nil
+    j.route=nil;j.recentRoute=nil;j.lookahead=nil;j.safeRetry=nil;j.best=nil;j.off=nil;j.nearAt=nil;j.at=nil;j.terrainPending=nil;j.lastVerified=nil
     journeyView.count('detours')
     journey.event('ROUTE_DETOUR',('zone=%d from=%d to=%d attempt=%d reason=%s'):format(
         j.zone,plan.from,plan.to,plan.attempt,plan.edge and 'boundary' or plan.rejoin and 'neighbor' or stalled and 'stall' or 'rollback'))
@@ -1760,6 +1764,18 @@ local function mesh_tick(now)
     end
     v,d=follower.target(j,nav,mesh,m)
     sample_journey(now,j,m,v,d)
+    if onCurrent and j.terrainPending then
+        local pending=j.terrainPending
+        j.terrainPending=nil
+        stopmove()
+        if n>1 and route[n].poly==pending.from and route[n-1].poly==pending.to then
+            local hit=nav.probe(mesh,m,function()end)
+            if hit.id==pending.from and detour_mesh(j,m,hit,true,now) then return end
+            return finish('PNAV stopped: terrain crossing could not be safely replanned.')
+        end
+        -- A settled sample on the actual next polygon may confirm that
+        -- the crossing already completed; the normal follower still checks it.
+    end
     if n==1 and onCurrent and track and d<=1.65 and math.abs(m.z-v.z)<1.25 then
         stopmove();j.check=nil
         if not j.nearAt then j.nearAt=now end
@@ -1799,6 +1815,19 @@ local function mesh_tick(now)
                     j.zone,m.x,m.y,m.z,v.poly,v.x,v.y,v.z,tostring(n>1 and route[n-1].poly or nil),n,
                     tostring(hit.id),tostring(hit.nearest),tostring(hit.z),tostring(hit.delta),now-j.off))
             end
+            if not j.terrainPending then
+                local from,to=follower.terrain_miss(j,nav,mesh,m,hit,now)
+                if from then
+                    local learned,saved=nav.remember_terrain(mesh,from,to,function()end)
+                    j.terrainPending={from=from,to=to,untilTime=now+.75}
+                    journey.event('TERRAIN_AVOID',('zone=%d from=%d to=%d learned=%s saved=%s'):format(
+                        j.zone,from,to,tostring(learned),tostring(saved)))
+                end
+            end
+            if j.terrainPending then
+                if now<j.terrainPending.untilTime then return end
+                return finish('PNAV stopped: terrain height mismatch. Crossing avoided on future routes; move onto verified ground before retrying.')
+            end
             if detour_mesh(j,m,hit,false,now) then return end
             return finish('PNAV stopped: left route or wrong floor.')
         end
@@ -1819,6 +1848,7 @@ local function mesh_tick(now)
         if detour_mesh(j,m,hit,true,now) then return end
         return finish('PNAV blocked. Stopped at polygon '..v.poly..'.')
     end
+    j.lastVerified={x=m.x,y=m.y,z=m.z,poly=route[n].poly,at=now}
     running=true
     windower.ffxi.run(v.x-m.x,v.y-m.y)
 end
@@ -1905,7 +1935,15 @@ local function go_zone(z,m,goal,dest,preview)
             if z2==z then return cache.get(z2,file,p) end
             -- Future-zone inspection must not evict the player's current
             -- full mesh cache. The planner keeps only compact region sets.
-            return nav.load(file,p)
+            local stage,started='opening',clock()
+            local function report(nextStage)
+                journey.event('MESH_LOAD_TIMING',('zone=%d stage=%s seconds=%.3f'):format(z2,stage,clock()-started))
+                stage,started=nextStage,clock()
+                p()
+            end
+            local mesh=nav.load(file,p,nil,report)
+            report('complete')
+            return mesh
         end
         local function notice(kind,msg)
             journey.event(kind,msg)

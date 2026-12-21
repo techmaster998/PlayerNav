@@ -143,10 +143,9 @@ local av={id=8,mapRevision=2,index=1,legs={{zone=2,source='mesh',map=m},arrival}
 local am=map.atlas(av,'game-atlas',name,no,prov)
 assert(am.gameCount==1 and am.boxes[2].game)
 io.open=open
--- Zoomed rendering must actually crop a tile and its projected marker
--- bounds; distinct mode keys preserve the unzoomed cached image.
-local zm,zb=map.atlas(view,'local@3',name,no)
-assert(zm.boxes[2].crop and zm.boxes[2].crop.w==1/3 and #zb==54+zm.width*zm.height*3)
-local gm=map.atlas(view,'game-local@2',name,no,function()return tile end)
-assert(gm.gameCount==1 and gm.boxes[2].game and gm.boxes[2].crop.w==.5)
-print('Destination arrival map projection and mesh/game zoom crop passed')
+-- Current-zone renders stay at 1x. Old zoom mode keys cannot start work.
+assert(not map.atlas(view,'local@3',name,no))
+assert(not map.atlas(view,'game-local@2',name,no,function()return tile end))
+local gm=assert(map.atlas(view,'game-local',name,no,function()return tile end))
+assert(gm.gameCount==1 and gm.boxes[2].game and not gm.boxes[2].crop)
+print('Destination arrival map projection and unzoomed map passed')

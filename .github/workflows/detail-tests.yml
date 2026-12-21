@@ -28,6 +28,7 @@ jobs:
           lua5.1 tests/route_follow.lua && luajit tests/route_follow.lua
           lua5.1 tests/journey_log.lua && luajit tests/journey_log.lua
           lua5.1 tests/route_detour.lua && luajit tests/route_detour.lua
+          lua5.1 tests/terrain_avoid.lua && luajit tests/terrain_avoid.lua
           lua5.1 tests/route_smooth.lua && luajit tests/route_smooth.lua
           lua5.1 tests/route_catchup.lua && luajit tests/route_catchup.lua
       - name: Run journey dashboard and map regressions

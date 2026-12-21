@@ -25,11 +25,13 @@ local alternate=assert(nav.plan(g,0,1,goal,function()end,{[0]={[1]=true}}))
 assert(#alternate==4 and alternate[3].poly==2 and alternate[2].poly==3)
 assert(#assert(nav.plan(g,1,0,{x=2,y=2,z=0},function()end,{[0]={[1]=true}}))==2,'Exclusion must be directional')
 assert(not nav.plan(g,0,1,goal,function()end,{[0]={[1]=true,[2]=true}}),'No path should not be fabricated')
+local terrainPath=os.tmpname();os.remove(terrainPath)
 local events,now,messages,log={},0,{},{}
 local m={x=2,y=2,z=0}
 local run,runCalls=nil,0
 io.open=function(p,mode)
     if p=='./data/104.pnav' then return open(path,mode) end
+    if p=='./data/terrain-avoid.tsv' then return open(terrainPath,mode) end
     if p:find('^%./diagnostics/') and mode=='w' then
         return {write=function(_,t)log[#log+1]=tostring(t);return true end,flush=function()end,close=function()end}
     end
@@ -183,5 +185,33 @@ assert(not run and not contains('reason=boundary'))
 -- Reject a height mismatch at the same boundary.
 start();m.y=-.075;m.z=3;tick();tick(.31)
 assert(not run and not contains('reason=boundary'))
-io.open=open;os.remove(path)
+-- A moving player on the planned polygon reports a modest persistent
+-- height mismatch near the outgoing portal. Stop steering immediately;
+-- remember the exact mesh crossing and replan only after floor recovery.
+start();m.x,m.z=3.2,.3;tick()
+m.x,m.z=3.6,1.7;tick()
+assert(not run);local stoppedCalls=runCalls
+tick(.31)
+assert(not run and runCalls==stoppedCalls and contains('TERRAIN_AVOID') and contains('saved=true'))
+m.z=.3;tick()
+assert(not run and contains('reason=stall'))
+resume_detour()
+assert(run and run[2]>0 and contains('ROUTE_DETOUR_READY'))
+cmd('stop')
+-- Fresh journey and a fresh nav module both reject the learned crossing,
+-- including a previously serialized route for the exact same mesh.
+m.x,m.y,m.z=2,2,0
+cmd('goto','6','2','0');tick();assert(run and run[2]>0)
+cmd('stop')
+io.open=open
+local fresh=dofile('modules/pnav.lua')
+fresh.configure_terrain(terrainPath)
+local hash=fresh.route_hash(g,function()end)
+assert(fresh.route_blocked(hash,direct,function()end))
+assert(not fresh.route_blocked((hash+1)%2147483647,direct,function()end))
+assert(not fresh.resume_cached(g,{id=0},{id=1},goal,{route=direct,hash=hash},function()end))
+assert(#assert(fresh.plan(g,0,1,goal,function()end))==4)
+assert(#assert(fresh.plan(g,1,0,{x=2,y=2,z=0},function()end))==2)
+os.remove(terrainPath)
+os.remove(path)
 print('Directed exclusions, stalled movement, repeated rollback, cancellation and wrong floors: OK')

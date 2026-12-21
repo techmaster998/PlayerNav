@@ -162,7 +162,9 @@ return function(exits,nav,has,load,notice,pause,meshfile,mountPolicy)
             local goal=correction(e.from,e,'exit',e.a)
             local cached=gateRoutes.load(windower.addon_path..'data/',e.from,hashes[e.from],
                 catalogHash,extendedHash,prev.key,e.key,cost,origin,goal,pause)
-            if not cached then deferred[e.from]=was;prepared[key]=false;return end
+            if not cached or (nav.route_blocked and nav.route_blocked(cached.hash,cached.route,pause)) then
+                deferred[e.from]=was;prepared[key]=false;return
+            end
             cached.deferred=true;prepared[key]=cached
             return cached
         end
@@ -196,6 +198,7 @@ return function(exits,nav,has,load,notice,pause,meshfile,mountPolicy)
                             local arrival=correction(z,edge,'entry',edge.arrival)
                             local cached
                             if edge.auto and (not edge.extended or extendedValid) then cached=endpoints.path(index,edge.key,arrival,pause) end
+                            if cached and nav.route_blocked and nav.route_blocked(cached.hash,cached.route,pause) then cached=nil end
                             if cached then
                                 s.entry[edge.key]={[1]=true};s.goalCosts[edge.key]=cached.distance;s.goalPaths[edge.key]=cached
                             elseif cached==nil then
@@ -445,6 +448,7 @@ return function(exits,nav,has,load,notice,pause,meshfile,mountPolicy)
                             e.cached=gateRoutes.load(windower.addon_path..'data/',e.from,hashes[e.from],
                                 catalogHash,extendedHash,prev.key,e.key,cost,prev.arrival,e.a,pause)
                         end
+                        if e.cached and nav.route_blocked and nav.route_blocked(e.cached.hash,e.cached.route,pause) then e.cached=nil end
                         if e.cached then cached=cached+1 end
                     end
                     trip[1].cached=initial.startPaths[trip[1].key]
