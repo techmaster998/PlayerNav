@@ -15,6 +15,11 @@ param(
 )
 $ErrorActionPreference='Stop'
 $repo='techmaster998/PlayerNav'
+# Keep one explicit source/installation manifest. Generated graphs, profiles,
+# diagnostics, and mesh data are intentionally outside this managed set.
+$managedSource='^(PlayerNav\.lua|geometry\.lua|INSTALL\.txt|README\.md|ARCHITECTURE\.md|TRANSPORTATION\.md|modules/([a-zA-Z0-9_/-]+\.lua|transport-locations\.tsv|transport-SuperWarp-LICENSE\.txt)|data/(geometry190|tomb_entry)\.txt)$'
+$managed=$managedSource.Substring(0,$managedSource.Length-2)+'|\.playernav-version\.json)$'
+
 . (Join-Path $PSScriptRoot 'GitHubTransport.ps1')
 function LatestTag {
  $release=Get-PlayerNavGitHub "repos/$repo/releases/latest"
@@ -76,7 +81,6 @@ function CopyWithoutGit($source,$destination) {
 # Windower can keep the addon directory open after Lua unload. Leave it
 # in place during in-game installs. Keep both a full snapshot and an undo log.
 function InstallManagedFiles {
- $managed='^(PlayerNav\.lua|geometry\.lua|INSTALL\.txt|README\.md|ARCHITECTURE\.md|modules/.*\.lua|data/(geometry190|tomb_entry)\.txt|\.playernav-version\.json)$'
  $names=@{}
  foreach ($dir in @($stage,$old)) {
   foreach ($entry in Get-ChildItem -LiteralPath $dir -File -Recurse -Force) {
@@ -137,7 +141,7 @@ try {
   $tree=Get-PlayerNavGitHub "repos/$repo/git/trees/$($sha)?recursive=1"
   if ($tree.truncated) { throw 'Repository tree truncated.' }
   New-Item -ItemType Directory -Path $stage | Out-Null
-  $files=@($tree.tree | Where-Object { $_.type -eq 'blob' -and ($_.path -match '^(PlayerNav\.lua|geometry\.lua|INSTALL\.txt|README\.md|ARCHITECTURE\.md|modules/[a-zA-Z0-9_/-]+\.lua|data/(geometry190|tomb_entry)\.txt)$') })
+  $files=@($tree.tree | Where-Object { $_.type -eq 'blob' -and ($_.path -match $managedSource) })
   # Only application code from the pinned tree. Never replace profile or job files.
   if ($IncludeUpdater) {
    $upFiles=@($tree.tree | Where-Object {
@@ -174,11 +178,16 @@ try {
   if (!(Test-Path (Join-Path $stage $required))) { throw "Missing $required" }
  }
  if ((Select-String -LiteralPath (Join-Path $stage 'PlayerNav.lua') -SimpleMatch 'modules/quiet.lua' -Quiet) -and !(Test-Path (Join-Path $stage 'modules/quiet.lua'))) { throw 'Missing quiet module.' }
+ if (Test-Path -LiteralPath (Join-Path $stage 'modules/transport_service.lua') -PathType Leaf) {
+  foreach ($required in @('modules/transport-locations.tsv','modules/transport-SuperWarp-LICENSE.txt')) {
+   if (!(Test-Path -LiteralPath (Join-Path $stage $required) -PathType Leaf)) { throw "Missing $required" }
+  }
+ }
  # Retain unknown local files, but never carry obsolete managed Lua or geometry into the new version.
  if ($hadLive) {
  Get-ChildItem -LiteralPath $live -Recurse -File -Force | ForEach-Object {
   $relative=$_.FullName.Substring($live.Length+1).Replace('\','/')
-  if ($relative -notmatch '(^|/)\.git(/|$)' -and $relative -notmatch '^(PlayerNav\.lua|geometry\.lua|INSTALL\.txt|README\.md|ARCHITECTURE\.md|modules/.*\.lua|data/(geometry190|tomb_entry)\.txt|\.playernav-version\.json)$') {
+  if ($relative -notmatch '(^|/)\.git(/|$)' -and $relative -notmatch $managed) {
    $dest=Join-Path $stage $relative
    New-Item -ItemType Directory -Force -Path (Split-Path $dest -Parent) | Out-Null
    Copy-Item -LiteralPath $_.FullName -Destination $dest -Force

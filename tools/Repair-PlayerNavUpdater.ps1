@@ -22,6 +22,20 @@ try {
  [IO.File]::WriteAllText("$liveTest\data\last_player.txt",'local')
  [IO.File]::WriteAllText("$liveTest\README.md",'keep')
  [IO.File]::WriteAllText("$backupTest\INSTALL.txt",'add')
+ # Regression: a transport-enabled staged version needs both bundled assets.
+ # Installing and rolling back them must not touch generated user graph data.
+ New-Item -ItemType Directory -Path "$backupTest\modules" -Force | Out-Null
+ [IO.File]::WriteAllText("$backupTest\modules\transport_service.lua",'transport')
+ [IO.File]::WriteAllText("$backupTest\modules\transport-locations.tsv",'catalog')
+ [IO.File]::WriteAllText("$liveTest\data\transport-network.tsv",'generated graph')
+ $missingRejected=$false
+ try { & $backend -Rollback -Confirmed -AddonPath $liveTest -WarningAction SilentlyContinue } catch {
+  if ($_.Exception.Message -notmatch 'Missing modules/transport-SuperWarp-LICENSE.txt') { throw }
+  $missingRejected=$true
+ }
+ if (!$missingRejected) { throw 'Missing transportation attribution was accepted.' }
+ AssertText "$liveTest\PlayerNav.lua" 'current'
+ [IO.File]::WriteAllText("$backupTest\modules\transport-SuperWarp-LICENSE.txt",'license')
  # A locked last file must leave both copies and the saved name intact.
  $handle=[IO.File]::Open("$liveTest\PlayerNav.lua",'Open','Read','Read')
  $failed=$false
@@ -36,12 +50,18 @@ try {
  & $backend -Rollback -Confirmed -AddonPath $liveTest
  AssertText "$liveTest\PlayerNav.lua" 'previous'
  AssertText "$liveTest\INSTALL.txt" 'add'
+ AssertText "$liveTest\modules\transport-locations.tsv" 'catalog'
+ AssertText "$liveTest\modules\transport-SuperWarp-LICENSE.txt" 'license'
+ AssertText "$liveTest\data\transport-network.tsv" 'generated graph'
  AssertText "$liveTest\data\last_player.txt" 'local'
  AssertText "$backupTest\PlayerNav.lua" 'current'
  & $backend -Rollback -Confirmed -AddonPath $liveTest
  AssertText "$liveTest\PlayerNav.lua" 'current'
  AssertText "$liveTest\README.md" 'keep'
  AssertText "$liveTest\data\last_player.txt" 'local'
+ if (Test-Path "$liveTest\modules\transport-locations.tsv") { throw 'Rollback retained old managed transportation catalog.' }
+ if (Test-Path "$liveTest\modules\transport-SuperWarp-LICENSE.txt") { throw 'Rollback retained old managed transportation attribution.' }
+ AssertText "$liveTest\data\transport-network.tsv" 'generated graph'
  Write-Output 'Temporary file recovery and rollback tests passed.'
 } finally {
  Remove-Item -LiteralPath $temp -Recurse -Force

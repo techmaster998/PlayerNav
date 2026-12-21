@@ -67,3 +67,11 @@ jobs:
         run: |
           lua5.1 tools/performance/benchmark.lua
           luajit tools/performance/benchmark.lua
+
+  updater-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test managed transportation asset install, rollback and file recovery
+        shell: powershell
+        run: ./tools/Repair-PlayerNavUpdater.ps1 -TestOnly

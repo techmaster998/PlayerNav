@@ -143,6 +143,24 @@ do
     assert(service.view().active and service.view().active.plan.gil==0)
     service.tick(time);assert(walked and busy and service.view().active.walking)
     service.command('cancel');assert(stopped and not busy and not service.view().active)
+    -- The opt-in probe must capture menu evidence even when the shipped
+    -- catalog is missing (as with the old updater allowlist).
+    local log=prefix..'-probe.tsv'
+    local priorOpen=io.open
+    io.open=function(path,mode)
+        if path=='./modules/transport-locations.tsv' then return nil end
+        if path:match('^%./diagnostics/transport%-probe%-') then return open(log,mode) end
+        return priorOpen(path,mode)
+    end
+    local missing=assert(loadfile('modules/transport_service.lua'))()({
+        root='./',clock=function()return time end,zone=function()return hp.zone end,
+        raw=function()return hp end,npc=function()return hpn end,
+        ensure=function()return true end,say=noop
+    })
+    missing.command('probe','on');missing.incoming(hpraw);missing.command('probe','off')
+    local evidence=assert(open(log,'rb'));local content=evidence:read('*a');evidence:close()
+    assert(content:find('MENU',1,true) and content:find('unmatched',1,true))
+    remove(log)
     io.open,os.rename,os.remove=open,rename,remove
     remove(prefix..'-graph');remove(prefix..'-test-character.tsv');remove(prefix..'-test-character.tsv.bak')
     print('Transportation coordinator: preview, handoff, verified landing, cancellation OK')

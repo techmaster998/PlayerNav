@@ -1,4 +1,4 @@
-# 0.9.0-test.4 transportation development checkpoint
+# 0.9.0-test.5 transportation development checkpoint
 
 Experimental only. Feature-Testing; no Main merge. Existing marks, friends,
 mounts, walking routes, previews and their caches retain the existing command
@@ -136,3 +136,11 @@ preview or handoff. Regression covers walk-only start and cancellation.
 Legacy fixture-only tests pnav, locations, zone_mesh require original practice
 room/tomb exports; world.lua assumes immediate travel, and its old assertion
 also fails on 0.8.10-test.7 and .9 due to their preview-first changes.
+
+### 0.9.0-test.5 installation repair
+Older updater allowlists omitted the shipped TSV and attribution file. Update
+Feature-Testing, allow the updater to refresh, and run `//pnu update` a
+second time if needed to install those assets. The current-commit shortcut
+now checks for missing required transportation files. No mesh, graph,
+profiles, marks or diagnostics are managed by this new allowlist. The opt-in
+probe also records unmatched menus if the registry cannot load.

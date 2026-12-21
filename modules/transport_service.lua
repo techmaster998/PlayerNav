@@ -80,9 +80,12 @@ return function(api)
     -- zone identity are checked before any unlock state is updated.
     function M.incoming(data)
         local packet=registryLib.decode_packet(data)
-        if not packet or not init() then return end
+        if not packet then return end
         local npc=api.npc(packet.index)
-        local observed=registryLib.observe(registry,packet,npc,api.zone())
+        local ready=init()
+        local observed=ready and registryLib.observe(registry,packet,npc,api.zone()) or nil
+        -- Keep the opt-in diagnostic usable even when installation is
+        -- incomplete. Unmatched menus never update unlocks.
         probe.menu(packet,npc,observed)
         if not observed then return end
         local ok=profile.observe(observed)

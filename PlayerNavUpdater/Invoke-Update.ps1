@@ -40,7 +40,16 @@ try {
     if ((Test-Path -LiteralPath $meta) -and (Test-Path -LiteralPath $stamp)) {
      $current=$null
      try { $current=Get-Content -LiteralPath $meta -Raw | ConvertFrom-Json } catch { $current=$null }
-     if ($current.ref -ceq 'Feature-Testing' -and $current.commit -ceq $remote -and [IO.File]::ReadAllText($stamp).Trim() -ceq $remote) {
+     # An older updater could install this commit's Lua and refresh itself
+     # while skipping the catalog and attribution. Allow the second update
+     # to repair those required assets even if the commit is already current.
+     $transportComplete=$true
+     if (Test-Path -LiteralPath (Join-Path $live 'modules/transport_service.lua') -PathType Leaf) {
+      foreach ($required in @('modules/transport-locations.tsv','modules/transport-SuperWarp-LICENSE.txt')) {
+       if (!(Test-Path -LiteralPath (Join-Path $live $required) -PathType Leaf)) { $transportComplete=$false }
+      }
+     }
+     if ($transportComplete -and $current.ref -ceq 'Feature-Testing' -and $current.commit -ceq $remote -and [IO.File]::ReadAllText($stamp).Trim() -ceq $remote) {
       Report 'CURRENT'
       return
      }
