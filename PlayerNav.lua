@@ -2039,7 +2039,6 @@ end
 -- walking follower. Existing mark and walking commands stay unchanged.
 do
     local factory=assert(loadfile(windower.addon_path..'modules/transport_service.lua'))()
-    local packetOK,packets=pcall(require,'packets')
     local zones={}
     for id,r in pairs(res.zones or {}) do
         if type(id)=='number' and type(r)=='table' and type(r.en)=='string' and id>0 then
@@ -2081,32 +2080,6 @@ do
             return found
         end,
         mark=destinations.get,marks=destinations.list,zones=function()return zones end,
-        send_packet=packetOK and type(packets)=='table' and packets.new and packets.inject and function(id,fields)
-            local packet=packets.new('outgoing',id,fields)
-            if not packet then return false end
-            return packets.inject(packet)~=false
-        end or nil,
-        approach=function(a)
-            local p=windower.ffxi.get_player()
-            if not p then return false,'Character unavailable.' end
-            if previewState.mounts.riding(p) then
-                if not a.dismount then
-                    a.dismount=clock()+8
-                    windower.send_command('input /dismount')
-                elseif clock()>a.dismount then return false,'Could not dismount for transportation.' end
-                return nil
-            end
-            if p.status~=0 then
-                if a.dismount and clock()<=a.dismount then return nil end
-                return false,'Wait for normal standing status before transportation.'
-            end
-            local chat=windower.chat
-            if chat and type(chat.is_open)=='function' then
-                local ok,open=pcall(chat.is_open)
-                if ok and open==true then return false,'Close chat before automatic transportation.' end
-            end
-            return true
-        end,
         idle=function() return S==nil end,
         set_task=function(phase,name) S={phase=phase,name=name,zone=zone()} end,
         clear_task=function()
@@ -2131,7 +2104,7 @@ do
         if id==0x034 then
             local ok,result=pcall(previewState.transport.incoming,data)
             if not ok then journey.event('TRANSPORT_MENU_ERROR',tostring(result));previewState.transport.stop()
-            elseif result==true then return true end
+            end
         elseif id==0x05C then pcall(previewState.transport.reply,id,data)
         elseif id==0x032 or id==0x052 then pcall(previewState.transport.interrupt) end
     end)
