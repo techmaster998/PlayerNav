@@ -113,6 +113,14 @@ assert(image.shown and loads==textureLoads,'Compact layout must preserve texture
 assert(rects.PlayerNav_gui_cell_1.w>detailedWidth,'Compact layout should be wider')
 click('Settings');click('Low impact');check('Background preload: Low impact');assert(preload=='low')
 click('Journey');check('Detailed view');assert(image.shown and loads==textureLoads)
+-- Seven areas used to be squeezed into nine text rows, leaving giant
+-- blank gutters. Assert a landscape atlas uses the full panel width.
+atlas.mode='atlas';atlas.width=840;atlas.height=504;atlas.generation=9
+click('Entire journey')
+screenW,screenH=1440,900;tick()
+local backdrop=assert(rects.PlayerNav_gui_atlas_backdrop)
+assert(image.shown and image.w>=backdrop.w-6,'Compact atlas must reach both panel edges when it fits')
+assert(image.h>300 and not find('Down v') and not find('^ Up'))
 screenW,screenH=640,480;tick()
 assert(image.shown and not find('Down v') and not find('^ Up'),'Compact journey must fit the viewport')
 assert(image.y+image.h<=screenH and image.x+image.w<=screenW)

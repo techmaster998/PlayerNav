@@ -21,14 +21,37 @@ function M.read(path)
     end
     f:close();return out
 end
-function M.offline(records,p)
-    if not records or records.invalid or not finite(p.x) or not finite(p.y) then return end
+local function single(records)
+    if not records or records.invalid then return end
     -- Map bounds alone cannot resolve overlapping floors. Only a zone
     -- with exactly one cataloged map can be projected without the live API.
     local key,r=next(records)
-    if not r or r.count~=1 or next(records,key) then return end
+    if r and r.count==1 and not next(records,key) then return r end
+end
+local function projected(r,p)
+    if not finite(p.x) or not finite(p.y) then return end
     local x,y=p.x*r.scale/5-r.x,-p.y*r.scale/5-r.y
     if x>=0 and x<=512 and y>=0 and y<=512 then return {map=r.map,x=x,y=y} end
+end
+function M.offline(records,p)
+    local r=single(records)
+    if r then return projected(r,p) end
+end
+function M.projectOffline(records,points,pause)
+    local r=single(records)
+    if not r or not points or #points<2 or #points>8192 then return end
+    -- A certified single-map projection is affine and its square bounds
+    -- are convex: inside endpoints guarantee the complete segment is inside.
+    -- Unlike the live floor lookup, no 8-yalm samples are necessary.
+    local out={}
+    for i,p in ipairs(points) do
+        if not finite(p.z) then return end
+        local q=projected(r,p)
+        if not q then return end
+        out[i]=q
+        if i%32==0 then pause() end
+    end
+    return r.map,out
 end
 function M.project(points,get,pause)
     if not points or #points<2 then return end
@@ -98,7 +121,7 @@ function M.open(root,live,zone)
         elseif tile.offlineAtlas then
             id,points=tile.offlineAtlas.id,tile.offlineAtlas.points
         else
-            id,points=M.project(tile.points,function(p)return M.offline(projections[leg.zone],p)end,pause)
+            id,points=M.projectOffline(projections[leg.zone],tile.points,pause)
             if id then tile.offlineAtlas={id=id,points=points} end
         end
         if not id then return end

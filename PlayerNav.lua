@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.10-test.4'
+_addon.version = '0.8.10-test.5'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -2169,7 +2169,9 @@ local function render_journey_map()
         if view.historyId then
             local h=previewState.history
             local saved=h.image(view.historyId,mode)
-            if saved then saved.id=view.id;saved.revision=view.mapRevision;saved.mode=mode;return saved end
+            if saved and saved.layoutVersion==journeyMap.layoutVersion then
+                saved.id=view.id;saved.revision=view.mapRevision;saved.mode=mode;return saved
+            end
             local path=h.imageTarget(view.historyId,mode)
             if path then
                 local map=normal(view,mode,name,pause,slot,path)
@@ -2196,6 +2198,7 @@ do
             version=_addon.version,command=command,marks=destinations.list,getMark=destinations.get,
             edit=edit_destination,zoneName=zoneName,journey=function() return journeyView.snapshot(S,position()) end,
             journeyMap=journeyPreview.get,history=previewState.history.list,
+            mapTiming=function(detail)journey.event('MAP_TEXTURE_TIMING',detail)end,
             ffxidbEnabled=ffxidbPreference.enabled,mounts=previewState.mounts.settings,preload=cache.mode,
             ffxidbPosition=function(z,p)
                 if ffxidbPreference.enabled() and zone()==z then

@@ -318,6 +318,17 @@ multi-floor maps fall back to mesh cards. A map count shows how many legs
 have actual game maps. The display is an ordered route, not a geographically
 stitched world map or an overlay on the native circular FFXIDB minimap.
 
+In 0.8.10-test.5, **Compact view** fits the map to the panel width whenever
+the viewport allows it, while keeping the stop button and ETA visible. The
+whole-journey atlas uses a wider serpentine grid (seven zones fit in two
+rows). Imported maps use their original 192-pixel scanlines for journeys
+of up to 18 legs; longer trips use smaller cards. Single-map offline
+projections validate route vertices directly; live floor checks are
+unchanged. Old saved atlas images are refreshed once, but saved routes
+and imported maps are preserved. Journey logs include both
+`MAP_TIMING` (composition) and `MAP_TEXTURE_TIMING` (Windower upload).
+No Manager update or reimport is required.
+
 Offline map metadata layout reference:
 https://github.com/loonsies/boussole/blob/main/src/map.lua
 

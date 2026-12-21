@@ -92,3 +92,34 @@ assert(written[second.path]==baseline,'Incremental composite differs from full r
 clear();visits=0;render(v,'game-atlas',name,no,1);assert(visits==4)
 io.open=oldOpen
 print('Per-card cache invalidation, exact composite and explicit cache clear passed')
+
+-- A typical seven-zone trip fills a landscape atlas, preserving full-size
+-- imported tiles and the serpentine order, with no lossy CPU resampling.
+local long={id=11,mapRevision=1,index=1,legs={}}
+for i=1,7 do long.legs[i]={zone=i,source='offline',map=map.capture(route,p(0,0),no)} end
+local wide,wb=map.atlas(long,'game-atlas',name,no,provider)
+assert(wide.layoutVersion==map.layoutVersion and wide.gameCount==7)
+assert(wide.width==840 and wide.height==504 and #wb==54+wide.width*wide.height*3)
+for i=1,7 do assert(wide.boxes[i].w==192 and wide.boxes[i].h==192) end
+assert(wide.boxes[1].x<wide.boxes[2].x and wide.boxes[4].x==wide.boxes[5].x)
+assert(wide.boxes[4].y<wide.boxes[5].y and wide.boxes[5].x>wide.boxes[6].x)
+-- Verify an actual base-map pixel survived the native scanline copy.
+local box=wide.boxes[1]
+local off=54+(wide.height-1-box.y)*wide.width*3+box.x*3
+assert(wb:sub(off+1,off+3)==tile.pixels:sub(1,3))
+local singleMap=map.atlas(long,'game-local',name,no,provider)
+assert(singleMap.width==216 and singleMap.boxes[1].w==192)
+print('Seven-zone landscape atlas and native game map pixels passed')
+
+-- Offline affine projection has identical endpoints to dense sampling;
+-- ambiguous floors, invalid points and out-of-bounds vertices stay rejected.
+local records={[0]={map=0,scale=5,x=-256,y=-256,count=1}}
+local routePoints={{x=-200,y=160,z=5},{x=220,y=-200,z=11},{x=240,y=0,z=4}}
+local expectedId,expected=gameAtlas.project(routePoints,function(q)return gameAtlas.offline(records,q)end,no)
+local fastId,fast=gameAtlas.projectOffline(records,routePoints,no)
+assert(fastId==expectedId and #fast==#expected)
+for i,q in ipairs(fast) do assert(q.map==expected[i].map and q.x==expected[i].x and q.y==expected[i].y) end
+assert(not gameAtlas.projectOffline(records,{{x=0,y=0,z=0},{x=300,y=0,z=0}},no))
+assert(not gameAtlas.projectOffline(records,{{x=0,y=0,z=0},{x=0,y=0}},no))
+assert(not gameAtlas.projectOffline({[0]={map=0,scale=5,x=-256,y=-256,count=2}},routePoints,no))
+print('Single-map affine projection equivalence and safety passed')

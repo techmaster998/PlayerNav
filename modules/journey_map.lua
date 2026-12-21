@@ -1,7 +1,7 @@
 -- Original schematic tiles and journey atlas. Every zone has its own local
 -- coordinate system: the atlas connects cards in travel order, not geography.
 -- Tile pixels are compact strings, so completed legs retain no mesh objects.
-local M={}
+local M={layoutVersion=2}
 local W,H=224,128
 local floor,ceil,min,max=math.floor,math.ceil,math.min,math.max
 local rgb={
@@ -110,6 +110,11 @@ local function canvas(w,h,pause,game)
         end
     end
     function C.blitGame(tile,x,y,size)
+        -- Imported atlas tiles already contain 192x192 BGR scanlines.
+        -- Keep their native resolution and copy rows, not individual pixels.
+        if size==tile.size and game then
+            return C.copy(tile.pixels,x,y,size,size)
+        end
         local offsets={}
         for dx=0,size-1 do offsets[dx+1]=floor(dx*tile.size/size)*3+1 end
         local prev,data=-1
@@ -290,16 +295,28 @@ function M.atlas(view,mode,name,pause,provider,cardCache)
     local localMode=mode=='local' or mode=='game-local'
     local gameMode=(mode=='game-atlas' or mode=='game-local') and provider
     local count=localMode and 1 or n
-    local cols=count==1 and 1 or count<=6 and 2 or count<=15 and 3 or min(6,max(4,ceil(count/6)))
+    -- Prefer a landscape grid so maps fill the wider Journey panel. Keep
+    -- every leg visible and preserve the serpentine links between rows.
+    local cols=count==1 and 1 or count==3 and 3 or count<=4 and 2 or count<=6 and 3
+        or min(6,ceil(math.sqrt(count*1.7)))
     local rows=ceil(count/cols)
-    local width=512
-    local gap=12
+    local width,gap=512,12
     local cardW=floor((width-gap*(cols+1))/cols)
     local cardH=count==1 and 254 or max(74,min(172,floor(cardW*.72)))
-    if gameMode then cardH=min(cardW-8,240)+(cardW>=190 and 44 or 30)+4 end
+    if gameMode then
+        if count<=18 then
+            -- Native tiles remove software resampling and give the GPU a
+            -- sharp source image at any UI scale. Bound memory on long trips.
+            cardW,cardH,gap=200,240,8
+            width=cols*(cardW+gap)+gap
+        else
+            cardH=min(cardW-8,240)+(cardW>=190 and 44 or 30)+4
+        end
+    end
     local height=rows*(cardH+gap)+gap
     local C=canvas(width,height,pause,gameMode)
-    local map={width=width,height=height,id=view.id,revision=view.mapRevision,mode=mode,boxes={},gameCount=0}
+    local map={width=width,height=height,id=view.id,revision=view.mapRevision,mode=mode,boxes={},gameCount=0,
+        layoutVersion=M.layoutVersion}
     local positions={}
     for k=1,count do
         local i=localMode and view.index or k

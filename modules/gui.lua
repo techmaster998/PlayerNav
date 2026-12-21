@@ -198,13 +198,22 @@ return function(api,clock,path)
             markerVisible=false
         end
         local asset,texture=pair.asset,pair.texture
+        local function loadTexture(primitive,path,kind)
+            local started=clock()
+            local ok,value=pcall(prim.set_texture,primitive.id,path)
+            if api.mapTiming then
+                api.mapTiming(('mode=%s kind=%s seconds=%.3f success=%s'):format(
+                    map.mode,kind,clock()-started,tostring(ok and value~=false)))
+            end
+            return ok,value
+        end
         if map.asset and asset.path~=map.asset then
-            local ok,value=pcall(prim.set_texture,asset.id,map.asset)
+            local ok,value=loadTexture(asset,map.asset,'base')
             if not ok or value==false then return nil,'asset' end
             asset.path=map.asset
         end
         if texture.path~=map.path or texture.generation~=map.generation then
-            local ok,value=pcall(prim.set_texture,texture.id,map.path)
+            local ok,value=loadTexture(texture,map.path,'route')
             if not ok or value==false then return nil,map.asset and 'asset' or 'texture' end
             texture.path=map.path;texture.generation=map.generation
         end
@@ -627,9 +636,10 @@ return function(api,clock,path)
                             mapData={atlas=atlas,view=view,realPoint=realPoint}
                             mapRows=math.max(1,math.min(rowsAvailable-(mapMode=='local' and enabled and 8 or 7),math.ceil(((gridWidth-4)*atlas.height/atlas.width+2)/rowHeight)))
                             if compact then
-                                -- Preserve the map's aspect ratio; spend at most
-                                -- half a viewport on the map and never scroll.
-                                mapRows=math.max(1,math.min(rowsAvailable-#groups,math.max(1,math.floor(rowsAvailable*.5)),9,
+                                -- Fit the whole image to the panel width first.
+                                -- Only the actual viewport limits map height; the
+                                -- title, controls and ETA never scroll away.
+                                mapRows=math.max(1,math.min(rowsAvailable-#groups,
                                     math.ceil(((gridWidth-4)*atlas.height/atlas.width+2)/rowHeight)))
                             end
                             for i=1,mapRows do
