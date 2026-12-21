@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.9.0-test.3'
+_addon.version = '0.9.0-test.4'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -2082,6 +2082,7 @@ do
             if z==zone() then return cache.get(z,file,pause) end
             return nav.load(file,pause)
         end,
+        stop_walk=function() if S then finish(nil) end end,
         walk=function(target)
             local m,z=position(),zone()
             if S or not m or not z or not has_mesh(z) or not has_mesh(target.zone) then return false end

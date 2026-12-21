@@ -66,8 +66,9 @@ return function(api)
         return nil,#list==0 and 'No matching mark or transportation location.' or 'Several locations match; use the location ID.'
     end
     local function cancel(message,quiet)
+        local walking=active and active.walking
         job=nil;preview=nil;active=nil
-        api.clear_task()
+        if walking and api.stop_walk then api.stop_walk() else api.clear_task() end
         if message and not quiet then tell(message) end
     end
     function M.stop() cancel(nil,true) end

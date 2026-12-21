@@ -1,4 +1,4 @@
-# 0.9.0-test.3 transportation development checkpoint
+# 0.9.0-test.4 transportation development checkpoint
 
 Experimental only. Feature-Testing; no Main merge. Existing marks, friends,
 mounts, walking routes, previews and their caches retain the existing command
@@ -129,3 +129,10 @@ Jugner Forest SG sampled within 0.29 y. Northern San d'Oria SG source had
 height -4 versus unique mesh floor +3.8 at the same XY. Manager 0.3.21
 PNTRANS2 permits this narrowly checked mirror correction for server candidates
 only. Current source location IDs and source data remain unchanged.
+
+### 0.9.0-test.4 safety follow-up
+Explicit transportation cancel now stops an active walking leg as well as a
+preview or handoff. Regression covers walk-only start and cancellation.
+Legacy fixture-only tests pnav, locations, zone_mesh require original practice
+room/tomb exports; world.lua assumes immediate travel, and its old assertion
+also fails on 0.8.10-test.7 and .9 due to their preview-first changes.

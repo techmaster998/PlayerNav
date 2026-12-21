@@ -105,7 +105,7 @@ do
         f:write(('mesh\t%d\t%d\nnode\t%s\t%d\thp\t%.9f\t%.9f\t%.9f\n'):format(q.zone,hash(meshBytes[q.zone],noop),q.id,q.zone,q.x,q.y,q.z))
     end
     f:close()
-    local current=hp;local busy=false;local time=0;local chat={}
+    local current=hp;local busy=false;local time=0;local chat={};local walked,stopped=false,false
     local service=assert(loadfile('modules/transport_service.lua'))()({
         root='./',clock=function()return time end,zone=function()return current.zone end,
         position=function()return current end,raw=function()return current end,
@@ -114,11 +114,12 @@ do
         nav={start=function()return {id=1}end,goal=function()return {id=1}end,pair=function()return 1,1 end,
             plan=function(_,_,_,b)return {b}end,route_hash=function(m)return m.hash end,
             read_payload=function(path)return meshBytes[tonumber(path)]end},
-        mark=function(q)if q=='destination' then return hp3 end end,
+        mark=function(q)if q=='destination' then return hp3 elseif q=='nearby' then return {zone=hp.zone,x=hp.x+10,y=hp.y,z=hp.z} end end,
         gil=function()return 9000 end,discount=function()return false end,speed=function()return 5 end,
         npc=function()return hpn end,find_npc=function()return {x=hp.x,y=hp.y,z=hp.z}end,
         idle=function()return not busy end,set_task=function()busy=true end,clear_task=function()busy=false end,
-        walk=function()error('Should not need walking in this fixture')end,
+        walk=function()walked=true;busy=true;return true end,
+        stop_walk=function()stopped=true;busy=false end,
     })
     local hpraw=string.rep('\0',4)..le(hpn.id,4)..bytes({hp.bit,hp3.bit,192},9000,0,true)..le(hpn.index,2)..le(hp.zone,2)..le(8700,2)..'\0\0'
     service.incoming(hpraw)
@@ -137,6 +138,11 @@ do
     for i=1,4 do service.tick(time) end
     current=hp3;service.zone_changed(hp3.zone)
     assert(not service.view().active and not busy)
+    -- Walk-only direct registry/mark command and cancellation during a live leg.
+    current=hp;service.command('goto','nearby');service.tick(time)
+    assert(service.view().active and service.view().active.plan.gil==0)
+    service.tick(time);assert(walked and busy and service.view().active.walking)
+    service.command('cancel');assert(stopped and not busy and not service.view().active)
     io.open,os.rename,os.remove=open,rename,remove
     remove(prefix..'-graph');remove(prefix..'-test-character.tsv');remove(prefix..'-test-character.tsv.bak')
     print('Transportation coordinator: preview, handoff, verified landing, cancellation OK')
