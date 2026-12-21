@@ -1,0 +1,220 @@
+PNLOC1
+hp:0	hp	0	32	230	1	135	0	1	500	-84.468002319336	-65.454002380371	1	superwarp	Southern San d'Oria - Home Point #1
+hp:1	hp	1	33	230	2	136	0	1	500	45.000003814697	-34	2	superwarp	Southern San d'Oria - Home Point #2
+hp:2	hp	2	34	230	3	137	0	1	500	140	124.00000762939	-2	superwarp	Southern San d'Oria - Home Point #3
+hp:3	hp	3	35	231	1	112	0	1	500	-179.10101318359	71.279006958008	4	superwarp	Northern San d'Oria - Home Point #1
+hp:4	hp	4	36	231	2	113	0	1	500	10	94.000007629395	-0.20000000298023	superwarp	Northern San d'Oria - Home Point #2
+hp:5	hp	5	37	231	3	114	0	1	500	69	9	-0.20000000298023	superwarp	Northern San d'Oria - Home Point #3
+hp:6	hp	6	38	232	1	86	0	1	500	-38	-64	-4	superwarp	Port San d'Oria - Home Point #1
+hp:7	hp	7	39	232	2	87	0	1	500	49.000003814697	-106.00000762939	-12.000000953674	superwarp	Port San d'Oria - Home Point #2
+hp:8	hp	8	40	232	3	88	0	1	500	-6.0000004768372	-151	-13.000000953674	superwarp	Port San d'Oria - Home Point #3
+hp:9	hp	9	41	234	1	68	0	2	500	38.189002990723	-42.618003845215	0	superwarp	Bastok Mines - Home Point #1
+hp:10	hp	10	42	234	2	69	0	2	500	117.00000762939	-58.000003814697	1	superwarp	Bastok Mines - Home Point #2
+hp:11	hp	11	43	235	1	84	0	2	500	-343.00003051758	-156	-10	superwarp	Bastok Markets - Home Point #1
+hp:12	hp	12	44	235	2	85	0	2	500	-329.00003051758	-33	-12.000000953674	superwarp	Bastok Markets - Home Point #2
+hp:13	hp	13	45	235	3	86	0	2	500	-189.00001525879	27.000001907349	-8	superwarp	Bastok Markets - Home Point #3
+hp:14	hp	14	46	236	1	72	0	2	500	125.00000762939	7.0000004768372	8.5	superwarp	Port Bastok - Home Point #1
+hp:15	hp	15	47	236	2	73	0	2	500	41.000003814697	-238.00001525879	8.5	superwarp	Port Bastok - Home Point #2
+hp:16	hp	16	48	237	1	214	0	2	500	45.000003814697	-18	-14.000000953674	superwarp	Metalworks - Home Point #1
+hp:17	hp	17	49	238	1	152	0	3	500	-33.022003173828	131.74101257324	-5	superwarp	Windurst Waters - Home Point #1
+hp:18	hp	18	50	238	2	153	0	3	500	137	-14.000000953674	0	superwarp	Windurst Waters - Home Point #2
+hp:19	hp	19	51	239	1	103	0	3	500	-73.069999694824	124.78400421143	-5.0130000114441	superwarp	Windurst Walls - Home Point #1
+hp:20	hp	20	52	239	2	104	0	3	500	-212.00001525879	-100.00000762939	0	superwarp	Windurst Walls - Home Point #2
+hp:21	hp	21	53	239	3	105	0	3	500	31.000001907349	-39	-6.5000004768372	superwarp	Windurst Walls - Home Point #3
+hp:22	hp	22	54	240	1	140	0	3	500	-188.00001525879	100.00000762939	-4	superwarp	Port Windurst - Home Point #1
+hp:23	hp	23	55	240	2	141	0	3	500	-208.00001525879	209.00001525879	-8.1600008010864	superwarp	Port Windurst - Home Point #2
+hp:24	hp	24	56	240	3	142	0	3	500	179.00001525879	226.00001525879	-12.000000953674	superwarp	Port Windurst - Home Point #3
+hp:25	hp	25	57	241	1	184	0	3	500	10.088000297546	0.61700004339218	-2.5	superwarp	Windurst Woods - Home Point #1
+hp:26	hp	26	58	241	2	185	0	3	500	108.00000762939	-56.000003814697	-5	superwarp	Windurst Woods - Home Point #2
+hp:27	hp	27	59	241	3	186	0	3	500	-92.000007629395	63.000003814697	-5	superwarp	Windurst Woods - Home Point #3
+hp:28	hp	28	60	241	4	187	0	3	500	75	-139	-7.5000004768372	superwarp	Windurst Woods - Home Point #4
+hp:29	hp	29	61	243	1	301	0	4	500	-6.0000004768372	-1	3.0000002384186	superwarp	Ru'Lude Gardens - Home Point #1
+hp:30	hp	30	62	243	2	302	0	4	500	53.000003814697	-56.000003814697	9	superwarp	Ru'Lude Gardens - Home Point #2
+hp:31	hp	31	63	243	3	303	0	4	500	-67	-26.000001907349	6.0000004768372	superwarp	Ru'Lude Gardens - Home Point #3
+hp:32	hp	32	64	244	1	87	0	4	500	-99.981002807617	167.56901550293	0	superwarp	Upper Jeuno - Home Point #1
+hp:33	hp	33	65	244	2	88	0	4	500	31.000001907349	-44.000003814697	-1	superwarp	Upper Jeuno - Home Point #2
+hp:34	hp	34	66	244	3	89	0	4	500	-52.000003814697	15.000000953674	1	superwarp	Upper Jeuno - Home Point #3
+hp:35	hp	35	67	245	1	137	0	4	500	-99.588005065918	-183.416015625	0	superwarp	Lower Jeuno - Home Point #1
+hp:36	hp	36	68	245	2	138	0	4	500	19	53.000003814697	-1	superwarp	Lower Jeuno - Home Point #2
+hp:37	hp	37	69	246	1	57	0	4	500	36.076000213623	8.831000328064	0	superwarp	Port Jeuno - Home Point #1
+hp:38	hp	38	70	246	2	58	0	4	500	-155	-3.0000002384186	-1	superwarp	Port Jeuno - Home Point #2
+hp:39	hp	39	71	250	1	89	1	0	500	78	-94	-13	lsb-candidate	Kazham - Home Point #1
+hp:40	hp	40	72	249	1	41	0	0	500	-13	87	-15	lsb-candidate	Mhaura - Home Point #1
+hp:41	hp	41	73	252	1	52	1	8	500	-25.910001754761	-46.164001464844	0.2960000038147	superwarp	Norg - Home Point #1
+hp:42	hp	42	74	247	1	27	1	9	500	-29.276000976563	-77.585006713867	0	superwarp	Rabao - Home Point #1
+hp:43	hp	43	75	248	1	45	0	0	500	36	35	-11	lsb-candidate	Selbina - Home Point #1
+hp:44	hp	44	76	256	1	115	11	5	500	-85.435005187988	-31.303001403809	3.9990000724792	superwarp	Western Adoulin - Home Point #1
+hp:45	hp	45	77	257	1	88	11	5	500	-52.857002258301	58.877002716064	-0.15000000596046	superwarp	Eastern Adoulin - Home Point #1
+hp:46	hp	46	78	261	1	587	11	0	1000	-107	295	3	lsb-candidate	Ceizak Battlegrounds - Home Point #1
+hp:47	hp	47	79	262	1	611	11	0	1000	-193	-252	-0.5	lsb-candidate	Foret de Hennetiel - Home Point #1
+hp:48	hp	48	80	265	1	838	11	0	1000	-415	409	-63.2	lsb-candidate	Morimar Basalt Fields - Home Point #1
+hp:49	hp	49	81	263	1	637	11	0	1000	-420	-62	0	lsb-candidate	Yorcia Weald - Home Point #1
+hp:50	hp	50	82	266	1	469	11	0	1000	-23	174	0	lsb-candidate	Marjami Ravine - Home Point #1
+hp:51	hp	51	83	267	1	370	11	0	1000	210	315	20.299	lsb-candidate	Kamihr Drifts - Home Point #1
+hp:52	hp	52	84	142	1	246	0	0	1000	434	171	-40	lsb-candidate	Yughott Grotto - Home Point #1
+hp:53	hp	53	85	143	1	433	0	0	1000	109	-147	-38	lsb-candidate	Palborough Mines - Home Point #1
+hp:54	hp	54	86	145	1	480	0	0	1000	-132	-303	-3	lsb-candidate	Giddeus - Home Point #1
+hp:55	hp	55	87	204	1	476	0	0	1000	242.00001525879	62.000003814697	-24.500001907349	superwarp	Fei'Yin - Home Point #1
+hp:56	hp	56	88	208	1	593	1	0	1000	-984.00006103516	-290	17	superwarp	Quicksand Caves - Home Point #1
+hp:57	hp	57	89	160	1	520	1	0	1000	-79	62.000003814697	46.000003814697	superwarp	Den of Rancor - Home Point #1
+hp:58	hp	58	90	162	1	334	0	0	1000	-554	66	-70	lsb-candidate	Castle Zvahl Keep - Home Point #1
+hp:59	hp	59	91	130	1	421	0	0	1000	5	525	-42.000003814697	superwarp	Ru'Aun Gardens - Home Point #1
+hp:60	hp	60	92	130	2	422	0	0	1000	-311	-421.00003051758	-42.000003814697	superwarp	Ru'Aun Gardens - Home Point #2
+hp:61	hp	61	93	130	3	423	0	0	1000	-498.00003051758	167.00001525879	-42.000003814697	superwarp	Ru'Aun Gardens - Home Point #3
+hp:62	hp	62	94	130	4	424	0	0	1000	499.00003051758	158	-42.000003814697	superwarp	Ru'Aun Gardens - Home Point #4
+hp:63	hp	63	95	130	5	425	0	0	1000	304	-426.00003051758	-42.000003814697	superwarp	Ru'Aun Gardens - Home Point #5
+hp:64	hp	64	96	26	1	89	2	6	500	-2.25	106.42500305176	-27.907001495361	superwarp	Tavnazian Safehold - Home Point #1
+hp:65	hp	65	97	50	1	38	3	7	500	-20.130001068115	-19.944000244141	0	superwarp	Aht Urhgan Whitegate - Home Point #1
+hp:66	hp	66	98	53	1	28	3	0	500	-20	-25	0	lsb-candidate	Nashmau - Home Point #1
+hp:68	hp	68	100	80	1	479	4	0	500	-85	-66	1	lsb-candidate	Southern San d'Oria [S] - Home Point #1
+hp:69	hp	69	101	87	1	509	4	0	500	-293	-102	-10	lsb-candidate	Bastok Markets [S] - Home Point #1
+hp:70	hp	70	102	94	1	468	4	0	500	-32	131	-5	lsb-candidate	Windurst Waters [S] - Home Point #1
+hp:71	hp	71	103	158	1	187	4	0	1000	-365	-36	-176.5	lsb-candidate	Upper Delkfutt's Tower - Home Point #1
+hp:72	hp	72	104	178	1	529	1	0	1000	-13	61	48	lsb-candidate	The Shrine of Ru'Avitau - Home Point #1
+hp:73	hp	73	105	29	1	250	2	0	1000	-520	505	-18	lsb-candidate	Riverne - Site #B01 - Home Point #1
+hp:74	hp	74	106	52	1	410	3	0	1000	-98	-493	-10	lsb-candidate	Bhaflau Thickets - Home Point #1
+hp:75	hp	75	107	79	1	551	3	0	1000	-449	-497	13	lsb-candidate	Caedarva Mire - Home Point #1
+hp:76	hp	76	108	5	1	455	2	0	1000	64	181.00001525879	-196.50001525879	superwarp	Uleguerand Range - Home Point #1
+hp:77	hp	77	109	5	2	456	2	0	1000	380.00003051758	-62.600002288818	23.000001907349	superwarp	Uleguerand Range - Home Point #2
+hp:78	hp	78	110	5	3	457	2	0	1000	424.00003051758	221.00001525879	-32.5	superwarp	Uleguerand Range - Home Point #3
+hp:79	hp	79	111	5	4	458	2	0	1000	64	461.00003051758	-96.500007629395	superwarp	Uleguerand Range - Home Point #4
+hp:80	hp	80	112	5	5	459	2	0	1000	-220.00001525879	-62.000003814697	-1	superwarp	Uleguerand Range - Home Point #5
+hp:81	hp	81	113	7	1	495	2	0	1000	-200	342	-10	lsb-candidate	Attohwa Chasm - Home Point #1
+hp:82	hp	82	114	9	1	487	2	0	1000	-58	14	40	lsb-candidate	Pso'Xja - Home Point #1
+hp:83	hp	83	115	12	1	260	2	0	1000	445	-22	27	lsb-candidate	Newton Movalpolos - Home Point #1
+hp:84	hp	84	116	30	1	303	2	0	1000	189	362	0	lsb-candidate	Riverne - Site #A01 - Home Point #1
+hp:85	hp	85	117	33	1	612	2	0	1000	7.0000004768372	708.00006103516	0	superwarp	Al'Taieu - Home Point #1
+hp:86	hp	86	118	33	2	613	2	0	1000	-531	447.00003051758	0	superwarp	Al'Taieu - Home Point #2
+hp:87	hp	87	119	33	3	614	2	0	1000	569	409.00003051758	0	superwarp	Al'Taieu - Home Point #3
+hp:88	hp	88	120	34	1	460	2	0	1000	-12	-288	0	lsb-candidate	Grand Palace of Hu'Xzoi - Home Point #1
+hp:89	hp	89	121	35	1	562	2	0	1000	-426	368	0	lsb-candidate	The Garden of Ru'Hmet - Home Point #1
+hp:90	hp	90	122	61	1	553	3	0	1000	-540.844	70.809	-4	lsb-candidate	Mount Zhayolm - Home Point #1
+hp:91	hp	91	123	113	1	465	1	0	1000	-303	526	-8	lsb-candidate	Cape Teriggan - Home Point #1
+hp:92	hp	92	124	153	1	511	1	0	1000	88	-217	-15	lsb-candidate	The Boyahda Tree - Home Point #1
+hp:93	hp	93	125	160	2	521	1	0	1000	182.00001525879	-62.000003814697	34.470001220703	superwarp	Den of Rancor - Home Point #2
+hp:94	hp	94	126	204	2	477	0	0	1000	102.34400177002	269.36199951172	-0.11300000548363	superwarp	Fei'Yin - Home Point #2
+hp:95	hp	95	127	205	1	379	1	0	1000	-63	81	50	lsb-candidate	Ifrit's Cauldron - Home Point #1
+hp:96	hp	96	128	208	2	594	1	0	1000	573	-500.00003051758	8.9500007629395	superwarp	Quicksand Caves - Home Point #2
+hp:97	hp	97	129	230	4	138	0	1	500	-164.00001525879	11.000000953674	-1	superwarp	Southern San d'Oria - Home Point #4
+hp:98	hp	98	130	231	4	115	0	1	500	-134	195.00001525879	12.000000953674	superwarp	Northern San d'Oria - Home Point #4
+hp:99	hp	99	131	234	3	70	0	2	500	86.000007629395	1	7.0000004768372	superwarp	Bastok Mines - Home Point #3
+hp:100	hp	100	132	235	4	87	0	2	500	-190.00001525879	-68	-6.0000004768372	superwarp	Bastok Markets - Home Point #4
+hp:101	hp	101	133	236	3	74	0	2	500	-126.00000762939	11.000000953674	-6.0000004768372	superwarp	Port Bastok - Home Point #3
+hp:102	hp	102	134	237	2	215	0	2	500	-77	3.0000002384186	2	superwarp	Metalworks - Home Point #2
+hp:103	hp	103	135	238	3	154	0	3	500	4	-175.00001525879	-4	superwarp	Windurst Waters - Home Point #3
+hp:104	hp	104	136	252	2	53	1	8	500	-65	54.000003814697	-5.2000002861023	superwarp	Norg - Home Point #2
+hp:105	hp	105	137	247	2	28	1	9	500	-21.000001907349	111.00000762939	8.1300001144409	superwarp	Rabao - Home Point #2
+hp:106	hp	106	138	50	2	39	3	7	500	129	-16	0	superwarp	Aht Urhgan Whitegate - Home Point #2
+hp:107	hp	107	139	50	3	40	3	7	500	-107.00000762939	108.00000762939	-6.0000004768372	superwarp	Aht Urhgan Whitegate - Home Point #3
+hp:108	hp	108	140	50	4	41	3	7	500	-98.000007629395	-68	0	superwarp	Aht Urhgan Whitegate - Home Point #4
+hp:109	hp	109	141	256	2	116	11	5	500	30.950000762939	-163.00001525879	0	superwarp	Western Adoulin - Home Point #2
+hp:110	hp	110	142	257	2	89	11	5	500	-50.500003814697	-95.500007629395	-0.15000000596046	superwarp	Eastern Adoulin - Home Point #2
+hp:111	hp	111	143	137	1	891	4	0	1000	223	-254	-13	lsb-candidate	Xarcabard [S] - Home Point #1
+hp:112	hp	112	144	281	1	66	11	0	1000	5.539	8.133	-0.434	lsb-candidate	Leafallia - Home Point #1
+hp:113	hp	113	145	155	1	707	4	0	1000	-554	66	-70	lsb-candidate	Castle Zvahl Keep [S] - Home Point #1
+hp:114	hp	114	146	126	1	521	0	0	500	-212	93	-21	lsb-candidate	Qufim Island - Home Point #1
+hp:115	hp	115	147	169	1	416	0	0	500	-257.5	82	24	lsb-candidate	Toraimarai Canal - Home Point #1
+hp:116	hp	116	148	276	1	550	11	0	1000	757	17.5	120	lsb-candidate	Ra'Kaznar Inner Court - Home Point #1
+hp:117	hp	117	149	25	1	394	2	0	1000	-65	563	-17.5	lsb-candidate	Misareaux Coast - Home Point #1
+hp:118	hp	118	150	238	4	155	0	3	500	-92.000007629395	53.000003814697	-2	superwarp	Windurst Waters - Home Point #4
+hp:119	hp	119	151	241	5	188	0	3	500	-44.500003814697	-145	0	superwarp	Windurst Woods - Home Point #5
+hp:120	hp	120	152	26	2	90	2	6	500	13.000000953674	-5	-10	superwarp	Tavnazian Safehold - Home Point #2
+hp:121	hp	121	153	26	3	91	2	6	500	74.590003967285	38.870002746582	-36.150001525879	superwarp	Tavnazian Safehold - Home Point #3
+sg:0	sg	0	120	231	1	-1	-1	0	1000	-175.21	80	-4	topaz-candidate	Northern San d'Oria - Survival Guide
+sg:1	sg	1	121	234	1	-1	-1	0	1000	18.82	-115	0	topaz-candidate	Bastok Mines - Survival Guide
+sg:2	sg	2	122	240	1	-1	-1	0	1000	-220	180.15	-8.09	topaz-candidate	Port Windurst - Survival Guide
+sg:3	sg	3	123	243	1	-1	-1	0	1000	44.25	-69	10	topaz-candidate	Ru'Lude Gardens - Survival Guide
+sg:4	sg	4	179	26	1	-1	-1	0	1000	-4.99	103.1	-28.08	topaz-candidate	Tavnazian Safehold - Survival Guide
+sg:5	sg	5	180	50	1	-1	-1	0	1000	133.13	16.17	0	topaz-candidate	Aht Urhgan Whitegate - Survival Guide
+sg:6	sg	6	96	100	1	-1	-1	0	1000	-451.4	-218	-19.75	topaz-candidate	West Ronfaure - Survival Guide
+sg:7	sg	7	130	141	1	-1	-1	0	1000	-142.24	7.75	-19.93	topaz-candidate	Fort Ghelsba - Survival Guide
+sg:8	sg	8	115	167	1	-1	-1	0	1000	-12.88	25.45	0.1	topaz-candidate	Bostaunieux Oubliette - Survival Guide
+sg:9	sg	9	137	190	1	-1	-1	0	1000	-120.23	248.57	0	topaz-candidate	King Ranperre's Tomb - Survival Guide
+sg:10	sg	10	124	102	1	-1	-1	0	1000	774.35	-18.57	29	topaz-candidate	La Theine Plateau - Survival Guide
+sg:11	sg	11	97	103	1	-1	-1	0	1000	137.9	97	-7.5	topaz-candidate	Valkurm Dunes - Survival Guide
+sg:12	sg	12	126	108	1	-1	-1	0	1000	-223	828	71.07	topaz-candidate	Konschtat Highlands - Survival Guide
+sg:13	sg	13	140	193	1	-1	-1	0	1000	-102.91	632.9	0.1	topaz-candidate	Ordelle's Caves - Survival Guide
+sg:14	sg	14	141	196	1	-1	-1	0	1000	59.91	-267.18	-67.93	topaz-candidate	Gusgen Mines - Survival Guide
+sg:15	sg	15	151	2	1	-1	-1	0	1000	224.99	-529.26	-2	topaz-candidate	Carpenters' Landing - Survival Guide
+sg:16	sg	16	98	104	1	-1	-1	0	1000	62.99	-12.75	0	topaz-candidate	Jugner Forest - Survival Guide
+sg:17	sg	17	125	105	1	-1	-1	0	1000	-67	448.25	-1.7	topaz-candidate	Batallia Downs - Survival Guide
+sg:18	sg	18	132	149	1	-1	-1	0	1000	221.75	-10	-1	topaz-candidate	Davoi - Survival Guide
+sg:19	sg	19	117	195	1	-1	-1	0	1000	419.21	-99.5	-52.25	topaz-candidate	The Eldieme Necropolis - Survival Guide
+sg:20	sg	20	99	106	1	-1	-1	0	1000	-581.84	53.14	40	topaz-candidate	North Gustaberg - Survival Guide
+sg:21	sg	21	192	172	1	-1	-1	0	1000	-10.05	5.81	0	topaz-candidate	Zeruhn Mines - Survival Guide
+sg:22	sg	22	146	173	1	-1	-1	0	1000	-463.82	-22.2	-10.08	topaz-candidate	Korroloka Tunnel - Survival Guide
+sg:23	sg	23	138	191	1	-1	-1	0	1000	-23.16	0.15	0.35	topaz-candidate	Dangruf Wadi - Survival Guide
+sg:24	sg	24	100	109	1	-1	-1	0	1000	466.06	410.91	24	topaz-candidate	Pashhow Marshlands - Survival Guide
+sg:25	sg	25	127	110	1	-1	-1	0	1000	-227.97	386.94	4.54	topaz-candidate	Rolanberry Fields - Survival Guide
+sg:26	sg	26	131	147	1	-1	-1	0	1000	-263.99	105.86	1.59	topaz-candidate	Beadeaux - Survival Guide
+sg:27	sg	27	118	197	1	-1	-1	0	1000	364	-22.03	-32.2	topaz-candidate	Crawlers' Nest - Survival Guide
+sg:28	sg	28	101	115	1	-1	-1	0	1000	-14.75	315.75	-12	topaz-candidate	West Sarutabaruta - Survival Guide
+sg:29	sg	29	116	169	1	-1	-1	0	1000	-308.25	260.78	15	topaz-candidate	Toraimarai Canal - Survival Guide
+sg:30	sg	30	139	192	1	-1	-1	0	1000	452.94	181.07	-8	topaz-candidate	Inner Horutoto Ruins - Survival Guide
+sg:31	sg	31	152	4	1	-1	-1	0	1000	493.72	728.05	-3.04	topaz-candidate	Bibiki Bay - Survival Guide
+sg:32	sg	32	128	117	1	-1	-1	0	1000	-160	647.11	47.25	topaz-candidate	Tahrongi Canyon - Survival Guide
+sg:33	sg	33	102	118	1	-1	-1	0	1000	-485.74	47.32	-32	topaz-candidate	Buburimu Peninsula - Survival Guide
+sg:34	sg	34	142	198	1	-1	-1	0	1000	-338.99	-179	-12.21	topaz-candidate	Maze of Shakhrami - Survival Guide
+sg:35	sg	35	150	213	1	-1	-1	0	1000	-62.3	-280.69	-20.1	topaz-candidate	Labyrinth of Onzozo - Survival Guide
+sg:36	sg	36	106	119	1	-1	-1	0	1000	-297.76	422.22	17	topaz-candidate	Meriphataud Mountains - Survival Guide
+sg:37	sg	37	129	120	1	-1	-1	0	1000	344.83	-255.3	6.22	topaz-candidate	Sauromugue Champaign - Survival Guide
+sg:38	sg	38	133	151	1	-1	-1	0	1000	-221	-14.25	0.25	topaz-candidate	Castle Oztroja - Survival Guide
+sg:39	sg	39	119	200	1	-1	-1	0	1000	-381.75	363.5	-6	topaz-candidate	Garlaige Citadel - Survival Guide
+sg:40	sg	40	103	111	1	-1	-1	0	1000	-28.92	-124.07	-59	topaz-candidate	Beaucedine Glacier - Survival Guide
+sg:41	sg	41	135	166	1	-1	-1	0	1000	-145.24	-298.79	4.37	topaz-candidate	Ranguemont Pass - Survival Guide
+sg:42	sg	42	104	112	1	-1	-1	0	1000	203.98	-204.31	-24.27	topaz-candidate	Xarcabard - Survival Guide
+sg:43	sg	43	134	161	1	-1	-1	0	1000	372	-23.85	-12.05	topaz-candidate	Castle Zvahl Baileys - Survival Guide
+sg:44	sg	44	105	126	1	-1	-1	0	1000	-251.98	298.21	-19.96	topaz-candidate	Qufim Island - Survival Guide
+sg:45	sg	45	188	127	1	-1	-1	0	1000	337.41	-73.95	26.63	topaz-candidate	Behemoth's Dominion - Survival Guide
+sg:46	sg	46	136	184	1	-1	-1	0	1000	462.73	-51	0	topaz-candidate	Lower Delkfutt's Tower - Survival Guide
+sg:47	sg	47	107	121	1	-1	-1	0	1000	-44.98	-149.86	0.27	topaz-candidate	The Sanctuary of Zi'Tah - Survival Guide
+sg:48	sg	48	143	122	1	-1	-1	0	1000	13.75	54.04	-28.25	topaz-candidate	Ro'Maeve - Survival Guide
+sg:49	sg	49	189	154	1	-1	-1	0	1000	-60.33	-33.69	-1.17	topaz-candidate	Dragon's Aery - Survival Guide
+sg:50	sg	50	108	114	1	-1	-1	0	1000	-258.88	-265	8.6	topaz-candidate	Eastern Altepa Desert - Survival Guide
+sg:51	sg	51	144	125	1	-1	-1	0	1000	419.33	11.68	-3.12	topaz-candidate	Western Altepa Desert - Survival Guide
+sg:52	sg	52	178	247	1	-1	-1	0	1000	-3.41	-93.6	-2.7	topaz-candidate	Rabao - Survival Guide
+sg:53	sg	53	109	113	1	-1	-1	0	1000	-186.67	-67	7.9	topaz-candidate	Cape Teriggan - Survival Guide
+sg:54	sg	54	190	128	1	-1	-1	0	1000	-163.3	23.04	-8.29	topaz-candidate	Valley of Sorrows - Survival Guide
+sg:55	sg	55	147	174	1	-1	-1	0	1000	-16.84	-237	-20.47	topaz-candidate	Kuftal Tunnel - Survival Guide
+sg:56	sg	56	149	212	1	-1	-1	0	1000	296.68	64.68	-40.42	topaz-candidate	Gustav Tunnel - Survival Guide
+sg:57	sg	57	110	123	1	-1	-1	0	1000	-239.51	-402.77	0	topaz-candidate	Yuhtunga Jungle - Survival Guide
+sg:58	sg	58	148	176	1	-1	-1	0	1000	223.97	334.99	-23.71	topaz-candidate	Sea Serpent Grotto - Survival Guide
+sg:59	sg	59	176	250	1	-1	-1	0	1000	-41.21	-93	-10	topaz-candidate	Kazham - Survival Guide
+sg:60	sg	60	177	252	1	-1	-1	0	1000	-13.84	-33.14	1.1	topaz-candidate	Norg - Survival Guide
+sg:61	sg	61	111	124	1	-1	-1	0	1000	197.82	-81.82	0	topaz-candidate	Yhoator Jungle - Survival Guide
+sg:62	sg	62	145	159	1	-1	-1	0	1000	60.01	58.19	-8	topaz-candidate	Temple of Uggalepih - Survival Guide
+sg:63	sg	63	191	205	1	-1	-1	0	1000	89	-298.11	0.32	topaz-candidate	Ifrit's Cauldron - Survival Guide
+sg:64	sg	64	113	130	1	-1	-1	0	1000	12.99	-594.21	-54.16	topaz-candidate	Ru'Aun Gardens - Survival Guide
+sg:65	sg	65	114	11	1	-1	-1	0	1000	-260.78	-54	8	topaz-candidate	Oldton Movalpolos - Survival Guide
+sg:66	sg	66	112	24	1	-1	-1	0	1000	-554	-57.11	-6.2	topaz-candidate	Lufaise Meadows - Survival Guide
+sg:67	sg	67	153	25	1	-1	-1	0	1000	-60.98	262.22	-29.96	topaz-candidate	Misareaux Coast - Survival Guide
+sg:68	sg	68	154	27	1	-1	-1	0	1000	253.18	-266.02	0	topaz-candidate	Phomiuna Aqueducts - Survival Guide
+sg:69	sg	69	155	28	1	-1	-1	0	1000	-219.99	58.27	-12	topaz-candidate	Sacrarium - Survival Guide
+sg:70	sg	70	156	51	1	-1	-1	0	1000	-838.97	99.19	-20	topaz-candidate	Wajaom Woodlands - Survival Guide
+sg:71	sg	71	157	65	1	-1	-1	0	1000	217.16	-103.14	-23.84	topaz-candidate	Mamook - Survival Guide
+sg:72	sg	72	158	68	1	-1	-1	0	1000	5	-89.98	20.67	topaz-candidate	Aydeewa Subterrane - Survival Guide
+sg:73	sg	73	187	62	1	-1	-1	0	1000	503.23	241.76	-0.17	topaz-candidate	Halvung - Survival Guide
+sg:74	sg	74	181	53	1	-1	-1	0	1000	-18.8	-33.01	0	topaz-candidate	Nashmau - Survival Guide
+sg:75	sg	75	186	54	1	-1	-1	0	1000	475.97	-20	-15.64	topaz-candidate	Arrapago Reef - Survival Guide
+sg:76	sg	76	185	79	1	-1	-1	0	1000	-660	342.78	-13.36	topaz-candidate	Caedarva Mire - Survival Guide
+sg:77	sg	77	182	80	1	-1	-1	0	1000	82.02	-66.79	1	topaz-candidate	Southern San d'Oria [S] - Survival Guide
+sg:78	sg	78	159	81	1	-1	-1	0	1000	662.02	-595.91	-18.96	topaz-candidate	East Ronfaure [S] - Survival Guide
+sg:79	sg	79	160	82	1	-1	-1	0	1000	-193.97	-493.8	-7.75	topaz-candidate	Jugner Forest [S] - Survival Guide
+sg:80	sg	80	162	84	1	-1	-1	0	1000	-404	-164.28	-16.02	topaz-candidate	Batallia Downs [S] - Survival Guide
+sg:81	sg	81	175	175	1	-1	-1	0	1000	419.29	-99.41	-52.25	topaz-candidate	The Eldieme Necropolis [S] - Survival Guide
+sg:82	sg	82	183	87	1	-1	-1	0	1000	-246.17	94.13	0	topaz-candidate	Bastok Markets [S] - Survival Guide
+sg:83	sg	83	163	88	1	-1	-1	0	1000	-289	531.99	38.64	topaz-candidate	North Gustaberg [S] - Survival Guide
+sg:84	sg	84	164	89	1	-1	-1	0	1000	794	773.16	71.48	topaz-candidate	Grauberg [S] - Survival Guide
+sg:85	sg	85	161	83	1	-1	-1	0	1000	-521.01	205.91	-32.36	topaz-candidate	Vunkerl Inlet [S] - Survival Guide
+sg:86	sg	86	165	90	1	-1	-1	0	1000	547.8	-341	25	topaz-candidate	Pashhow Marshlands [S] - Survival Guide
+sg:87	sg	87	166	91	1	-1	-1	0	1000	-38	-866.97	0.5	topaz-candidate	Rolanberry Fields [S] - Survival Guide
+sg:88	sg	88	174	171	1	-1	-1	0	1000	363.99	-22.07	-32.2	topaz-candidate	Crawlers' Nest [S] - Survival Guide
+sg:89	sg	89	184	94	1	-1	-1	0	1000	-57.08	215.99	-5.71	topaz-candidate	Windurst Waters [S] - Survival Guide
+sg:90	sg	90	167	95	1	-1	-1	0	1000	83	566.09	-24.65	topaz-candidate	West Sarutabaruta [S] - Survival Guide
+sg:91	sg	91	168	96	1	-1	-1	0	1000	125.37	605.38	-20.91	topaz-candidate	Fort Karugo-Narugo [S] - Survival Guide
+sg:92	sg	92	169	97	1	-1	-1	0	1000	732.9	-10	-33.5	topaz-candidate	Meriphataud Mountains [S] - Survival Guide
+sg:93	sg	93	170	98	1	-1	-1	0	1000	475.97	-438.29	-8.04	topaz-candidate	Sauromugue Champaign [S] - Survival Guide
+sg:94	sg	94	173	164	1	-1	-1	0	1000	-301.8	127.37	-6.08	topaz-candidate	Garlaige Citadel [S] - Survival Guide
+sg:95	sg	95	171	136	1	-1	-1	0	1000	-144.01	232.59	-80.13	topaz-candidate	Beaucedine Glacier [S] - Survival Guide
+sg:96	sg	96	172	138	1	-1	-1	0	1000	372	-23.78	-12.05	topaz-candidate	Castle Zvahl Baileys [S] - Survival Guide
+sg:97	sg	97	193	257	1	-1	-1	0	1000	-53.5	-116.93	0.15	topaz-candidate	Eastern Adoulin - Survival Guide

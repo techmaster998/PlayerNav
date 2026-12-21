@@ -1,0 +1,358 @@
+# 0.9.0-test.10 transportation release candidate
+
+Experimental only. Feature-Testing; no Main merge. Existing marks, friends,
+mounts, walking routes, previews and their caches retain the existing command
+behavior. The transport features are explicit opt-in through Travel or the
+`transport` command. The normal walking follower owns every walking segment.
+
+## Sources and validation
+
+- SuperWarp, Akaden (BSD-3-clause notice retained in modules):
+  https://github.com/AkadenTK/superwarp/blob/master/map/homepoints.lua
+  blob 24c087b7a2499a4d2cf8713367eb08921b857e97;
+  https://github.com/AkadenTK/superwarp/blob/master/map/survivalguides.lua
+  blob 6d8a3626fc8c4b1f05756609a95997d35aa7fabe.
+  121 Home Points (index 67 is deliberately absent), 98 Survival Guides.
+  Home Point unlock bit offset 32, SG offset 96 plus per-guide unlock offset.
+- Missing HP candidate landing coordinates and fee-group facts checked against
+  https://github.com/LandSandBoat/server/blob/base/scripts/globals/homepoint.lua
+  blob addd9c7258ba4c250562b9b793efbd55124effac. SG candidate landings cross-checked
+  by index AND zone against
+  https://github.com/project-topaz/topaz/blob/master/scripts/globals/survival_guide_map.lua
+  blob f1c724f284c33b67ee490577c421b1700128817e.
+  These are factual candidate coordinates, not imported server implementations.
+  Server XYZ was normalized to PNAV X-Y-horizontal, Z-height. All must pass
+  actual baked mesh floor validation; NPC presence, identity, and reach must
+  also be checked in-game. Candidate landing is not necessarily the NPC itself.
+- Windower packet field definitions:
+  https://github.com/Windower/Lua/blob/dev/addons/libs/packets/fields.lua
+  blob 770d84081df549099c403ffee3c73945793c9f60.
+  0x034 menu packet, 32-byte parameters, NPC ID/index/zone/menu identity.
+  Home Point menus 8700–8704; Survival Guide 8500/8501. No packets injected.
+  Rhapsody in White key item ID 2884 verified against Windower Resources.
+- Fee estimates: same-city HP may be free; other HP 500/1000 gil; SG
+  1000 gil or 50 tabs; Rhapsody in White reduces fees by 80%; SG menu
+  8501 indicates Thrifty Transit. Actual game menu is authoritative.
+  https://ffxi.gamerescape.com/wiki/Survival_Guide
+  https://ffxi.gamerescape.com/wiki/Rhapsody_in_White
+  https://wiki.zenithxi.com/index.php/Home_Point
+
+## Setup and initial test
+
+1. Update PlayerNav and PlayerNavManager from Feature-Testing. Open Manager,
+   Transportation, then Build transportation graph, pointing to the existing
+   mesh folder. No PNAV or world-index rebuild necessary. The separate graph
+   is `data/transport-network.tsv`; audit failures in diagnostics.
+2. Reload PlayerNav. In game, visit/open any Home Point and any Survival Guide
+   normally. Close each menu normally. This automatically learns each
+   network's unlock state, persists locally by character, and observes tabs.
+   Unobserved entries are never eligible for a warp. No guessing based on
+   storyline progress or requirement for another addon.
+3. `//pn transport status`, then Travel tab or
+   `//pn transport search Northern San`. U/L/? means unlocked/locked/unknown.
+   Use `//pn transport goto sg:0` for a physical walking destination.
+4. Set explicit trip limits with `//pn transport gil 2000`,
+   `//pn transport tabs 50`. Defaults 5000 gil, 50 tabs; Balanced values 200
+   gil/minute and 20 gil/tab. Cheapest minimizes equivalent currency cost then
+   travel time; Fastest minimizes time under both caps; Balanced combines them.
+5. `//pn transport preview Church` (replace with your saved mark) or preview a
+   location by ID. Marks tab includes a transportation preview button.
+   Travel shows all alternatives, areas, and warp transitions. Begin from
+   the same position; the addon validates landing mesh and live NPC before
+   asking for a warp.
+6. **Assisted warp in this checkpoint**: open the indicated NPC normally,
+   check the destination and fee in the retail menu, then select manually.
+   Do not accept a higher fee than the preview. The addon observes the menu,
+   verifies known unlock and available balance, confirms the target zone and
+   landing point (including same-zone HP), waits for stable movement, then
+   resumes walking automatically. Wrong or unverified arrival, timeout, stale
+   mesh, failed walking, stop, and logout abort. Resume by previewing again.
+   The addon never initiates a currency payment or synthesizes an NPC response.
+7. Offline simulator: with Lua5.1 or LuaJIT installed, from addon root run
+   `lua tools/transport-simulator.lua hp:0 hp:3 5000 50 discounted`.
+   Use all/none/discounted or a local PNUNLOCK1 profile path. This uses the
+   runtime solver and reports CPU time separately from graph loading.
+
+## Resume checklist
+
+- [x] Source identities, bit offsets, fee model and coordinate axis verification;
+      full stable registry (219 candidate coordinates).
+- [x] Manager separate incremental transport graph, floor/component/reciprocal-link checks,
+      cancellation, provenance, visual inspection, Windows CI executable.
+- [x] Runtime profile, passive menu observations, search and direct physical
+      transportation-location destinations.
+- [x] Pareto multiresource route solver, source/destination live attachments,
+      three modes, independent caps, optional mount speed estimate.
+- [x] Assisted handoff, real destination payload recheck, same-zone arrival
+      confirmation, live walking continuation, Travel preview/controls.
+- [x] Offline simulators (Manager GUI and Lua) and synthetic regressions. Actual performance on real
+      full-world graph has not been measured.
+- [ ] Retail testing: confirm candidate coverage, live 0x034 decoding on
+      HP/SG, expansion masks, city/dungeon pricing, free events, mount/dismount,
+      differing character progress, same-zone warp arrival and failure cases.
+- [ ] Capture real menu exchanges / quote evidence and implement opt-in
+      automatic warp execution with fresh price validation and cancellation.
+      Do not automate payment based solely on a guessed fee or old packet.
+- [ ] Extend multimodal visualization into full Journey map atlas with per-leg
+      cached corridor geometry; this checkpoint shows the full typed route
+      in Travel and the actual currently executing walking segment in Journey.
+- [ ] Optional offline import of prior AutoAttack menu-cache data if its exact
+      schema and provenance can be validated; current passive detection is
+      self-contained.
+- [ ] Performance: benchmark the real world graph and optimize repeated preview
+      endpoint attachments / graph caching. Goal <2–3s for warm full preview;
+      target, not yet verified.
+- [ ] Release only after live validation and user approval.
+
+## 0.9.0-test.3 / Manager 0.3.20 follow-up
+
+- Windows CRLF graph compatibility regression added; graph is fingerprinted in
+  binary mode and record line endings normalized.
+- Manager reuses unchanged zones on repeated transportation builds and now has
+  an integrated offline simulator.
+- Runtime route search uses shared Pareto hub frontiers with same-zone
+  exceptions; validated against exhaustive reference search on randomized
+  graphs. Local synthetic 999-node graph, all 219 transport locations, all
+  unlocked with discount: median ~58 ms for three searches on LuaTeX 5.3
+  versus ~748 ms before hub optimization (excludes IO and mesh attachment).
+- **Test next:** enable `//pn transport probe on`, interact with one Home Point
+  and one Survival Guide, perform a normal warp with each, and if possible
+  a same-zone Home Point hop. Run `//pn transport probe off` and send the
+  resulting `diagnostics/transport-probe-*.tsv`. It records transport menu
+  exchanges only, no chat or player names. This is necessary to verify the
+  actual retail menu sequence before implementing automated payment.
+
+### Actual uploaded mesh cross-check
+Northern San d'Oria archive: all 4 Home Points sampled within 0.28 y of the
+mesh; the #3 position additionally agrees with the uploaded live NPC snapshot.
+Jugner Forest SG sampled within 0.29 y. Northern San d'Oria SG source had
+height -4 versus unique mesh floor +3.8 at the same XY. Manager 0.3.21
+PNTRANS2 permits this narrowly checked mirror correction for server candidates
+only. Current source location IDs and source data remain unchanged.
+
+### 0.9.0-test.4 safety follow-up
+Explicit transportation cancel now stops an active walking leg as well as a
+preview or handoff. Regression covers walk-only start and cancellation.
+Legacy fixture-only tests pnav, locations, zone_mesh require original practice
+room/tomb exports; world.lua assumes immediate travel, and its old assertion
+also fails on 0.8.10-test.7 and .9 due to their preview-first changes.
+
+### 0.9.0-test.5 installation repair
+Older updater allowlists omitted the shipped TSV and attribution file. Update
+Feature-Testing, allow the updater to refresh, and run `//pnu update` a
+second time if needed to install those assets. The current-commit shortcut
+now checks for missing required transportation files. No mesh, graph,
+profiles, marks or diagnostics are managed by this new allowlist. The opt-in
+probe also records unmatched menus if the registry cannot load.
+
+### 0.9.0-test.6 mark editor
+Use the documented chat-open boolean rather than treating nonempty chat
+buffer text as focus. Native prefill is suppressed if the chat status cannot
+be determined; manual editing remains available.
+
+
+### 0.9.0-test.7: retail unlock and assisted handoff repair
+
+Two actual Ru'Lude Gardens Home Point menus showed a +2 shift in the
+live NPC entity index relative to the static catalog. Their event parameter
+8 (low 16 bits, bytes 29–30 of the 32-byte parameters) independently
+identified the correct stable Home Point IDs, 29 and 30. Identity now
+requires matching the actual menu packet's NPC ID/index, current zone,
+stable origin and live NPC name. Survival Guides continue to require a
+unique matching live NPC name in the current zone. Passive unlock learning
+does not require a mesh attachment; assisted travel still requires a
+matching, nearby NPC and a validated graph anchor, including the narrow
+Manager height correction for SG candidates.
+
+The captured menus are replayed offline in tests/transport_retail.lua
+with synthetic entity IDs: 98 unlocked / 23 locked HP and 66 unlocked /
+32 locked SG, 164 unlocked / 55 locked total, with correct separation of
+the two networks. The captured values are a replay baseline, not a
+substitute for verifying the character's actual in-game menu. Malformed
+identity, incorrect origin, wrong zone/name, unknown source and missing
+source unlock bit must not change the saved profile.
+
+The same capture showed two same-zone HP selections (native option 2 plus
+the destination index), a matching outgoing 0x05C request and native
+option 3 completion. Same-zone assisted travel now requires that sequence
+for the intended destination plus the existing stable landing check.
+An unrelated, rejected or cancelled menu invalidates prior verification.
+Cross-zone assisted travel still requires a verified menu and actual
+zone transition. All event handling remains read-only. Neither automatic
+menu selection nor packet injection nor automatic spending is enabled.
+
+**Update and retest (no graph or mesh rebuild):**
+1. Update the addon to test.7 and reload. If prompted about missing
+   managed assets, update again with the repaired updater.
+2. Open a normal Home Point and close it. Repeat at a Survival Guide.
+   Run `//pn transport status`: it now lists HP and SG counts separately.
+   Compare a few known unlocked/locked entries using `//pn transport search`.
+3. Preview a saved mark, compare route modes and walk-only fallback.
+   During assisted travel, select and approve the displayed destination
+   manually, only at the expected fee. Verify navigation resumes after
+   landing. Stop if any identity, price or position is unexpected.
+4. If a menu fails, enable the transport probe and reopen it once. The
+   diagnostics TSV now includes an UNMATCHED_REASON record. Send that
+   and the existing transport-audit.tsv for any unattached Manager nodes.
+
+No catalog coordinates, graph format, fingerprint, Manager build or updater
+changes in this checkpoint. The 17 reported unattached graph locations
+need their actual per-location audit rows before any geometry correction;
+do not guess or force-attach them. Automated payment and full multimodal
+map visualization remain deferred pending live validation.
+
+
+## 0.9.0-test.8: integrated Navigation (automatic payment superseded)
+
+The separate Travel and Journey tabs are replaced by Navigation. Search is
+docked on the side when there is room, scoped by All / Zones / Marks / HP /
+SG, and has an explicit walking-only option. Native chat owns typing; use
+the Search button or `//pn transport filter Jugner`. Use
+`//pn gui search` to open the search panel. A named zone or numeric zone ID
+resolves to the least-cost attached arrival appropriate to the selected
+mode, not a guessed zone center. Select a specific mark or facility if you
+need an exact destination. Existing IDs and commands remain supported.
+If a zone/facility has no usable transportation graph, the existing
+walking-only zone/mark preview remains usable.
+
+The new whole-journey map uses dashed endpoint estimates across all areas;
+it does not invent precise mesh corridors. Imported game tiles are used
+where a single-map projection is valid. Select Walking segment for the live
+follower's ordinary exact route and current-zone map. Compact view, image
+caching, walking route history, marks, friends, mount and settings remain.
+Multimodal travel has a separate cached overview worker, never performing
+mesh pathfinding for these display-only estimates.
+
+The test.8 packet-driven automatic purchase experiment caused live menu
+interaction problems and is superseded; do not use it. The native-menu
+replacement below is the current supported behavior.
+
+With Journey logging on, a `diagnostics/transport-journey-*.tsv` file now
+records the full multimodal timeline alongside existing detailed walking
+leg logs. The separate opt-in transport probe retains raw menu evidence.
+
+## 0.9.0-test.9: native interaction and manual purchase
+
+No transport packet injection, suppression or mutation. Packet callbacks
+only observe original game events for unlocks, diagnostics and arrival.
+The former automated packet sender has been replaced by a native opener.
+Explicitly opt in per character via Navigation > Auto open or
+`//pn transport openmenu on`. Default is off; old auto flags are ignored.
+The opener checks the character, exact nearby NPC, focus, closed chat and
+menu, normal player status and destination mesh. If mounted, it issues
+the regular /dismount command once. It then targets the provider once,
+checks its actual ID and index again, waits, and issues one Enter press
+and release. Any uncertain state or timeout falls back to manual control;
+no automated menu option, confirmation, forced cancel, or retry.
+
+Once the provider opens, the destination, relevant city group where known,
+HP number and expected currency/fee are shown as guidance. The shipped
+registry provides 121 HP and 98 SG; available locations come from the
+character's observed unlock flags, not all possible destinations.
+`//pn transport menu hp` or `//pn transport menu sg` lists unlocked
+candidates (up to 20; use searchable Navigation to see all). Lists are not
+native cursor order. HP menus can be configured by expansion or region.
+The available Windower API documents chat_open/menu_open but does not
+expose the visible option labels or selected row. Consequently automated
+payment is intentionally disabled pending an independently verified
+native menu reader. No automatic purchase on guessed keypress counts.
+References:
+https://github.com/Windower/Lua/blob/dev/definitions/windower.lua
+https://docs.windower.net/commands/input/
+https://forum.square-enix.com/ffxi/threads/49065
+
+Manual confirmation is user-controlled: the selected preview and refreshed
+unlock/fund checks guide the trip, but a manual purchase cannot be blocked
+or reversed by PlayerNav. Cross-zone auto-resume now requires a native
+matching destination/currency selection and confirmation as well as the
+usual correct zone and stable landing. Same-zone HP retains its native
+request/completion check. Injected outgoing events are ignored. Cancelling
+a trip does not close or manipulate the game menu.
+
+**Release candidate validation (Feature-Testing only):**
+1. Update PlayerNav and confirm test.9. No Manager, mesh, or transport
+   graph rebuild. If the earlier packet-based build left a stuck event,
+   finish/exit it normally before testing; relog if necessary.
+2. Open any HP and SG once manually to refresh unlocks. Turn on
+   `//pn transport probe on` if recording a supervised test.
+3. Preview a cheap free city HP to another zone; Begin with Auto open OFF,
+   interact manually, choose the exact destination and accept the shown
+   fee. Verify arrival and resumed walking.
+4. Turn Auto open ON. Repeat a same-zone HP and a cross-zone HP (e.g.
+   Whitegate if unlocked). The addon should open the native provider,
+   then wait for your destination selection and payment. Verify no
+   unexpected input after selecting Stop.
+5. Try an SG trip while mounted, with a small gil/tab cap. Verify
+   dismount, opening, correct fee and native arrival; then a mixed trip
+   (Escha - Zi'Tah, if the planner can reach it). If a provider cannot
+   be opened, interact manually; no retry or payment is sent.
+6. Test cancellation and a locked or unverified destination. Verify
+   no menu interference and ordinary FFXI interaction still works.
+7. `//pn transport probe off`. Send newly written transport-journey and
+   transport-probe logs from diagnostics if any step fails.
+
+The 17 rejected transport locations (12 HP, five SG) remain excluded
+where the graph found no exact floor. No mesh, Manager, or Main changes.
+Full automatic menu navigation/payment and retail validation remain open.
+
+## 0.9.0-test.10: experimental regional menu navigation and opt-in payment
+
+This build adds native Up/Down/Enter inputs, not a packet transport. It
+keeps the test.9 verified NPC opener, destination mesh/funds checks and
+verified arrival handoff. Original menu exchanges are observed read-only;
+no event packets are generated, modified, blocked, or replayed.
+
+- In Navigation > Trip options, **Auto menus** (or
+  `//pn transport menunav on`) opens the provider and attempts to navigate
+  its regional menu. This assumes regional sorting for both networks,
+  initial cancel rows and filtered unlocked destinations. Turn off if the
+  live layout differs, or if using expansion sorting.
+- **Auto pay** (or `//pn transport nativepay on`) is independent, per
+  character, and defaults to OFF. Historical packet-era auto settings do
+  not migrate. The controller waits for a matching native destination
+  selection and reply, checks the planned trip cap, live gil, last observed
+  tabs, and available fare. HP additionally requires a matching English
+  native price/destination dialog. SG uses the known normal fare schedule
+  and the tabs-cost word in the captured retail selection reply as
+  corroboration; free-event SG payment remains manual. The actual SG
+  gil text is in the native menu and is not available via the supported
+  Windower text API; price verification for SG is not equivalent to OCR.
+- Confirmation defaults were confirmed by the user: HP starts on the
+  negative bottom row, one Up to Yes; SG starts on the negative bottom
+  row, two Up for gil or one Up for tabs. There is a deliberate pause
+  between individual keys and after each Enter, no queued multi-key
+  confirmation macro. Focus, chat input, native event status, NPC identity,
+  timeouts, unexpected actions and manual keyboard input guard execution.
+  After a wrong destination or unknown payment state, use the native menu
+  manually or stop; the controller never sends an escape/release packet.
+- `transport_menu_catalog.lua` groups all 219 registered locations using
+  the geographic information in the public Home Point and Survival Guide
+  lists (Gamer Escape, VanaDB). User screenshots establish the opening,
+  top-level prefixes, several local rows and the confirmation layout.
+  Full retail cursor ordering, whether unavailable regions/areas/points
+  are suppressed, and per-account settings are **not yet verified**.
+  The catalog is an experimental candidate; actual destination evidence
+  is mandatory before any automatic payment. A real client test of both
+  families, including a locked destination and a different account, is
+  required before release. No rebake or Manager update is required.
+  Sources: https://ffxi.gamerescape.com/wiki/Survival_Guide ,
+  https://vanadb.com/warps.html and
+  https://wiki.zenithxi.com/index.php/Home_Point .
+
+### First live test
+
+1. Update Feature-Testing and reload, check 0.9.0-test.10. Set HP and SG
+   menus to regional sorting. Turn on journey logging and transport probe.
+2. `//pn transport menunav on`, `//pn transport nativepay off`.
+   Preview a known unlocked HP in San d'Oria, then begin Fastest.
+   Verify cursor navigation stops at the intended confirmation. Confirm
+   manually. Try an unlocked Survival Guide (e.g. Bastok Mines).
+3. If correct, turn on `//pn transport nativepay on`. Repeat with a
+   low gil cap and a nearby HP; then a paid HP and a normal Survival Guide.
+   Verify selected currency, actual balance change and landing.
+4. For the tabs path, set gil cap 0 and tab cap 10 or 50 depending on
+   discount. Preview a route that uses a Survival Guide, review the
+   preview and begin. Verify it selects tabs.
+5. On failure, stop with `//pn stop`, close the native menu manually,
+   turn off the probe and provide transport-journey/transport-probe logs
+   in diagnostics plus the screenshot of the first incorrect menu.

@@ -1,12 +1,40 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.7.6'
+_addon.version = '0.9.0-test.10'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
 local S, running, last = nil, false, 0
-local function say(t) windower.add_to_chat(207,'[PN] '..t) end
--- Persist only a successfully located character name, never chat or coordinates.
+local function ensure_diagnostics(dir)
+    -- Windower supplies filesystem helpers; no command shell is needed.
+    dir=dir:gsub('[/\\]+$','')
+    if windower.dir_exists and windower.dir_exists(dir) then return true end
+    if windower.create_dir then
+        local ok,result,err=pcall(windower.create_dir,dir)
+        if ok and (result or (windower.dir_exists and windower.dir_exists(dir))) then return true end
+        return false,ok and err or result
+    end
+    -- Offline harnesses may not expose directory creation.
+    return true
+end
+local journey=assert(loadfile(windower.addon_path..'modules/journey_log.lua'))().open(
+    windower.addon_path..'diagnostics/',clock,windower.addon_path..'data/',ensure_diagnostics)
+local function say(t) journey.event('CHAT',t); windower.add_to_chat(207,'[PN] '..t) end
+local journeyView=assert(loadfile(windower.addon_path..'modules/journey_view.lua'))()(clock)
+local previewState={history=assert(loadfile(windower.addon_path..'modules/route_history.lua'))().open(
+    windower.addon_path..'data/route-history/',ensure_diagnostics)}
+local journeyMap=assert(loadfile(windower.addon_path..'modules/journey_map.lua'))()
+local ffxidbMaps=assert(loadfile(windower.addon_path..'modules/ffxidb_maps.lua'))()
+local ffxidbPreference=ffxidbMaps.preference(windower.addon_path..'data/ffxidb-map.txt')
+previewState.mounts=assert(loadfile(windower.addon_path..'modules/mounts.lua'))().open(
+    windower.addon_path..'data/mounts.txt',res,windower.ffxi,windower.send_command,clock)
+journeyView.mount_policy(previewState.mounts.expected)
+
+local function sample_journey(now,j,m,v,d)
+    journeyView.sample(now,j,m,previewState.mounts.riding(windower.ffxi.get_player()))
+    journey.sample(now,j,m,v,d)
+end
+-- The saved player file contains only the successfully located character name.
 local target_path=windower.addon_path..'data/last_player.txt'
 local last_player
 local function valid_name(name) return type(name)=='string' and name:match('^%a+$') end
@@ -31,7 +59,14 @@ local function finish(t)
     if S and S.map and S.phase=='search' and not S.map.direct and zone()==S.zone then
         checkpoint={name=S.name,zone=S.zone,goal=S.map.goal,from=S.map.from,visited=S.map.visited,plan=S.map.plan}
     end
-    stopmove(); S=nil; if t then say(t) end end
+    stopmove(); journeyView.finish(t or 'Task ended'); S=nil; if t then say(t) end; journey.finish(t or 'Task ended')
+    if previewState.pending and t and t:find('preview only',1,true) then
+        say('Preview ready. Use Navigation > Begin journey or //pn begin.')
+    else
+        previewState.pending=nil;journeyView.cancel_preview()
+    end
+    if previewState.transport then previewState.transport.finished(t) end
+end
 local function aa(t) windower.send_command('lua c autoattack '..t) end
 -- Read-only status duration tracking, using the same clock as AutoAttack.
 local protection_end = {}
@@ -58,6 +93,9 @@ local function mob(name)
     if m and m.name and m.name:lower()==name:lower() and not m.is_npc and m.id and m.id<0x1000000 and m.valid_target and type(m.x)=='number' and type(m.y)=='number' then return m end
 end
 local function distance(x,y,a,b) return math.sqrt((x-a)^2+(y-b)^2) end
+local function origin_matches(m,p)
+    return m and p and distance(m.x,m.y,p.x,p.y)<=.75 and math.abs(m.z-p.z)<=.45
+end
 -- Explicit farming handoff; AutoAttack owns invitation, sync and combat.
 local function farm(name)
     name=name or last_player
@@ -907,9 +945,9 @@ local function geo_tick(m,t,now)
     if not S.geo then
         local c=G.near(m,1.5)
         if not c or not G.motion(m,c) then return finish('Outside validated floor grid; move to corridor center and retry.') end
-        local old=geo_checkpoint
+        local old=S.phase~='return' and geo_checkpoint
         S.geo={visited=old and old.name==S.name and old.visited or {},blocked={},edges={},trail={},escape_used={},progress={x=m.x,y=m.y,time=now}}
-        geo_checkpoint={name=S.name,visited=S.geo.visited}
+        if S.phase~='return' then geo_checkpoint={name=S.name,visited=S.geo.visited} end
         say('Geometry search: matched walkable floor; planning connected route.')
     end
     local q=S.geo
@@ -924,7 +962,7 @@ local function geo_tick(m,t,now)
     if q.mode~=mode then
         stopmove(); q.path=nil; q.target=nil; q.retreat=nil; q.mode=mode; q.heading=nil
         q.retry_at=nil; q.target_retries=0
-        say('Navigation mode: '..mode..'.')
+        say('Navigation mode: '..(S.phase=='return' and 'waypoint' or mode)..'.')
     end
     -- Retreat only along a previously traversed, still validated leg.
     if q.retreat then
@@ -941,6 +979,7 @@ local function geo_tick(m,t,now)
     local destination=t or remembered
     local target=focused and G.near(destination,3) or nil
     if target and G.exit_depth(target)>0 then target=nil end
+    if S.phase=='return' and (not target or distance(t.x,t.y,target.x,target.y)>1.25) then return finish('Mark outside usable grid.') end
     if focused and not target then
         stopmove(); q.path=nil
         if not q.retry_at or now>=q.retry_at then say('Target detected or remembered, but no safe floor match; waiting.'); q.retry_at=now+3 end
@@ -972,6 +1011,7 @@ local function geo_tick(m,t,now)
     end
     if not n then
         stopmove(); q.path=nil
+        if S.phase=='return' then return finish('Grid route ended outside arrival tolerance.') end
         if focused then
             if mode=='last known' then last_seen=nil; q.local_search={x=m.x,y=m.y,z=m.z,time=now}
             else q.retry_at=now+1 end
@@ -1110,7 +1150,7 @@ local function route(z)
     save_target(S.name)
     S.zone=z; S.deadline=os.time()+900
     if z==zone() then S.phase='ready'; if not S.auto_farm then say('Target zone reached. Use //pn search to start local movement, or //pn follow '..S.name..' if nearby.') end
-    else S.phase='travel'; say('Delegating travel to AutoAttack: '..res.zones[z].en); aa('nav #z'..z) end
+    else S.phase='travel'; S.used_travel=true; say('Delegating travel to AutoAttack: '..res.zones[z].en); aa('nav #z'..z) end
 end
 local function locate(name, auto_farm)
     if not name or not name:match('^%a+$') then return say('Enter a character name.') end
@@ -1126,173 +1166,1263 @@ end
 local function startsearch(follow,free)
     if not S or S.phase~='ready' then return say('Use //pn find <name> first, and finish AutoAttack travel.') end
     if zone()~=S.zone then return finish('Zone changed; locate again.') end
-    aa('stop'); S.phase=follow and 'follow' or 'search'; S.deadline=os.time()+300
+    if S.used_travel then aa('stop') end
+    S.phase=follow and 'follow' or 'search'; S.deadline=os.time()+300
     S.map=nil; S.free=free; S.begin=os.time()+2; S.visited={}; S.heading=0; S.steps=0; S.fail=0; S.progress=nil; S.goal=nil; S.nodes={}; S.node=nil; S.back=false; S.lastpos=nil; S.blocked=0
     say('Local movement starts in two seconds. //pn stop cancels. Search is bounded and experimental.')
 end
 windower.register_event('chat message',function(message,sender,mode)
+    if previewState.friends then previewState.friends.receive(message,sender,mode) end
     if not S or S.phase~='query' or mode~=3 or not sender or sender:lower()~=S.name:lower() then return end
     local n,z=(message or ''):match('^[Aa][Aa]~[Rr]%s+(%d+)%s+z(%d+)%s')
     if n==S.nonce then route(tonumber(z)) end
 end)
--- Optional display-only filter. Never modify game chat settings or packets.
-local quiet, hidden = false, 0
-local debug_until, debug_rows, debug_seen = 0, {}, {}
-local sample_modes = {[101]=true,[110]=true,[207]=true,[161]=true}
-local function debug_sample(t)
-    t=(t or ''):gsub('[\30\31].',''):gsub('%c',' ')
-    -- Avoid recognizable conversation formats and addon control messages.
-    local lower=t:lower()
-    if lower:find('>>',1,true) or lower:find(' tells ',1,true)
-        or lower:find(' says',1,true) or lower:find(' shouts',1,true)
-        or lower:find(' yells',1,true) or lower:find('aa~',1,true)
-        or lower:match('^%s*[%w%-]+%s*[:>]') then return nil end
-    return t:sub(1,240)
+local quiet = assert(loadfile(windower.addon_path..'modules/quiet.lua'))()(say,ensure_diagnostics)
+windower.register_event('incoming text',quiet.incoming_text)
+
+-- A session-only coordinate never becomes a player name, checkpoint, or farm target.
+local mark
+local destinations=assert(loadfile(windower.addon_path..'modules/destinations.lua'))().open(windower.addon_path..'data/destinations.tsv')
+local locations=assert(loadfile(windower.addon_path..'modules/locations.lua'))()
+local function position()
+    local m=windower.ffxi.get_mob_by_target('me')
+    local p=windower.ffxi.get_player()
+    if previewState.mounts.mobile(p) and m and type(m.x)=='number' and type(m.y)=='number' and type(m.z)=='number' then return m end
 end
-local function debug_report()
-    debug_until=0
-    local path=windower.addon_path..'data/chat_debug.txt'
-    local f,err=io.open(path,'w')
-    if not f then return say('Could not save chat diagnostic: '..tostring(err)) end
-    f:write('PlayerNav chat diagnostic\nOriginal/modified/previously blocked | count | filtered by PN | sample\n')
-    for _,r in ipairs(debug_rows) do
-        f:write(string.format('%s | %d | %d | %s\n',r.key,r.count,r.filtered,r.sample))
-        for _,sample in ipairs(r.samples) do f:write('    '..sample..'\n') end
+-- The peer protocol never asks AutoAttack to run commands. Import only a
+-- literal friend list from an existing local configuration, on first run.
+do
+    local codec=assert(loadfile(windower.addon_path..'modules/mark_code.lua'))()
+    previewState.markCode=codec
+    local function selfName()
+        local info,p=windower.ffxi.get_info(),windower.ffxi.get_player()
+        if info and info.logged_in~=false and p then return p.name end
     end
-    f:close()
-    say('Chat diagnostic saved: '..path)
-end
-local function quiet_command(arg)
-    arg=(arg or 'toggle'):lower()
-    if arg=='debug' then
-        if debug_until>0 then return debug_report() end
-        debug_rows, debug_seen = {}, {}
-        debug_until=os.time()+20
-        return say('Recording chat categories and targeted samples for 20 seconds; //pn quiet debug ends early.')
-    elseif arg=='on' then quiet=true
-    elseif arg=='off' then quiet=false
-    elseif arg=='toggle' then quiet=not quiet
-    elseif arg~='status' then return say('Usage: //pn quiet [on|off|status|debug]') end
-    say('Battle spam filter: '..(quiet and 'ON' or 'OFF')..' | Hidden this session: '..hidden)
-end
-local combat_patterns={
-    ' hits? .+ for %d+ points? of damage',
-    ' takes %d+ points? of damage',
-    ' misses .+', ' attacks%.', ' scores a critical hit',
-    ' parries ', ' evades ', ' dodges ',
-    ' uses .+', ' casts .+',
-    '%d+ critical hit%f[%W]', '%d+ hit%f[%W]',
-    ' missed%f[%W]', ' parried%f[%W]',
-    ' %d+ hp drain%f[%W]',
-    ' defeats the ', ' defeats %a', ' %d+ hp ',
-    '^%s*%b[]%s*.-→%s*%S',
-    '^%s*%b[]%s*%b[]%s*.-→%s*%S',
-    '^%s*[%a][%w%- ]+%s+.-→%s*%S',
-    ' %d+ critical hit', ' %d+ hit',
-    ' readies .+', ' starts casting ', ' begins casting ',
-    ' recovers %d+', ' restores %d+', ' gains the effect of ',
-    ' loses the effect of ', ' is afflicted with ', ' is no longer ',
-    ' receives the effect of ', ' absorbs %d+', ' drains %d+',
-    ' takes %d+ damage', ' deals %d+ damage', ' %d+ damage',
-    ' resists the effects of ', ' has no effect on ', ' falls to the ground',
-}
-windower.register_event('incoming text',function(original,modified,mode,modified_mode,blocked)
-    local diagnostic
-    if debug_until>0 and type(mode)=='number' then
-        local key=tostring(mode)..'/'..tostring(modified_mode)..'/'..tostring(blocked)
-        diagnostic=debug_seen[key]
-        if not diagnostic and #debug_rows<256 then
-            -- No raw text: category IDs and counts cannot expose conversations.
-            diagnostic={key=key,count=0,filtered=0,sample='[text omitted outside targeted categories]',samples={},sample_seen={}}
-            debug_seen[key]=diagnostic
-            debug_rows[#debug_rows+1]=diagnostic
+    local function validZone(z) return type(z)=='number' and res.zones and res.zones[z]~=nil end
+    local function uniqueSave(name,p)
+        local candidate=name
+        for i=2,1000 do
+            if not destinations.get(candidate) then
+                local ok,why=destinations.save(candidate,p)
+                return ok,ok and candidate or why
+            end
+            candidate=name..' '..i
         end
-        if diagnostic then
-            diagnostic.count=diagnostic.count+1
-            if sample_modes[mode] and not blocked and #diagnostic.samples<5 then
-                local a,b=debug_sample(original),debug_sample(modified or original)
-                if a and b then
-                    local sample='original: '..a
-                    if b~=a then sample=sample..' | modified: '..b end
-                    if not diagnostic.sample_seen[sample] then
-                        diagnostic.sample_seen[sample]=true
-                        diagnostic.samples[#diagnostic.samples+1]=sample
+        return nil,'Too many marks with that name.'
+    end
+    previewState.saveUnique=uniqueSave
+    previewState.validZone=validZone
+    previewState.friends=assert(loadfile(windower.addon_path..'modules/friends.lua'))().open({
+        path=windower.addon_path..'data/friends.tsv',
+        sources={
+            windower.addon_path..'../AutoAttack/aa_config.lua',
+            windower.addon_path..'../AutoAttack/data/aa_config.lua',
+            windower.addon_path..'../AutoAttack/modules/aa_config.lua',
+        },
+        codec=codec,clock=clock,selfName=selfName,validZone=validZone,
+        position=function()
+            -- Combat is allowed; zoning, invalid/stale entities and logout are not.
+            local name,z=selfName(),zone()
+            if not name or not validZone(z) or clock()<(previewState.friendReadyAt or 0) then return end
+            local m=windower.ffxi.get_mob_by_target('me')
+            if not m or type(m.name)~='string' or m.name:lower()~=name:lower() or m.valid_target==false then return end
+            return {zone=z,x=m.x,y=m.y,z=m.z,mapid=locations.map(m)}
+        end,
+        notice=function(message) windower.add_to_chat(207,'[PN] '..message) end,
+        send=function(name,message) windower.send_command('input /tell '..name..' '..message) end,
+        save=function(name,p) return uniqueSave(name..' snapshot',p) end,
+    })
+end
+local function describe(m)
+    local z=m.zone or zone()
+    local area=res.zones and res.zones[z]
+    return string.format('%sZone %d | Map %s | X %.2f Y %.2f Z %.2f',area and area.en..' | ' or '',z,tostring(m.mapid or '?'),m.x,m.y,m.z)
+end
+local exits=assert(loadfile(windower.addon_path..'modules/crossings.lua'))()
+local nav=assert(loadfile(windower.addon_path..'modules/pnav.lua'))()
+nav.configure_terrain(windower.addon_path..'data/terrain-avoid.tsv')
+local cache=assert(loadfile(windower.addon_path..'modules/zone_mesh.lua'))()(nav,res,clock)
+local worldPlanner=assert(loadfile(windower.addon_path..'modules/world_route.lua'))()
+previewState.sameOrigin=assert(loadfile(windower.addon_path..'modules/gate_routes.lua'))().same_origin
+local follower=assert(loadfile(windower.addon_path..'modules/route_follow.lua'))()
+local function has_mesh(z) return cache.file(z)~=nil end
+-- Retain a compact current-leg tile. If the optional display fails,
+-- leave route following unchanged.
+local function preview_map(mesh,route,origin,pause,force)
+    if not force and not (windower.prim and windower.prim.set_texture) then return end
+    -- Capture once; map pixels are composed lazily by the display worker.
+    local captured=journeyMap.capture(route,origin,pause)
+    if captured then return captured end
+    if not mesh then return end
+    local task=coroutine.create(function() return journeyMap.tile(nav,mesh,route,origin,pause,true) end)
+    while true do
+        local ok,result=coroutine.resume(task)
+        if not ok then journey.event('MAP_PREVIEW_FAILED',tostring(result));return end
+        if coroutine.status(task)=='dead' then return result end
+        coroutine.yield()
+    end
+end
+function previewState.future(zoneId,originPoint,targetPoint,pause,load)
+    if not originPoint or not targetPoint then return end
+    local mesh=load(zoneId,pause)
+    if not mesh then return end
+    local a,b=nav.start(mesh,originPoint,pause),nav.goal(mesh,targetPoint,pause)
+    local first,last=nav.pair(mesh,a,b,pause)
+    if not first then return end
+    local r=nav.plan(mesh,first,last,b.approach or targetPoint,pause)
+    if not r then return end
+    local total,prev=0,originPoint
+    for i=#r,1,-1 do
+        local v=r[i];total=total+distance(v.x,v.y,prev.x,prev.y);prev=v
+        if i%64==0 then pause() end
+    end
+    return {route=r,origin=originPoint,distance=total,hash=nav.route_hash(mesh,pause),live=true}
+end
+local function begin_mesh(z,m,dest,mode,tracking,carry)
+    local origin={x=m.x,y=m.y,z=m.z}
+    if not carry then previewState.pending=nil end
+    local job={tracking=tracking,dest=dest,zone=z,phase='pnav',name='PNAV '..mode,start=clock()}
+    job.stage='loading';job.stageStart=job.start
+    job.autoMount=mode=='exit' or mode=='goto' or mode=='return'
+    if mode~='mesh' and mode~='maps' then job.planOrigin=origin end
+    S=job
+    if mode~='mesh' and mode~='maps' then
+        if not carry then journeyView.begin(z,origin,dest,mode=='route') end
+        local logError=journey.start(z,origin,dest,mode)
+        if logError then say(logError) end
+        journey.event('PRELOAD_MODE',cache.mode())
+        journey.event('LEG',('zone=%d mode=%s'):format(z,mode))
+    end
+    local file=cache.file(z,mode=='mesh' or mode=='maps')
+    job.task=coroutine.create(function()
+        local function pause()
+            if clock()>=job.slice then coroutine.yield() end
+        end
+        local mesh=cache.get(z,file,pause,mode=='mesh' or mode=='maps')
+        if not mesh then return 'Missing PNAV for zone '..z..'. Export from PlayerNavManager.' end
+        job.stage=mode=='maps' and 'indexing' or 'planning'
+        job.stageStart=clock();job.stageNotice=nil
+        if mode=='maps' then return cache.index(mesh,file,pause) end
+        job.mesh=mesh
+        journey.event('MESH',('zone=%d version=%d polygons=%d bytes=%d load_elapsed=%.2f'):format(z,mesh.version,mesh.count,#mesh.data,clock()-job.start))
+        local a=nav.start(mesh,origin,pause)
+        journey.event('FLOOR',('start_poly=%s mesh_z=%s delta=%s'):format(tostring(a.id),tostring(a.z),tostring(a.delta)))
+        if a.entry then say(('PNAV: %.2f yalms outside mesh. Short entry available.'):format(a.entry.gap)) end
+        if mode=='mesh' then
+            say(nav.report(mesh,'Here',origin,a,pause))
+            return ('PNAV zone %d | %d polygons | '):format(z,mesh.count)..
+                (a.entry and 'near edge' or a.id and 'floor matched' or 'no floor match')
+        end
+        local route,reuseReason
+        if job.trip and job.trip[1].auto then
+            local edge=job.trip[1]
+            local started=clock()
+            local function check(candidate)
+                local hit,prepared,why
+                if candidate.cached then
+                    hit=nav.probe(mesh,candidate.a,pause)
+                    if hit.id then
+                        local target={x=candidate.a.x,y=candidate.a.y,z=hit.z}
+                        local began=clock()
+                        prepared,why=nav.resume_cached(mesh,a,hit,target,candidate.cached,pause,job.avoid)
+                        journey.event('PLAN_TIMING',('stage=cached_resume zone=%d seconds=%.3f result=%s'):format(
+                            z,clock()-began,why or 'unavailable'))
                     end
+                end
+                -- A rebuilt cached corridor proves approach connectivity;
+                -- still sample and verify the live zone-line crossing.
+                local ok,reason,detail=exits.bind(nav,mesh,a,candidate,pause,prepared,hit)
+                if ok then route,reuseReason=prepared,why end
+                if not ok then
+                    say(reason or 'Exit validation failed.')
+                    if detail then say(detail) end
+                end
+                return ok
+            end
+            if not check(edge) then
+                local fallback
+                for _,other in ipairs(edge.alternatives or {}) do
+                    if check(other) then fallback=other;break end
+                end
+                if not fallback then
+                    say(nav.report(mesh,'Here',origin,a,pause))
+                    return 'No validated exit. No movement.'
+                end
+                edge=fallback;job.trip[1]=edge
+            end
+            journey.event('PLAN_TIMING',('stage=exit_bind zone=%d seconds=%.3f'):format(z,clock()-started))
+            dest=edge.a;job.dest=dest
+            say(('Catalog exit %d -> %d | approach %.1f %.1f | line %.1f %.1f'):format(z,edge.to,dest.x,dest.y,edge.b.x,edge.b.y))
+        end
+        if mode=='route' and job.trip then
+            local trip=job.trip
+            local arrival=trip[1].arrival
+            local nextEdge=trip[2]
+            local target=nextEdge and nextEdge.a or trip.dest
+            local stored=nextEdge and nextEdge.cached
+            if not nextEdge then stored=trip.finalCached end
+            if target and arrival and (not stored or not previewState.sameOrigin(stored.origin,arrival)) then
+                local started=clock()
+                local function loadFuture(id,p)
+                    local path=cache.file(id)
+                    return path and nav.load(path,p)
+                end
+                local z2=trip[1].to
+                local revised=previewState.future(z2,arrival,target,pause,loadFuture)
+                if not revised then return 'Preview incomplete: corrected arrival path unavailable.' end
+                revised.map=preview_map(nil,revised.route,revised.origin,pause,true)
+                journey.event('PLAN_TIMING',('stage=corrected_arrival zone=%d seconds=%.3f'):format(z2,clock()-started))
+                if nextEdge then nextEdge.cached=revised else trip.finalCached=revised end
+            end
+            journeyView.itinerary(trip)
+        end
+        local b=nav.goal(mesh,dest,pause)
+        local target=b.approach or dest
+        local stored=job.trip and job.trip[1] and job.trip[1].cached or job.cachedPlan
+        local started=clock()
+        -- The auto gate binding may already have verified this route. For
+        -- marks and learned gates, validate directly before any region flood.
+        if route and (not b.id or route[1].poly~=b.id or route[1].x~=target.x or
+            route[1].y~=target.y or route[1].z~=target.z) then route=nil end
+        if not route then
+            route,reuseReason=nav.resume_cached(mesh,a,b,target,stored,pause,job.avoid)
+        end
+        local reused=route~=nil
+        journey.event('ROUTE_RESUME',('zone=%d cached=%s result=%s'):format(
+            z,tostring(stored~=nil),reuseReason or 'missing'))
+        if stored then
+            journey.event('STATIC_ROUTE',reused and ('Validated cached corridor ('..reuseReason..').') or
+                ('Cached corridor rejected ('..tostring(reuseReason)..'); using A*.'))
+        end
+        if not reused then
+            local first,goal=nav.pair(mesh,a,b,pause)
+            if not first or mode=='route' then
+                say(nav.report(mesh,'Here',origin,a,pause))
+                say(nav.report(mesh,'Goal',dest,b,pause))
+            end
+            if not first then
+                local why=not a.id and 'player outside mesh or wrong Z' or
+                    not b.id and 'goal outside mesh or wrong Z' or 'separate mesh regions'
+                return 'PNAV: '..why..'. No movement.'
+            end
+            route=nav.plan(mesh,first,goal,target,pause)
+        elseif mode=='route' then
+            say(nav.report(mesh,'Here',origin,a,pause))
+            say(nav.report(mesh,'Goal',dest,b,pause))
+        end
+        journey.event('PLAN_TIMING',('stage=local_corridor zone=%d seconds=%.3f cached=%s'):format(z,clock()-started,tostring(reused)))
+        if not route then return 'PNAV: disconnected floors. No movement.' end
+        if b.approach then
+            say(('PNAV: goal %.2f yalms off mesh. Approaching edge at %.2f %.2f.'):format(
+                b.approach.gap,b.approach.x,b.approach.y))
+            job.requested=dest
+        end
+        local total,prev=0,origin
+        for k=#route,1,-1 do
+            local v=route[k]
+            total=total+distance(v.x,v.y,prev.x,prev.y)
+            prev=v
+        end
+        journey.route(z,route,total,clock()-job.start,pause)
+        local map
+        started=clock()
+        if reused and reuseReason=='exact' and stored.map and stored.origin and
+            distance(origin.x,origin.y,stored.origin.x,stored.origin.y)<=.25 and math.abs(origin.z-stored.origin.z)<=.25 then
+            map=stored.map
+        else map=preview_map(mesh,route,origin,pause,mode=='route') end
+        journey.event('PLAN_TIMING',('stage=route_tile zone=%d seconds=%.3f'):format(z,clock()-started))
+        journeyView.plan(z,route,total,origin,job.trip and job.trip[1],map)
+        local info=('PNAV %s | %d crossings | %.1f horizontal yalms'):format(reused and 'cached' or 'A*',#route-1,total)
+        if mode=='route' then
+            local v=journeyView.snapshot()
+            for _,leg in ipairs(v.legs) do
+                if leg.source=='direct' then
+                    return 'Preview incomplete: route or arrival changed; please retry.'
+                end
+            end
+            local _,keep=previewState.history.list()
+            if keep>0 then
+                local id=previewState.history.save(v,pause)
+                if id then journeyView.archive(id) else say('Preview ready, but could not save route history.') end
+            end
+            local saved={route=route,origin=origin,hash=nav.route_hash(mesh,pause),distance=total,live=true,map=map}
+            if job.trip then job.trip[1].cached=saved end
+            previewState.pending={zone=z,origin=origin,dest=job.trip and job.trip.dest or dest,trip=job.trip,cached=saved}
+            return info..' | preview only.'
+        end
+        -- Cache the exact payload fingerprint during stationary planning,
+        -- never hash megabytes on the frame that detects an obstruction.
+        nav.route_hash(mesh,pause)
+        job.entry=a.entry
+        job.route=route
+        job.routeTimeout=math.max(120,math.ceil(total/4+60))
+        journey.event('BUDGET',('route_timeout=%ds distance=%.1f'):format(job.routeTimeout,total))
+        job.start=clock()
+        say(info..' | //pn stop cancels.')
+    end)
+    say('PNAV '..mode..' | '..(file and file:sub(#windower.addon_path+1) or 'zone '..z))
+end
+local readiness=assert(loadfile(windower.addon_path..'modules/zone_readiness.lua'))()
+local function next_leg(trip,m)
+    local edge=trip[1]
+    if not edge then
+        if not trip.dest then return finish('Entered destination zone '..zone()..'.') end
+        begin_mesh(trip.dest.zone,m,trip.dest,'return',nil,true)
+        S.cachedPlan=trip.finalCached
+        return
+    end
+    if edge.from~=zone() then return finish('Wrong departure zone.') end
+    begin_mesh(edge.from,m,edge.a,'exit',nil,true)
+    S.trip=trip
+end
+
+local function travel_tick(now)
+    local s=S
+    sample_journey(now,s,position(),nil,nil)
+    if now>s.untilTime then return finish('Walking exit timed out. Stopped.') end
+    local z=zone()
+    if s.phase=='learn' then
+        if z==s.zone then
+            local m=position()
+            if m then
+                local err=exits.sample(s,m,now)
+                if err then return finish(err) end
+            end
+        end
+        return
+    end
+    if s.phase=='settle' then
+        if z~=s.zone or not position() then s.ready=nil;return end
+        s.ready=s.ready or now+3
+        if now>=s.ready then
+            next_leg(s.trip,position())
+            if S and S.phase=='pnav' then S.readiness=readiness.new(s.untilTime); say('Verifying movement after zoning.') end
+            return
+        end
+        return
+    end
+    if s.waiting then return end
+    local m=position()
+    local dx,dy,progress
+    if m and z==s.zone then dx,dy,progress=exits.steer(s.trip[1],m) end
+    if s.readiness and dx then
+        local action=readiness.step(s.readiness,m,dx,dy,now)
+        if action=='timeout' then return finish('PNAV: movement not confirmed at zone exit.') end
+        if action=='ready' then s.readiness=nil; s.walkUntil=now+exits.walk_time(s.trip[1]); say('Movement confirmed.')
+        else if action=='run' then running=true; windower.ffxi.run(dx,dy) end; return end
+    end
+    if not dx or now>s.walkUntil or (s.progress and now-s.progressAt>1.5) then
+        stopmove()
+        s.waiting=true
+        say('Waiting for zone change. //pn stop cancels.')
+        return
+    end
+    if not s.progress or progress>s.progress+.1 then s.progress=progress;s.progressAt=now end
+    running=true
+    windower.ffxi.run(dx,dy)
+end
+
+local function verify_move(j,m,dx,dy,now)
+    if not j.readiness then return false end
+    local action=readiness.step(j.readiness,m,dx,dy,now)
+    if action=='timeout' then finish('PNAV: movement not confirmed after zoning; entrance may be blocked.'); return true end
+    if action=='ready' then
+        j.readiness=nil; j.best=nil; j.at=now; j.start=now
+        say('Movement confirmed. Resuming navigation.')
+        return false
+    end
+    if action=='run' then running=true; windower.ffxi.run(dx,dy) end
+    return true
+end
+
+-- Stay on the current verified mesh and preserve the trip/goal. An
+-- alternate corridor is planned while stopped, using the normal time slice.
+-- A failed detour never falls back to an unsafe straight-line command.
+local function detour_mesh(j,m,hit,stalled,now)
+    if j.readiness then return false end
+    local plan=follower.detour(j,hit,stalled,m)
+    if not plan and not stalled then plan=follower.rejoin(j,nav,j.mesh,m,hit) end
+    if not plan and not stalled then plan=follower.edge_rejoin(j,nav,j.mesh,m,hit) end
+    if not plan then return false end
+    stopmove()
+    local origin={x=m.x,y=m.y,z=m.z}
+    j.detourOrigin=origin
+    j.stage='planning';j.stageStart=now;j.stageNotice=nil
+    j.route=nil;j.recentRoute=nil;j.lookahead=nil;j.safeRetry=nil;j.best=nil;j.off=nil;j.nearAt=nil;j.at=nil;j.terrainPending=nil;j.lastVerified=nil
+    journeyView.count('detours')
+    journey.event('ROUTE_DETOUR',('zone=%d from=%d to=%d attempt=%d reason=%s'):format(
+        j.zone,plan.from,plan.to,plan.attempt,plan.edge and 'boundary' or plan.rejoin and 'neighbor' or stalled and 'stall' or 'rollback'))
+    say(plan.edge and ('PNAV near mesh boundary. Attempting short verified re-entry (%d/2).'):format(plan.attempt) or plan.rejoin and ('PNAV entered an adjacent polygon. Rejoining route (%d/3).'):format(plan.attempt) or
+        ('PNAV crossing blocked. Alternate route %d (local attempt %d/3).'):format(plan.attempt,plan.window))
+    j.task=coroutine.create(function()
+        local function pause()
+            if clock()>=j.slice then coroutine.yield() end
+        end
+        local function snapshot()
+            local p=position()
+            if p and distance(p.x,p.y,origin.x,origin.y)<=.75 and math.abs(p.z-origin.z)<=.45 then
+                return {x=p.x,y=p.y,z=p.z}
+            end
+        end
+        local function failed(reason)
+            journey.event('ROUTE_DETOUR_FAILED',('zone=%d reason=%s'):format(j.zone,reason))
+            return 'PNAV blocked: '..reason..'. Stopped.'
+        end
+        -- FFXI may publish one last movement sample after run(false).
+        -- Wait for a stable position (bounded to one second) before planning.
+        local function settle()
+            local t=clock()
+            local last=snapshot()
+            if not last then return end
+            local stable=t
+            repeat
+                coroutine.yield()
+                local p=snapshot()
+                if not p then return end
+                if distance(p.x,p.y,last.x,last.y)>.015 or math.abs(p.z-last.z)>.02 then
+                    stable=clock();last=p
+                end
+                if clock()-stable>=.20 then return p end
+            until clock()-t>1
+        end
+        -- Calculate the detour from the previously verified polygon once.
+        -- If stop inertia lands us across the failed edge, prepend its
+        -- genuine reverse portal, rather than starting on the wrong floor
+        -- or sending a straight-line command back across unknown geometry.
+        local route
+        for retry=1,3 do
+            local start=settle()
+            if not start then return failed('position did not settle near crossing') end
+            local at=nav.probe(j.mesh,start,pause)
+            if plan.edge and at.id==nil and at.nearest==nil then
+                at=nav.start(j.mesh,start,pause)
+                if not at.entry or at.entry.gap>.15 or at.delta>.45 then
+                    return failed('boundary re-entry no longer verified')
+                end
+            end
+            if at.id~=plan.from and at.id~=plan.to then return failed('no matching floor at crossing') end
+            if plan.rejoin and at.id~=plan.from then
+                plan.from,plan.to=plan.to,plan.from
+                route=nil
+            end
+            if not route then
+                route=nav.plan(j.mesh,plan.from,plan.target.poly,plan.target,pause,j.avoid)
+                if not route then return failed('no alternate corridor') end
+            end
+            local nextRoute={}
+            for i,p in ipairs(route) do nextRoute[i]=p end
+            if at.id~=plan.from then
+                local back=nav.plan(j.mesh,at.id,plan.from,route[#route],pause,j.avoid)
+                if not back or #back~=2 then return failed('no verified return portal') end
+                nextRoute[#nextRoute+1]=back[2]
+            end
+            local function aligned()
+                local p=snapshot()
+                return p and distance(p.x,p.y,start.x,start.y)<=.25 and
+                    math.abs(p.z-start.z)<=.20 and
+                    (nav.inside(j.mesh,at.id,p) or (plan.edge and at.entry and
+                        distance(p.x,p.y,start.x,start.y)<=.10 and math.abs(p.z-start.z)<=.10))
+            end
+            if aligned() then
+                local total,prev=0,start
+                for k=#nextRoute,1,-1 do
+                    local v=nextRoute[k]
+                    total=total+distance(v.x,v.y,prev.x,prev.y)
+                    prev=v
+                end
+                journey.route(j.zone,nextRoute,total,clock()-now,pause)
+                -- Logging and the optional map can yield. Do not publish
+                -- a route unless the player's start is still verified.
+                local map
+                if aligned() then map=preview_map(j.mesh,nextRoute,start,pause) end
+                if aligned() then
+                    j.routeTimeout=math.max(j.routeTimeout or 120,clock()-j.start+math.ceil(total/4+60))
+                    j.route=nextRoute
+                    if at.entry then
+                        at.entry.recovery=true
+                        at.entry.deadline=clock()+1
+                        j.entry=at.entry
+                    end
+                    journeyView.plan(j.zone,nextRoute,total,start,j.trip and j.trip[1],map)
+                    journey.event('ROUTE_DETOUR_ANCHOR',('zone=%d actual=%d planned_from=%d retry=%d'):format(
+                        j.zone,at.id,plan.from,retry))
+                    journey.event('ROUTE_DETOUR_READY',('zone=%d crossings=%d distance=%.2f'):format(j.zone,#nextRoute-1,total))
+                    say(('PNAV alternate route | %d crossings | %.1f horizontal yalms'):format(#nextRoute-1,total))
+                    return
+                end
+            end
+            journey.event('ROUTE_DETOUR_REANCHOR',('zone=%d retry=%d'):format(j.zone,retry))
+        end
+        return failed('position changed during replanning')
+    end)
+    return true
+end
+
+local function mesh_tick(now)
+    local j=S
+    if zone()~=j.zone then return finish('Zone changed; stopped.') end
+    if j.mountState and j.mountState.pending then
+        local action=previewState.mounts.step(j,windower.ffxi.get_player(),now,say)
+        if action=='wait' then stopmove();return end
+        if action=='blocked' then return finish('PNAV: movement state changed while mounting.') end
+        j.start=now;j.next=nil
+        if j.readiness then readiness.reset(j.readiness) end
+    end
+    if j.dismountState then
+        local action=previewState.mounts.exit(j,windower.ffxi.get_player(),now,say)
+        if action=='wait' then stopmove();return end
+        if action=='blocked' then return finish('PNAV: could not dismount before entering the next area.') end
+        j.dismountState=nil
+    end
+    local m=position()
+    if not m then
+        if j.readiness and now<j.readiness.deadline then stopmove(); readiness.reset(j.readiness); return end
+        return finish('PNAV: normal movement state required.')
+    end
+    if j.world and not origin_matches(m,j.origin) then
+        return finish('Player moved during world planning. Retry from your current position.')
+    end
+    local track=j.tracking
+    if track and ((j.route and #j.route==1) or not j.check or now>=j.check) then
+        j.check=now+.25
+        if now>track.untilTime then return finish('Approach timed out.') end
+        local t=windower.ffxi.get_mob_by_id(track.id)
+        if not t or not t.valid_target or not t.x or not t.y or not t.z or t.name~=track.name or
+           (track.npc and not locations.npc(t)) or (not track.npc and t.is_npc) then
+            return finish('Target no longer visible. Stopped.')
+        end
+        if j.route and #j.route==1 and math.abs(t.z-m.z)<1.4 and distance(t.x,t.y,m.x,m.y)<=1.8 then
+            finish('Reached '..track.name..'.')
+            if track.farm then return farm(track.name) end
+            return
+        end
+        if distance(t.x,t.y,j.dest.x,j.dest.y)>1.25 or math.abs(t.z-j.dest.z)>1 then
+            if track.npc then return finish('NPC moved. Target it again.') end
+            if now>=track.replan then
+                stopmove()
+                track.replan=now+1
+                return begin_mesh(j.zone,m,{x=t.x,y=t.y,z=t.z},'approach',track,true)
+            end
+            stopmove();j.waiting=true
+        else j.waiting=nil end
+    end
+    if j.waiting then return end
+    if j.task then
+        if j.planOrigin and not j.detourOrigin and not origin_matches(m,j.planOrigin) then
+            return finish('Player moved during local planning. Retry from your current position.')
+        end
+        if j.detourOrigin and not origin_matches(m,j.detourOrigin) then
+            return finish('Player moved during local replanning. Retry from your current position.')
+        end
+        local limit=j.world and 300 or (j.stage=='planning' and 90 or 180)
+        local elapsed=now-j.stageStart
+        if elapsed>limit then return finish('PNAV '..j.stage..' timed out.') end
+        if elapsed>=5 and (not j.stageNotice or now-j.stageNotice>=15) then
+            say(('PNAV %s... %.0fs elapsed. //pn stop cancels.'):format(j.stage,elapsed))
+            j.stageNotice=now
+        end
+        -- Stopped planning gets a slightly larger slice than background
+        -- walking work. Keep the callback cooperative and cancellable.
+        j.slice=clock()+(j.world and .006 or .004)
+        local ok,result=coroutine.resume(j.task)
+        if not ok then return finish('PNAV: '..tostring(result)) end
+        if coroutine.status(j.task)~='dead' then return end
+        j.task=nil
+        -- Planning, logging and map capture may yield. Never issue movement
+        -- from the old position sample after a coroutine completes.
+        if zone()~=j.zone then return finish('Zone changed; stopped.') end
+        m=position()
+        if not m then return finish('PNAV: normal movement state required.') end
+        if j.world and not origin_matches(m,j.origin) then
+            return finish('Player moved during world planning. Retry from your current position.')
+        end
+        if j.planOrigin and not origin_matches(m,j.planOrigin) then
+            return finish('Player moved during local planning. Retry from your current position.')
+        end
+        if j.detourOrigin then j.detourOrigin=nil end
+        if j.world then
+            if not j.tripReady then return finish(result) end
+            local trip=j.tripReady
+            say('Region-connected walking route: '..j.routeName)
+            if j.preview then
+                begin_mesh(j.zone,m,trip[1].a,'route',nil,true)
+                S.trip=trip
+            else
+                next_leg(trip,m)
+            end
+            if S and S.phase=='pnav' then return mesh_tick(now) end
+            return
+        end
+        if not j.route then return finish(result) end
+        j.planOrigin=nil
+        -- Readiness is a movement check, not a planning timeout. A large
+        -- valid destination mesh can take longer than the initial settle.
+        if j.readiness then readiness.reset(j.readiness,clock()+60) end
+    end
+    if not j.mountState and not j.entry then
+        stopmove()
+        local action=previewState.mounts.step(j,windower.ffxi.get_player(),now,say)
+        if action=='wait' then return end
+        if action=='blocked' then return finish('PNAV: normal movement state required.') end
+    end
+    if j.next and now<j.next then return end
+    j.next=now+(previewState.mounts.riding(windower.ffxi.get_player()) and .035 or .055)
+    if now-j.start>(j.routeTimeout or 120) then return finish('PNAV: route timed out.') end
+    local mesh=j.mesh
+    local e=j.entry
+    if e then
+        if nav.inside(mesh,e.poly,m) then
+            j.entry=nil
+            if e.recovery then stopmove();j.best=nil;journey.event('ROUTE_EDGE_REENTERED','zone='..j.zone..' poly='..e.poly);return end
+            -- Rejoin the actual surface on foot before asking to mount.
+            if not j.mountState then stopmove();return end
+        else
+            local d=distance(m.x,m.y,e.x,e.y)
+            if (e.deadline and now>e.deadline) or (not e.deadline and not j.readiness and now-j.start>1) or math.abs(m.z-e.origin.z)>.45 or d<.01 or
+                distance(m.x,m.y,e.origin.x,e.origin.y)>(e.started and 1.1 or .12) then
+                return finish('PNAV: could not enter mesh. Stopped.')
+            end
+            e.started=true
+            if verify_move(j,m,e.x-m.x,e.y-m.y,now) then return end
+            running=true
+            windower.ffxi.run(e.x-m.x,e.y-m.y)
+            return
+        end
+    end
+    local route=j.route
+    local n,onCurrent,catchup=follower.advance(j,nav,mesh,m)
+    if catchup then
+        journeyView.count('catchups')
+        journey.event('ROUTE_CATCHUP',('zone=%d expected_poly=%d actual_poly=%d crossings=%d height_delta=%.3f'):format(
+            j.zone,catchup.expected,catchup.actual,catchup.crossings,catchup.delta))
+    end
+    local v=route[n]
+    local d=distance(m.x,m.y,v.x,v.y)
+    if not onCurrent then
+        local recovered=follower.recover(j,nav,mesh,m)
+        if recovered then
+            journeyView.count('recoveries')
+            stopmove()
+            journey.event('ROUTE_RECOVER',('zone=%d expected_poly=%d actual_poly=%d restored=%d retry=%d height_delta=%.3f'):format(
+                j.zone,recovered.expected,recovered.actual,recovered.restored,recovered.count,recovered.delta))
+            return
+        end
+    end
+    v,d=follower.target(j,nav,mesh,m)
+    sample_journey(now,j,m,v,d)
+    if onCurrent and j.terrainPending then
+        local pending=j.terrainPending
+        j.terrainPending=nil
+        stopmove()
+        if n>1 and route[n].poly==pending.from and route[n-1].poly==pending.to then
+            local hit=nav.probe(mesh,m,function()end)
+            if hit.id==pending.from and detour_mesh(j,m,hit,true,now) then return end
+            return finish('PNAV stopped: terrain crossing could not be safely replanned.')
+        end
+        -- A settled sample on the actual next polygon may confirm that
+        -- the crossing already completed; the normal follower still checks it.
+    end
+    if n==1 and onCurrent and track and d<=1.65 and math.abs(m.z-v.z)<1.25 then
+        stopmove();j.check=nil
+        if not j.nearAt then j.nearAt=now end
+        if now-j.nearAt>1.5 then return finish('At mesh edge. Target still out of reach.') end
+        return
+    end
+    if n==1 and onCurrent and j.trip and d<=.7 and math.abs(m.z-v.z)<1.25 then
+        if distance(m.x,m.y,j.dest.x,j.dest.y)>1 or not exits.steer(j.trip[1],m) then
+            return finish(j.trip[1].auto and 'Cannot reach the catalog exit safely on this mesh.' or 'Cannot reach the recorded exit safely.')
+        end
+        stopmove()
+        local action=previewState.mounts.exit(j,windower.ffxi.get_player(),now,say)
+        if action=='wait' then return end
+        if action=='blocked' then return finish('PNAV: could not dismount before entering the next area.') end
+        journeyView.cross(now)
+        S={phase='cross',name='Walking exit',zone=j.zone,trip=j.trip,untilTime=now+50,walkUntil=now+exits.walk_time(j.trip[1]),readiness=j.readiness}
+        say('Walking to zone '..j.trip[1].to..'. //pn stop cancels.')
+        return travel_tick(now)
+    end
+    if n==1 and j.requested then
+        local target=j.requested
+        local remaining=distance(m.x,m.y,target.x,target.y)
+        if nav.inside(mesh,v.poly,m) and (remaining<=.7 or d<=.60) and math.abs(m.z-target.z)<1.25 then
+            return finish(('PNAV reached edge | %.2f yalms from requested goal.'):format(remaining))
+        end
+    elseif n==1 and onCurrent and d<=.7 and math.abs(m.z-v.z)<1.25 then
+        return finish(('PNAV arrived | %.2f yalms | %.1fs'):format(d,now-j.start))
+    end
+    if not onCurrent then
+        if not j.off then j.off=now end
+        stopmove()
+        if now-j.off>.25 then
+            stopmove()
+            local hit=nav.probe(mesh,m,function() end)
+            if journey.enabled() then
+                journey.event('ROUTE_EXIT',('zone=%d xyz=%.4f,%.4f,%.4f expected_poly=%d target=%.4f,%.4f,%.4f next_poly=%s remaining=%d actual_poly=%s nearest_poly=%s mesh_z=%s height_delta=%s off_seconds=%.3f'):format(
+                    j.zone,m.x,m.y,m.z,v.poly,v.x,v.y,v.z,tostring(n>1 and route[n-1].poly or nil),n,
+                    tostring(hit.id),tostring(hit.nearest),tostring(hit.z),tostring(hit.delta),now-j.off))
+            end
+            if not j.terrainPending then
+                local from,to=follower.terrain_miss(j,nav,mesh,m,hit,now)
+                if from then
+                    local learned,saved=nav.remember_terrain(mesh,from,to,function()end)
+                    j.terrainPending={from=from,to=to,untilTime=now+.75}
+                    journey.event('TERRAIN_AVOID',('zone=%d from=%d to=%d learned=%s saved=%s'):format(
+                        j.zone,from,to,tostring(learned),tostring(saved)))
+                end
+            end
+            if j.terrainPending then
+                if now<j.terrainPending.untilTime then return end
+                return finish('PNAV stopped: terrain height mismatch. Crossing avoided on future routes; move onto verified ground before retrying.')
+            end
+            if detour_mesh(j,m,hit,false,now) then return end
+            return finish('PNAV stopped: left route or wrong floor.')
+        end
+        -- Tolerate a brief inconsistent server sample, but do not issue a
+        -- fresh steering command until the corridor is verified again.
+        return
+    else j.off=nil end
+    if verify_move(j,m,v.x-m.x,v.y-m.y,now) then return end
+    if not j.best or d<j.best-.12 then j.best=d;j.at=now end
+    if d<.001 or now-j.at>2 then
+        stopmove()
+        local hit=nav.probe(mesh,m,function()end)
+        journey.event('ROUTE_STALL',('zone=%d expected=%d actual=%s delta=%s remaining=%d detours=%d'):format(j.zone,route[n].poly,tostring(hit.id),tostring(hit.delta),n,j.detours or 0))
+        if onCurrent and follower.retry_crossing(j,nav,mesh,m,hit) then
+            journey.event('ROUTE_SHORT_RETRY',('zone=%d from=%d to=%d'):format(j.zone,route[n].poly,route[n-1].poly))
+            return
+        end
+        if detour_mesh(j,m,hit,true,now) then return end
+        return finish('PNAV blocked. Stopped at polygon '..v.poly..'.')
+    end
+    j.lastVerified={x=m.x,y=m.y,z=m.z,poly=route[n].poly,at=now}
+    running=true
+    windower.ffxi.run(v.x-m.x,v.y-m.y)
+end
+
+-- Outside the Tomb, follow observed positions in reverse. Never guess a
+-- shortcut from the mark's bearing: even adjacent positions can straddle a wall.
+local trailClock=0
+local function record_step(m)
+    if not m or not mark or mark.gap or zone()~=mark.zone then return end
+    local points=mark.points
+    local n=#points
+    local prev=points[n]
+    local diff=distance(prev.x,prev.y,m.x,m.y)
+    local dz=math.abs(prev.z-m.z)
+    if diff>3 or dz>1.25 or n>=600 then
+        mark.gap=true
+        if not mark.pnav then say('Trail interrupted or full. Set a new mark before returning.') end
+        return
+    end
+    if diff<.45 and dz<.3 then return end
+    -- Remove only immediately retraced steps, never jump across the route.
+    local back=points[n-1]
+    if back and distance(m.x,m.y,back.x,back.y)<.32 and math.abs(m.z-back.z)<.4 then
+        points[n]=nil
+    else
+        points[n+1]={x=m.x,y=m.y,z=m.z}
+    end
+end
+local function return_tick(now)
+    if not mark or zone()~=mark.zone then return finish('Zone changed; movement stopped.') end
+    local m=position()
+    if not m then return finish('Stopped: movement state or position unavailable.') end
+    local d=distance(m.x,m.y,mark.x,mark.y)
+    local dz=math.abs(m.z-mark.z)
+    if now-S.start>=120 then return finish('Return timed out.') end
+    if mark.zone==190 then
+        if d<=1.6 and dz<1.5 then return finish(string.format('Reached mark (%.2f horizontal, %.2f vertical, %.1fs).',d,dz,now-S.start)) end
+        return geo_tick(m,mark,now)
+    end
+    local points=mark.points
+    local n=#points
+    local goal=points[n]
+    local delta=distance(m.x,m.y,goal.x,goal.y)
+    while n>1 and delta<=.54 and math.abs(m.z-goal.z)<.75 do
+        points[n]=nil
+        n=n-1
+        goal=points[n]
+        delta=distance(m.x,m.y,goal.x,goal.y)
+        S.best=nil
+    end
+    if n==1 and d<=.65 and dz<.75 then
+        return finish(string.format('Reached mark (%.2f horizontal, %.2f vertical, %.1fs).',d,dz,now-S.start))
+    end
+    if delta>3.5 or math.abs(m.z-goal.z)>1.5 or delta<.01 then
+        return finish('Off recorded trail. Stopped before an unverified step.')
+    end
+    if not S.best or delta<S.best-.12 then S.best=delta; S.progressAt=now end
+    if now-S.progressAt>=2 then return finish('No progress for 2s; stopped. Check for a blocked or one-way step.') end
+    running=true
+    windower.ffxi.run(goal.x-m.x,goal.y-m.y)
+end
+local function go_zone(z,m,goal,dest,preview)
+    if z==goal then return say('Already in zone '..z..'.') end
+    if not has_mesh(z) then return say('Missing PNAV for current zone '..z..'.') end
+    if not has_mesh(goal) then return say('Missing PNAV for destination zone '..goal..'.') end
+    previewState.pending=nil
+    local origin={x=m.x,y=m.y,z=m.z}
+    local job={world=true,preview=preview,origin=origin,zone=z,phase='pnav',
+        name='World route',stage='checking world route',start=clock()}
+    job.stageStart=job.start
+    S=job
+    journeyView.begin(z,origin,dest or {zone=goal},preview)
+    local logError=journey.start(z,origin,dest or {zone=goal},preview and 'route' or 'travel')
+    if logError then say(logError) end
+    journey.event('PRELOAD_MODE',cache.mode())
+    say(('Checking region-connected route %d -> %d. //pn stop cancels.'):format(z,goal))
+    job.task=coroutine.create(function()
+        local function pause()
+            if clock()>=job.slice then coroutine.yield() end
+        end
+        local function load(z2,p)
+            local file=cache.file(z2)
+            if not file then return nil end
+            if z2==z then return cache.get(z2,file,p) end
+            -- Future-zone inspection must not evict the player's current
+            -- full mesh cache. The planner keeps only compact region sets.
+            local stage,started='opening',clock()
+            local function report(nextStage)
+                journey.event('MESH_LOAD_TIMING',('zone=%d stage=%s seconds=%.3f'):format(z2,stage,clock()-started))
+                stage,started=nextStage,clock()
+                p()
+            end
+            local mesh=nav.load(file,p,nil,report)
+            report('complete')
+            return mesh
+        end
+        local function notice(kind,msg)
+            journey.event(kind,msg)
+            -- Fingerprints and per-pair index details stay in the journey
+            -- trace; show actionable planning progress without chat spam.
+            if kind~='WORLD_INDEX' and kind~='WORLD_GATE' then say(msg) end
+        end
+        local planner=worldPlanner(exits,nav,has_mesh,load,notice,pause,function(id) return cache.file(id) end,previewState.mounts.expected)
+        local started=clock()
+        local trip,detail=planner.plan(z,goal,origin,dest)
+        journey.event('PLAN_TIMING',('stage=world_planner seconds=%.3f'):format(clock()-started))
+        if not trip then return detail end
+        -- A requested preview must finish all legs before offering Begin.
+        -- Only fill gaps in the Manager's static cache; hold one extra mesh
+        -- at a time and use the same floor/component checks as live travel.
+        if preview then
+            job.stage='preparing journey preview';job.stageStart=clock()
+            for i=2,#trip do
+                local e=trip[i]
+                if not e.cached then e.cached=previewState.future(e.from,trip[i-1].arrival,e.a,pause,load) end
+                if not e.cached then return 'Preview incomplete: no verified path through zone '..e.from..'.' end
+                pause()
+            end
+            if dest and not trip.finalCached then
+                trip.finalCached=previewState.future(goal,trip[#trip].arrival,dest,pause,load)
+                if not trip.finalCached then return 'Preview incomplete: destination path unavailable.' end
+            end
+        end
+        started=clock()
+        -- Every Manager-certified intermediate route is immediately available
+        -- for analytics and map rendering, without loading another mesh.
+        for _,e in ipairs(trip) do
+            if e.cached then
+                e.cached.map=preview_map(nil,e.cached.route,e.cached.origin,pause,preview)
+            end
+            pause()
+        end
+        if trip.finalCached then
+            trip.finalCached.map=preview_map(nil,trip.finalCached.route,trip.finalCached.origin,pause,preview)
+        end
+        journey.event('PLAN_TIMING',('stage=preview_capture seconds=%.3f'):format(clock()-started))
+        journeyView.itinerary(trip)
+        job.tripReady,job.routeName=trip,detail
+    end)
+end
+-- Transportation is an optional coordinator layered on the established
+-- walking follower. Existing mark and walking commands stay unchanged.
+do
+    local factory=assert(loadfile(windower.addon_path..'modules/transport_service.lua'))()
+    local zones={}
+    for id,r in pairs(res.zones or {}) do
+        if type(id)=='number' and type(r)=='table' and type(r.en)=='string' and id>0 then
+            zones[#zones+1]={id=id,name=r.en}
+        end
+    end
+    table.sort(zones,function(a,b)return a.name:lower()<b.name:lower() or a.name:lower()==b.name:lower() and a.id<b.id end)
+    previewState.transport=factory({
+        root=windower.addon_path,clock=clock,zone=zone,position=position,nav=nav,logging=journey.enabled,
+        ensure=ensure_diagnostics,say=say,file=cache.file,
+        raw=function() return windower.ffxi.get_mob_by_target('me') end,
+        identity=function()
+            local p,i=windower.ffxi.get_player(),windower.ffxi.get_info()
+            if not p or not i or i.logged_in==false or not p.name or not p.name:match('^%a+$') then return end
+            local server=i.server or i.world or p.id
+            if server==nil then return end
+            return tostring(server):gsub('[^%w_%-]','_')..'-'..p.name:lower()
+        end,
+        gil=function()
+            if windower.ffxi.get_items then
+                local ok,items=pcall(windower.ffxi.get_items)
+                if ok and items then return tonumber(items.gil) end
+            end
+        end,
+        discount=function()
+            if windower.ffxi.get_key_items then
+                local ok,items=pcall(windower.ffxi.get_key_items)
+                if ok then for _,id in pairs(items or {}) do if id==2884 then return true end end end
+            end
+            return false
+        end,
+        speed=function(z) return previewState.mounts.expected(z) and 8.1 or 4.5 end,
+        npc=function(i) return windower.ffxi.get_mob_by_index and windower.ffxi.get_mob_by_index(i) end,
+        find_npc=function(p,matches)
+            local found
+            for _,n in pairs(windower.ffxi.get_mob_array and windower.ffxi.get_mob_array() or {}) do
+                if locations.npc(n) and matches(p,n) then if found then return end;found=n end
+            end
+            return found
+        end,
+        native_state=function()
+            local i,p=windower.ffxi.get_info(),windower.ffxi.get_player()
+            return {safe=i and i.logged_in==true and i.chat_open==false and i.menu_open==false and
+                    windower.has_focus and windower.has_focus()==true,
+                normal=p and p.status==0 and not previewState.mounts.riding(p),
+                mounted=previewState.mounts.riding(p),target=windower.ffxi.get_mob_by_target('t')}
+        end,
+        native_menu_state=function()
+            local i,p=windower.ffxi.get_info(),windower.ffxi.get_player()
+            return {safe=i and i.logged_in==true and i.chat_open==false and windower.has_focus and windower.has_focus()==true,
+                event=p and p.status==4, target=windower.ffxi.get_mob_by_target('t')}
+        end,
+        native_key=function(key)
+            if key~='up' and key~='down' and key~='enter' then return false end
+            windower.send_command('setkey '..key..' down; wait 0.1; setkey '..key..' up')
+            return true
+        end,
+        native_target=function(name)
+            -- Registry names are fixed, not arbitrary command input.
+            if name~='Survival Guide' and name~='Home Point' and not name:match('^Home Point #([1-9])$') then return false end
+            windower.send_command('input /target "'..name..'"');return true
+        end,
+        native_dismount=function() windower.send_command('input /dismount');return true end,
+        native_enter=function()
+            windower.send_command('setkey enter down; wait 0.1; setkey enter up');return true
+        end,
+        mark=destinations.get,marks=destinations.list,zones=function()return zones end,
+        idle=function() return S==nil end,
+        set_task=function(phase,name) S={phase=phase,name=name,zone=zone()} end,
+        clear_task=function()
+            if S and (S.phase=='transport_plan' or S.phase=='transport_wait') then stopmove();S=nil end
+        end,
+        load=function(z,pause)
+            local file=cache.file(z);if not file then return end
+            if z==zone() then return cache.get(z,file,pause) end
+            return nav.load(file,pause)
+        end,
+        stop_walk=function() if S then finish(nil) end end,
+        walk=function(target)
+            local m,z=position(),zone()
+            if S or not m or not z or not has_mesh(z) or not has_mesh(target.zone) then return false end
+            local dest={zone=target.zone,x=target.x,y=target.y,z=target.z,name=target.name or (target.location and target.location.name)}
+            if z==dest.zone then begin_mesh(z,m,dest,'goto') else go_zone(z,m,dest.zone,dest,false) end
+            return S~=nil
+        end,
+    })
+    windower.register_event('incoming chunk',function(id,data,modified,injected,blocked)
+        if injected or blocked then return end
+        if id==0x034 then
+            local ok,result=pcall(previewState.transport.incoming,data)
+            if not ok then journey.event('TRANSPORT_MENU_ERROR',tostring(result));previewState.transport.stop()
+            end
+        elseif id==0x05C then pcall(previewState.transport.reply,id,data)
+        elseif id==0x032 or id==0x052 then pcall(previewState.transport.interrupt) end
+    end)
+    windower.register_event('incoming text',function(original)
+        pcall(previewState.transport.text,original)
+    end)
+    windower.register_event('outgoing chunk',function(id,data,modified,injected,blocked)
+        if not injected and not blocked and (id==0x01A or id==0x05B or id==0x05C) then
+            pcall(previewState.transport.outgoing,id,data,injected)
+        end
+    end)
+end
+local function waypoint(cmd,option)
+    local m,z=position(),zone()
+    if cmd=='status' then
+        if not mark then return end
+        if z~=mark.zone then return say('Mark | '..describe(mark)) end
+        local remaining=m and string.format(' | %.2f yalms away',distance(m.x,m.y,mark.x,mark.y)) or ''
+        if mark.pnav then remaining=remaining..' | PNAV' elseif z~=190 then remaining=remaining..(mark.gap and ' | trail interrupted' or ' | trail points: '..#mark.points) end
+        return say((S and S.phase=='return' and 'Returning | ' or 'Mark | ')..describe(mark)..remaining)
+    end
+    if not m or not z or z==0 then return say('Wait for normal movement and a valid position.') end
+    if S then return say('Use //pn stop before changing the mark or restarting.') end
+    if cmd=='mark' then
+        mark={x=m.x,y=m.y,z=m.z,zone=z,mapid=locations.map(m),pnav=has_mesh(z),points={{x=m.x,y=m.y,z=m.z}}}
+        return say('Marked '..describe(mark)..(mark.pnav and ' | PNAV' or ''))
+    elseif cmd=='return' or cmd=='route' or cmd=='retrace' then
+        if cmd=='retrace' and z==190 then return say('Tomb uses the grid or PNAV. Use //pn return.') end
+        if not mark then return say('Use //pn mark in this zone first.') end
+        if z~=mark.zone then
+            if cmd=='retrace' then return say('Trail ended at the zone line.') end
+            if not has_mesh(mark.zone) then return say('Missing PNAV for marked zone. No travel started.') end
+            if option~='aa' or cmd~='return' then
+                if option and option~='travel' then return say('Use //pn return, //pn route or //pn return aa.') end
+                return go_zone(z,m,mark.zone,mark,cmd=='route')
+            end
+            S={phase='travel',zone=mark.zone,name='Return to mark',returnMark=true,deadline=os.time()+900}
+            say('Using AutoAttack for zone travel. PlayerNav will resume on arrival. //pn stop cancels.')
+            return aa('nav #z'..mark.zone)
+        end
+        if cmd=='route' and not has_mesh(z) then return say('Missing data/'..z..'.pnav.') end
+        if cmd~='retrace' and (mark.pnav or has_mesh(z)) then
+            mark.pnav=true
+            return begin_mesh(z,m,mark,cmd)
+        end
+        if z~=190 then
+            local limit=cmd=='retrace' and 120 or 30
+            if distance(m.x,m.y,mark.x,mark.y)>limit then return say('Start within '..limit..' yalms of the mark.') end
+            record_step(m)
+            if mark.gap then return say('No continuous trail. Set a new mark and walk the route again.') end
+        end
+        S={phase='return',zone=z,name='Waypoint',start=clock()}
+        return say((z==190 and 'Tomb grid' or 'Recorded trail')..' return. //pn stop cancels.')
+    end
+end
+
+local gui
+-- The chat commands and GUI use the same storage and movement checks.
+local function edit_destination(op,name,new)
+    local ok,why
+    if S then why='Use //pn stop first.'
+    elseif op=='delete' then ok,why=destinations.remove(name)
+    elseif op=='rename' then ok,why=destinations.rename(name,new)
+    elseif op=='create' then
+        local m,z=position(),zone()
+        if m and new and new.zone==z then m=new end
+        if not m or not z or z==0 then why='Wait for normal movement and a valid position.'
+        else ok,why=destinations.save(name,{zone=z,x=m.x,y=m.y,z=m.z,mapid=new and new.mapid or (not new and locations.map(m) or nil)}) end
+    else why='Unknown mark operation.' end
+    say(ok and ('Named destination '..(op=='create' and 'saved' or op=='rename' and 'renamed' or 'deleted')..'.') or why)
+    return ok,why
+end
+local function command(cmd,name,y,alt,extra,...)
+    cmd=(cmd or 'help'):lower()
+    if cmd=='gui' then
+        if not gui then return say('PlayerNav GUI is unavailable. Chat commands still work.') end
+        if not name or name=='toggle' then gui.toggle()
+        elseif name=='show' then gui.open()
+        elseif name=='hide' then gui.hide()
+        elseif name=='size' or name=='scale' then return say(gui.size(y))
+        elseif name=='reset' then return say(gui.reset())
+        elseif name=='compact' then return say(gui.compact(y))
+        elseif name=='search' then return gui.search()
+        else say('Use //pn gui [show|hide|toggle|size 10-32|size reset|compact on/off|search|reset].') end
+        return
+    end
+    if cmd=='editname' then
+        if not gui then return say('No active name dialog.') end
+        if not gui.submitName(table.concat({name,y,alt,extra,...},' ')) then
+            say('No active name dialog. Open New mark or Rename first.')
+        end
+        return
+    end
+    -- Turning sharing off must work even while navigating.
+    if cmd=='friends' then
+        local f=previewState.friends
+        local action=(name or 'list'):lower()
+        local ok,why
+        if action=='list' then
+            local list=f.list()
+            say(('Friends: %d | Location sharing: %s'):format(#list,f.enabled() and 'On' or 'Off'))
+            for _,n in ipairs(list) do say(n) end
+            return
+        elseif action=='share' then
+            ok,why=f.share(y and y:lower())
+            return say(ok and ('Friend location sharing: '..y:lower()) or why)
+        elseif action=='cancel' then f.cancel();return say('Friend request cancelled.')
+        elseif action=='add' then ok,why=f.add(y)
+        elseif action=='remove' then ok,why=f.remove(y)
+        else return say('Use //pn friends [list|add NAME|remove NAME|share on/off|cancel].') end
+        return say(ok and 'Friend list updated.' or why)
+    end
+    if cmd=='transport' then
+        local action=(name or 'status'):lower()
+        if action=='cancel' and S then return finish('Stopped.') end
+        if S and action~='status' and action~='search' and action~='filter' and action~='probe' then return say('Stop navigation first.') end
+        if action=='preview' or action=='preview-walk' or action=='goto' then
+            previewState.pending=nil;journeyView.cancel_preview()
+        end
+        return previewState.transport.command(action,table.concat({y,alt,extra,...},' '))
+    end
+    if not S and previewState.transport.busy() and cmd~='stop' and cmd~='status' and cmd~='pos' then return say('Transportation journey active. Use //pn stop first.') end
+    if not S and (cmd=='route' or cmd=='travel' or cmd=='visit' or cmd=='goto' or cmd=='return') then previewState.transport.clearIdle() end
+    if cmd=='log' then return say(journey.command(name)) end
+    if cmd=='preload' then
+        local previous=cache.mode()
+        local message=cache.preference(name)
+        if previous~=cache.mode() then journey.event('PRELOAD_MODE',cache.mode()) end
+        return say(message)
+    end
+    if S and (S.phase=='pnav' or S.trip or S.phase=='learn' or S.returnMark) and cmd~='status' and cmd~='stop' and cmd~='pos' then
+        return say('PNAV active. Use //pn stop first.')
+    end
+    if cmd=='mount' then
+        local args={y,alt,extra,...};local parts={}
+        for _,v in ipairs(args) do parts[#parts+1]=tostring(v) end
+        return say(previewState.mounts.command(name,table.concat(parts,' ')))
+    end
+    if cmd=='begin' then
+        if S then return say('Stop the current task first.') end
+        local pending=previewState.pending
+        if not pending then return say('No ready preview. Use Preview route first.') end
+        local m,z=position(),zone()
+        if not m or z~=pending.zone then return say('Preview origin changed. Preview again from this zone.') end
+        if not origin_matches(m,pending.origin) then
+            return say('You moved since preview. Preview again from your current position.')
+        end
+        if not journeyView.resume() then return say('Open a new preview before beginning.') end
+        previewState.pending=nil
+        if pending.trip then
+            local destination=pending.trip.dest or {zone=pending.trip[#pending.trip].to}
+            local err=journey.start(z,m,destination,'travel')
+            if err then say(err) end
+            return next_leg(pending.trip,m)
+        end
+        begin_mesh(z,m,pending.dest,'return',nil,true);S.cachedPlan=pending.cached
+        return
+    elseif cmd=='cancel' then
+        previewState.pending=nil;journeyView.cancel_preview();journeyView.review(nil)
+        return say('Preview cancelled.')
+    elseif cmd=='history' then
+        local h=previewState.history
+        if name=='clear' then
+            if y~='confirm' then return say('Use //pn history clear confirm to delete all saved previews.') end
+            if h.clear() then journeyView.review(nil);journeyView.archive(nil);previewState.cacheReset=true;return say('Saved routes cleared.') end
+            return say('Could not clear route cache.')
+        elseif name=='keep' then
+            if h.retain(y) then return say('Route history retention: '..y) end
+            return say('Use //pn history keep 0-100.')
+        elseif name=='open' then
+            local v=h.load(y)
+            if not v then return say('Saved preview not available.') end
+            previewState.pending=nil;journeyView.cancel_preview();journeyView.review(v)
+            return say('Saved preview — review only. Preview again to travel.')
+        elseif name=='close' then journeyView.review(nil);return
+        else
+            local entries,keep=h.list()
+            say(('Saved previews: %d / %d'):format(#entries,keep))
+            for i,e in ipairs(entries) do say(e.id..' | '..e.name) end
+            return
+        end
+    end
+    local namedQuery=table.concat({name,y,alt,extra,...},' ')
+    if cmd=='export' then
+        local dest=destinations.get(namedQuery)
+        if not dest then return say('Unknown mark. Use //pn export <mark name>.') end
+        local code,why=previewState.markCode.encode(dest)
+        if not code then return say(why) end
+        -- Never put a share token into the journey log.
+        windower.add_to_chat(207,'[PN] Location code: '..code)
+        if windower.copy_to_clipboard then
+            local ok=pcall(windower.copy_to_clipboard,code)
+            if ok then windower.add_to_chat(207,'[PN] Copied to clipboard.') end
+        end
+        return
+    elseif cmd=='import' then
+        if S then return say('Stop navigation before importing.') end
+        local p,why=previewState.markCode.decode(name)
+        if not p then return say(why) end
+        if not previewState.validZone(p.zone) then return say('Unknown zone in location code.') end
+        local label=table.concat({y,alt,extra,...},' ')
+        local ok
+        if label=='' then
+            local area=res.zones[p.zone]
+            label=(area.en or 'Zone '..p.zone):gsub('[^%w _%-]',''):sub(1,60)..' mark'
+            ok,why=previewState.saveUnique(label,p)
+        else
+            ok,why=destinations.save(label,p)
+            if ok then why=label end
+        end
+        return say(ok and ('Imported mark: '..why) or why)
+    elseif cmd=='friend' then
+        if S then return say('Stop navigation before requesting a location.') end
+        local ok,why=previewState.friends.request(name)
+        return say(ok and ('Requesting a one-time location from '..name..'...') or why)
+    end
+    if cmd=='marks' then
+        local saved=destinations.list()
+        if #saved==0 then return say('No named destinations. Use //pn mark <name>.') end
+        for _,v in ipairs(saved) do say(v.name..' | '..describe(v)) end
+        return
+    end
+    if cmd=='unmark' or cmd=='rename' or (cmd=='mark' and name) then
+        if cmd=='unmark' then return edit_destination('delete',namedQuery) end
+        if cmd=='rename' then
+            local old,new=namedQuery:match('^(.-)%s+=>%s+(.+)$')
+            if not old then old,new=name,y; if alt or extra then return say('Use //pn rename Old Name => New Name.') end end
+            return edit_destination('rename',old,new)
+        end
+        return edit_destination('create',namedQuery)
+    end
+    if cmd=='visit' or (cmd=='return' and name and namedQuery:lower()~='aa' and namedQuery:lower()~='travel') or (cmd=='route' and name and destinations.get(namedQuery)) then
+        if S then return say('Use //pn stop first.') end
+        local dest=destinations.get(namedQuery)
+        if not dest then return say('Unknown destination. Use //pn marks.') end
+        local m,z=position(),zone()
+        if not m or not z or z==0 then return say('Wait for normal movement.') end
+        if not has_mesh(z) or not has_mesh(dest.zone) then return say('Named destinations require PNAV for both zones.') end
+        say('Destination: '..dest.name..' | '..describe(dest))
+        if z~=dest.zone then return go_zone(z,m,dest.zone,dest,cmd=='route') end
+        return begin_mesh(z,m,dest,cmd=='route' and 'route' or 'goto')
+    end
+    if cmd=='travel' or (cmd=='route' and name) then
+        if S then return say('Use //pn stop first.') end
+        local m,z=position(),zone()
+        if not m or not z or z==0 then return say('Wait for normal movement.') end
+        local query=table.concat({name,y,alt,extra,...},' '):lower()
+        local goal=tonumber(query)
+        if not goal then
+            for id,r in pairs(res.zones or {}) do
+                if type(r)=='table' and r.en and r.en:lower()==query then
+                    if goal then return say('Multiple zones match. Use the numeric zone ID.') end
+                    goal=id
                 end
             end
         end
+        if not goal or goal<=0 or not res.zones[goal] then return say('Use //pn travel <zone ID or exact name>.') end
+        return go_zone(z,m,goal,nil,cmd=='route')
     end
-    if not quiet or blocked or type(mode)~='number' then return end
-    -- Restrict to battle-like channels; explicitly exclude public chat channels.
-    local observed_modes = {[101]=true,[110]=true,[212]=true}
-    local function battle_mode(m)
-        return type(m)=='number' and ((m>=20 and m<=79 and m~=26 and m~=27) or observed_modes[m])
+    if cmd=='learn' then
+        if S then return say('Use //pn stop first.') end
+        local m,z=position(),zone()
+        if not m or not z or z==0 then return say('Wait for normal movement.') end
+        S=exits.new(z,m,clock())
+        return say('Learning one walking exit. Walk straight across now, no warps. //pn stop cancels.')
     end
-    -- Check both channels because BattleMod may recolor incoming text.
-    -- Never suppress ordinary player chat, even if another addon recolors it.
-    -- Unity chat uses mode 33; do not record its text.
-    if mode==33 then
-        hidden=hidden+1; if diagnostic then diagnostic.filtered=diagnostic.filtered+1 end; return true
+    if cmd=='npc' or cmd=='snapshot' then
+        if S then return say('Use //pn stop first.') end
+        local m,z=position(),zone()
+        if not m or not z or z==0 then return say('Wait for a valid position.') end
+        if cmd=='snapshot' then return say(locations.snapshot(z,m,mark)) end
+        if not has_mesh(z) then return say('Missing PNAV for NPC approach.') end
+        local t,why=locations.find(table.concat({name,y,alt,extra,...},' '))
+        if not t then return say(why) end
+        return begin_mesh(z,m,{x=t.x,y=t.y,z=t.z},'npc',{npc=true,id=t.id,name=t.name,untilTime=clock()+120})
     end
-    local function npc_unity(t)
-        t=(t or ''):gsub('[\30\31].',''):lower()
-        return t:find('{apururu}',1,true) and t:find('a group of monsters has appeared',1,true) and t:find('in advance of',1,true)
+    if cmd=='mesh' or cmd=='maps' or cmd=='goto' then
+        if S then return say('Use //pn stop first.') end
+        local m,z=position(),zone()
+        if not m or not z or z==0 then return say('Wait for normal movement and a valid zone.') end
+        if cmd=='mesh' or cmd=='maps' then return begin_mesh(z,m,nil,cmd) end
+        local x,b,c=tonumber(name),tonumber(y),tonumber(alt)
+        if extra or not x or not b or not c or not (math.abs(x)<100000 and math.abs(b)<100000 and math.abs(c)<100000) then
+            return say('Use //pn goto X Y Z (FFXI coordinates).')
+        end
+        return begin_mesh(z,m,{x=x,y=b,z=c},cmd)
     end
-    if npc_unity(original) or npc_unity(modified) then
-        hidden=hidden+1; if diagnostic then diagnostic.filtered=diagnostic.filtered+1 end; return true
+    if cmd=='mark' or cmd=='return' or cmd=='route' or cmd=='retrace' then return waypoint(cmd,name) end
+    if S and S.phase=='return' and cmd~='status' and cmd~='stop' and cmd~='pos' then
+        return say('Return active. Use //pn stop first.')
     end
-    if mode<=8 or mode==26 or mode==27 or mode==34 or mode==35 then return end
-    local player=windower.ffxi.get_player()
-    if not player or not player.name then return end
-    local function clean(t)
-        return (t or ''):gsub('[\30\31].',''):lower()
-    end
-    local a=clean(original); local b=clean(modified or original)
-    if a:find(player.name:lower(),1,true) or b:find(player.name:lower(),1,true) then return end
-    if a:find('[pn]',1,true) or b:find('[pn]',1,true) or a:find('[aa]',1,true) or b:find('[aa]',1,true) then return end
-    if a:match('^you%f[%W]') or b:match('^you%f[%W]') then return end
-    local function interrupted(t)
-        return t:match("^%s*[%a][%w%- ]*'s casting is interrupted%.%s*$")
-    end
-    if interrupted(a) or interrupted(b) then
-        hidden=hidden+1; if diagnostic then diagnostic.filtered=diagnostic.filtered+1 end; return true
-    end
-    local function conquest(t)
-        return t:find('conquest update',1,true) or t:find('conquest results',1,true)
-            or t:find('conquest standings',1,true) or t:find('conquest tally',1,true)
-            or t:find('conquest ranking',1,true)
-    end
-    if conquest(a) or conquest(b) then
-        hidden=hidden+1; if diagnostic then diagnostic.filtered=diagnostic.filtered+1 end; return true
-    end
-    local function formatted_attack(t)
-        return t:match('^%s*%b[]%s*%d+%s+hit%f[%W]')
-            or t:match('^%s*%b[]%s*%b[]%s*%d+%s+hit%f[%W]')
-            or t:match('^%s*%b[]%s*evaded by%f[%W]')
-            or t:match('^%s*%b[]%s*%b[]%s*evaded by%f[%W]')
-    end
-    if formatted_attack(a) or formatted_attack(b) then
-        hidden=hidden+1; if diagnostic then diagnostic.filtered=diagnostic.filtered+1 end; return true
-    end
-    if not battle_mode(mode) and not battle_mode(modified_mode) then return end
-    -- Category 110 contains BattleMod action messages; preserve own actions above.
-    if (mode==110 or mode==101) and (a:match('^%s*%b[]%s*%S') or b:match('^%s*%b[]%s*%S')) then
-        hidden=hidden+1; if diagnostic then diagnostic.filtered=diagnostic.filtered+1 end; return true
-    end
-    -- These observed battle-like categories are suppressed without requiring a text match.
-    -- Ambiguous high categories still require a combat pattern.
-    local direct = {[20]=true,[21]=true,[22]=true,[29]=true,[50]=true,[56]=true,[57]=true}
-    if direct[mode] then
-        hidden=hidden+1; if diagnostic then diagnostic.filtered=diagnostic.filtered+1 end; return true
-    end
-    for _,pat in ipairs(combat_patterns) do
-        if a:find(pat) or b:find(pat) then hidden=hidden+1; if diagnostic then diagnostic.filtered=diagnostic.filtered+1 end; return true end
-    end
-end)
-
-windower.register_event('addon command',function(cmd,name)
-    cmd=(cmd or 'help'):lower()
-    if cmd=='quiet' then quiet_command(name)
+    if cmd=='quiet' then quiet.command(name)
     elseif cmd=='pos' then
         local m=windower.ffxi.get_mob_by_target('me')
         if not m or not m.x or not m.y or not m.z then return say('Position unavailable.') end
@@ -1304,11 +2434,11 @@ windower.register_event('addon command',function(cmd,name)
         local p=windower.ffxi.get_player()
         if not p or not valid_name(p.name) or p.status~=0 then return say('Farm requires normal movement state.') end
         if name:lower()==p.name:lower() then return say('Cannot farm with yourself.') end
-        quiet_command('on'); locate(name,true)
+        quiet.command('on'); locate(name,true)
     elseif cmd=='handoff' then farm(name)
     elseif cmd=='find' then locate(name)
     elseif cmd=='search' then
-        if name and name:lower()=='quiet' then quiet_command('on'); name=nil end
+        if name and name:lower()=='quiet' then quiet.command('on'); name=nil end
         if name=='fresh' then checkpoint=nil; geo_checkpoint=nil; last_seen=nil end
         if not S and checkpoint and checkpoint.zone==zone() and name~='free' and (not last_player or checkpoint.name:lower()==last_player:lower()) then S={name=checkpoint.name,zone=checkpoint.zone,phase='ready'} end
         if not S and last_player and zone() then
@@ -1321,12 +2451,252 @@ windower.register_event('addon command',function(cmd,name)
         if S then return say('Stop the current task first.') end
         save_target(name); S={name=name,zone=zone(),phase='ready'}; startsearch(true)
     elseif cmd=='stop' then if S and (S.phase=='travel') then aa('nav cancel') end; finish('Stopped.')
+    elseif cmd=='ffxidb' then
+        local option=(name or 'status'):lower()
+        if option=='on' or option=='off' then
+            local ok,err=ffxidbPreference.set(option=='on')
+            if not ok then return say(err) end
+        elseif option~='status' then return say('Use //pn ffxidb on | off | status') end
+        say('Game map images: '..(ffxidbPreference.enabled() and 'On' or 'Off')..'. Import from Manager Game maps; current zone view.')
+        if option=='status' then
+            local z=zone()
+            local p=ffxidbMaps.point(windower.ffxi.get_map_data,z,position())
+            if not p then return say('Live map coordinates unavailable. Stand in a mapped zone.') end
+            local path,size,source=ffxidbMaps.find(windower.windower_path,z,p.map,windower.addon_path)
+            say(('Zone %d | Map %d | Pixel %.1f, %.1f'):format(z,p.map,p.x,p.y))
+            if path then say((source=='game' and 'Imported game map' or 'FFXIDB override')..' ready ('..size..'px): '..path)
+            else say('Missing map image. Import this zone in PlayerNavManager > Game maps.') end
+        end
     elseif cmd=='status' then say(S and (S.name..': '..S.phase..' (zone '..tostring(S.zone or '?')..')') or ('Idle. Saved player: '..(last_player or 'none')))
-    else say('//pn find <name> | search [free|fresh|quiet|legacy] | follow <name> | farm [name] | handoff [name] | stop | status | pos | quiet [on|off|status|debug]') end
+        waypoint('status')
+        if cache.status() then say(cache.status()) end
+    else say('//pn gui | transport | begin | cancel | history | marks | mark <name> | export <name> | import CODE [name] | friends | friend NAME | visit <name> | npc [name] | snapshot | mesh | maps | mark | route [zone] | travel <zone> | learn | return [travel|aa] | retrace | goto X Y Z | find <name> | search [free|fresh|quiet|legacy] | follow <name> | farm [name] | handoff [name] | stop | status | pos | mount [on|off|random|chocobo|select] | ffxidb [on|off|status] | preload [balanced|low|off|status] | quiet [on|off|status|debug]') end
+end
+local function zoneName(id)
+    local entry=id and res.zones and res.zones[id]
+    return entry and entry.en or (id and ('Zone '..id) or 'Unknown zone')
+end
+local function render_journey_map()
+    local dir=windower.addon_path..'cache/'
+    local provider=assert(loadfile(windower.addon_path..'modules/game_atlas.lua'))().open(
+        windower.addon_path..'data/map-images/',function(z,p)
+            return ffxidbMaps.point(windower.ffxi.get_map_data,z,p)
+        end,zone)
+    local normal,clearCards=journeyMap.open(dir,ensure_diagnostics,provider)
+    previewState.clearMapCards=clearCards
+    local real=ffxidbMaps.open(windower,dir,ensure_diagnostics,zone)
+    return function(view,mode,name,pause,slot)
+        if mode:match('^ffxidb:') then
+            local image,why=real(view,mode,pause,slot)
+            if image then return image end
+            local map=normal(view,'local',name,pause,slot)
+            if map then map.mode=mode;map.fallback=why end
+            return map
+        end
+        if view.historyId then
+            local h=previewState.history
+            local saved=h.image(view.historyId,mode)
+            if saved and saved.layoutVersion==journeyMap.layoutVersion then
+                saved.id=view.id;saved.revision=view.mapRevision;saved.mode=mode;return saved
+            end
+            local path=h.imageTarget(view.historyId,mode)
+            if path then
+                local map=normal(view,mode,name,pause,slot,path)
+                if map then h.saveImage(view.historyId,mode,map);return map end
+            end
+        end
+        return normal(view,mode,name,pause,slot)
+    end
+end
+local journeyPreview=assert(loadfile(windower.addon_path..'modules/journey_preview.lua'))()(
+    journeyView,nav,journeyMap,function(z,pause,stage)
+        local file=cache.file(z)
+        -- Future-leg work never replaces the current-zone mesh. The stage
+        -- hook also enables cooperative chunked reads for large files.
+        return file and nav.load(file,pause,nil,stage or function()pause()end)
+    end,clock,render_journey_map(),zoneName,journey.event)
+do
+    local adapter={}
+    function adapter.snapshot() return previewState.transport.atlas() end
+    function adapter.identity() local v=adapter.snapshot();if v then return v.id,v.mapRevision end end
+    function adapter.preview_request() end
+    function adapter.preview_valid() return false end
+    local clearWalking=previewState.clearMapCards
+    local render=render_journey_map()
+    local clearTransport=previewState.clearMapCards
+    previewState.clearMapCards=function()clearWalking();clearTransport()end
+    previewState.transportAtlas=assert(loadfile(windower.addon_path..'modules/journey_preview.lua'))()(
+        adapter,nav,journeyMap,function()end,clock,function(v,mode,name,pause,slot)
+            return render(v,mode,name,pause,slot+20)
+        end,zoneName,journey.event)
+end
+local function guiFailed(err)
+    if gui then pcall(gui.destroy);gui=nil end
+    say('PlayerNav GUI unavailable: '..tostring(err))
+end
+do
+    local ok,result=pcall(function()
+        local factory=assert(loadfile(windower.addon_path..'modules/gui.lua'))()
+        local function chatOpen()
+            -- The buffer can retain old text after the chat box closes.
+            -- Only an explicit boolean from is_open identifies its focus.
+            local chat=windower.chat
+            if chat and type(chat.is_open)=='function' then
+                local ok,open=pcall(chat.is_open)
+                if ok and type(open)=='boolean' then return open end
+            end
+            local info=windower.ffxi.get_info()
+            if info and type(info.chat_open)=='boolean' then return info.chat_open end
+        end
+        return factory({
+            version=_addon.version,command=command,marks=destinations.list,getMark=destinations.get,
+            edit=edit_destination,zoneName=zoneName,
+            friends=previewState.friends,transport=previewState.transport,
+            transportSearch=function()
+                if chatOpen()==false then pcall(windower.send_command,'type "//pn transport filter "') end
+            end,
+            captureMark=function()
+                local m,z=position(),zone()
+                if m and z and z>0 then return {zone=z,x=m.x,y=m.y,z=m.z,mapid=locations.map(m)} end
+            end,
+            chatOpen=chatOpen,
+            nativeName=function()
+                -- Only prefill if the client confirms that chat is closed.
+                -- If its status is unavailable, keep the manual command shown.
+                if chatOpen()~=false then return end
+                pcall(windower.send_command,'type "//pn editname "')
+            end,journey=function() return journeyView.snapshot(S,position()) end,
+            journeyMap=journeyPreview.get,transportMap=function(mode)
+                local map=previewState.transportAtlas.get(mode)
+                if map then
+                    local copy={};for k,v in pairs(map) do copy[k]=v end
+                    copy.slot=(map.slot or 1)+20;return copy
+                end
+            end,history=previewState.history.list,
+            mapTiming=function(detail)journey.event('MAP_TEXTURE_TIMING',detail)end,
+            ffxidbEnabled=ffxidbPreference.enabled,mounts=previewState.mounts.settings,preload=cache.mode,
+            ffxidbPosition=function(z,p)
+                if ffxidbPreference.enabled() and zone()==z then
+                    return ffxidbMaps.point(windower.ffxi.get_map_data,z,p)
+                end
+            end,
+            state=function()
+                return {zone=zone(),busy=S~=nil or previewState.transport.busy(),status=S and S.name or nil,
+                    stage=S and (S.mountState and S.mountState.pending and 'mounting' or S.task and S.stage or S.phase) or nil,
+                    remaining=S and S.route and #S.route or nil,
+                    cache=cache.status(),mark=mark,logging=journey.enabled()}
+            end
+        },clock,windower.addon_path..'data/gui-position.tsv')
+    end)
+    if ok then gui=result
+    -- Some minimal Windower test harnesses and installations have no texts
+    -- library. The GUI is optional; never prevent navigation from loading.
+    elseif windower.text then guiFailed(result) end
+end
+windower.register_event('addon command',command)
+windower.register_event('mouse',function(...)
+    local kind=...
+    if (kind==1 or kind==4) and previewState.transport then pcall(previewState.transport.manual_input,'mouse') end
+    if not gui then return end
+    local ok,result=pcall(gui.mouse,...)
+    if not ok then guiFailed(result);return end
+    return result
+end)
+windower.register_event('keyboard',function(...)
+    local dik,pressed,flags,blocked=...
+    if pressed and not blocked and previewState.transport then
+        local key=({[200]='up',[208]='down',[28]='enter',[156]='enter'})[dik] or 'other'
+        pcall(previewState.transport.manual_input,key)
+    end
+    if not gui then return end
+    local ok,result=pcall(gui.keyboard,...)
+    if not ok then guiFailed(result);return end
+    return result
 end)
 windower.register_event('prerender',function()
-    if debug_until>0 and os.time()>=debug_until then debug_report() end
-    if clock()-last<0.2 then return end; last=clock()
+    local started=clock()
+    if gui then
+        local ok,err=pcall(gui.tick)
+        if not ok then guiFailed(err) end
+    end
+    -- Make optional previews only when requested. Give movement and live
+    -- planning priority; drop an unloaded mesh before a live replan starts.
+    if previewState.cacheReset then journeyPreview.clear();previewState.transportAtlas.clear();previewState.clearMapCards();previewState.cacheReset=nil end
+    local mode,companion
+    if gui then
+        local ok,a,b=pcall(gui.mapRequest)
+        if ok then mode,companion=a,b else guiFailed(a) end
+    end
+    local allow=not S or (S.phase=='pnav' and not S.task)
+    local preloadMode=cache.mode()
+    local background=preloadMode=='balanced' and .001 or preloadMode=='low' and .0005 or false
+    local transportMode
+    if gui then local ok,v=pcall(gui.transportMapRequest);if ok then transportMode=v end end
+    local worker=transportMode and previewState.transportAtlas or journeyPreview
+    local workerCompanion,workerBackground=companion,background
+    if transportMode then workerCompanion=nil;workerBackground=false end
+    local ok,completed,worked=pcall(worker.tick,transportMode or mode,allow,clock(),workerCompanion,not S,workerBackground)
+    if not ok then worker.clear();journey.event('MAP_PREVIEW_FAILED',tostring(completed))
+    elseif completed and gui then
+        local success,err=pcall(transportMode and gui.transportMapReady or gui.mapReady,completed)
+        if not success then guiFailed(err) end
+    end
+    previewState.mapWorked=ok and worked
+    previewState.uiSeconds=clock()-started
+end)
+-- Keep one guarded movement callback and attribute its entire duration to
+-- the phase which actually ran, including idle mesh work and zone settling.
+local function movement_tick()
+    quiet.tick()
+    previewState.friends.tick()
+    -- Sample only local waypoint tests at higher frequency. Preserve the
+    -- existing 200 ms player search and Tomb planner cadence.
+    local now=clock()
+    if previewState.transport then
+        local ok,handled=pcall(previewState.transport.tick,now)
+        if not ok then finish('Transportation stopped: '..tostring(handled));return end
+        if handled then return end
+    end
+    if not S then
+        local err=cache.tick(now)
+        if err then say(err) end
+    end
+    if S and (S.phase=='learn' or S.phase=='cross' or S.phase=='settle') then
+        local ok,err=pcall(travel_tick,now)
+        if ok and S and (S.phase=='cross' or S.phase=='settle') then
+            local future=S.phase=='settle' and S.zone or S.trip and S.trip[1] and S.trip[1].to
+            local notice=cache.warm(future,nil,(clock()-now)+(previewState.uiSeconds or 0))
+            if notice then journey.event('MESH_WARM',notice) end
+        end
+        if not ok then finish('Walking exit stopped: '..tostring(err)) end
+        return
+    end
+    if S and S.phase=='pnav' then
+        if mark and mark.zone~=190 and now-trailClock>=.055 then
+            trailClock=now
+            record_step(position())
+        end
+        local started=clock()
+        local ok,err=pcall(mesh_tick,now)
+        if ok and S and S.phase=='pnav' and not S.task and not S.readiness and S.trip and S.trip[1] and not journeyPreview.busy()
+            and (not previewState.mapWorked or now-(S.lastWarm or 0)>=.10) then
+            S.lastWarm=now
+            local notice=cache.warm(S.trip[1].to,previewState.mapWorked and .001 or .002,clock()-started+(previewState.uiSeconds or 0))
+            if notice then journey.event('MESH_WARM',notice) end
+        end
+        if not ok then finish('PNAV stopped: '..tostring(err)) end
+        return
+    end
+    if mark and mark.zone~=190 and now-trailClock>=.055 then
+        trailClock=now
+        if S and S.phase=='return' then
+            local ok,err=pcall(return_tick,now)
+            if not ok then finish('Return stopped: '..tostring(err)) end
+            return
+        elseif not S then record_step(position()) end
+    end
+    if S and S.phase=='return' and S.zone~=190 then return end
+    if now-last<0.2 then return end; last=now
     local here=windower.ffxi.get_mob_by_target('me')
     local z=zone()
     if checkpoint and z and checkpoint.zone~=z then checkpoint=nil end
@@ -1338,6 +2708,11 @@ windower.register_event('prerender',function()
         else recent={x=here.x,y=here.y,zone=z}; motion=nil end
     end
     if not S then return end
+    if S.phase=='return' then
+        local ok,err=pcall(return_tick,last)
+        if not ok then finish('Return stopped: '..tostring(err)) end
+        return
+    end
     if S.phase=='ready' then
         if S.auto_farm then
             if zone()~=S.zone then return finish('Zone changed before farm search.') end
@@ -1423,6 +2798,15 @@ windower.register_event('prerender',function()
     end
     if os.time()>=S.deadline then if S.phase=='travel' then aa('nav cancel') end; return finish('Timed out; locate again or search manually.') end
     if S.phase=='query' then return end
+    if S.phase=='travel' and S.returnMark then
+        if not mark or mark.zone~=S.zone then aa('nav cancel');return finish('Mark unavailable.') end
+        if z~=S.zone then S.settle=nil;return end
+        local current=position()
+        if not current then S.settle=nil;return end
+        if not S.settle then S.settle=last+5;aa('nav cancel');return end
+        if last>=S.settle then return begin_mesh(z,current,mark,'return') end
+        return
+    end
     if S.phase=='travel' then if zone()==S.zone then S.phase='ready'; if S.auto_farm then S.settle=os.time()+10; say('Arrived; waiting for travel to settle before automatic search.') else say('Arrived in target zone. Wait for AA travel to finish, then //pn search.') end end; return end
     if zone()~=S.zone then return finish('Zone changed; stopped.') end
     if S.phase=='approach' then return entry_tick(here) end
@@ -1432,6 +2816,11 @@ windower.register_event('prerender',function()
     local t=mob(S.name); local now=clock()
     if t and type(t.z)=='number' then last_seen={name=S.name:lower(),zone=S.zone,x=t.x,y=t.y,z=t.z,time=now} end
     if t and math.abs((m.z or 0)-(t.z or 0))<2 and distance(m.x,m.y,t.x,t.y)<=2 then local name,auto=S.name,S.auto_farm; finish('Reached '..name..'.'); if auto then return farm(name) end; return end
+    if t and t.z and m.z and not S.free and not S.legacy and has_mesh(S.zone) then
+        stopmove()
+        return begin_mesh(S.zone,m,{x=t.x,y=t.y,z=t.z},'approach',
+            {id=t.id,name=t.name,farm=S.auto_farm,untilTime=now+120,replan=now+1})
+    end
     if S.zone==190 and not S.free and S.phase=='search' then if S.legacy then return tomb_tick(m,t,now) else return geo_tick(m,t,now) end end
     if not t and S.phase=='follow' then return finish('Player no longer detectable.') end
     if S.goal and entity_wait(S,m,S.goal.x,S.goal.y,t,now,S.progress and now-S.progress.time>=1.5 and distance(m.x,m.y,S.progress.x,S.progress.y)<0.8) then return end
@@ -1492,7 +2881,51 @@ windower.register_event('prerender',function()
     if S.goal.direct and t then S.goal.x=t.x; S.goal.y=t.y end
     dx,dy=S.goal.x-m.x,S.goal.y-m.y
     windower.ffxi.run(dx,dy); running=true
+end
+windower.register_event('prerender',function()
+    local started=clock()
+    local mode=S and (S.phase=='pnav' and (S.task and 'planning' or 'following') or S.phase) or 'idle'
+    local ok,err=pcall(movement_tick)
+    local ui=previewState.uiSeconds or 0
+    previewState.uiSeconds=nil
+    if not ok then finish('PlayerNav stopped: '..tostring(err)) end
+    journey.performance(started,math.max(0,clock()-started)+ui,mode)
 end)
-windower.register_event('zone change',function() geo_checkpoint=nil; last_seen=nil; stopmove(); if S and S.phase~='travel' and S.phase~='query' then finish('Zone changed; stopped.') end end)
-windower.register_event('logout',function() protection_end={}; finish() end)
-windower.register_event('unload',function() stopmove() end)
+windower.register_event('zone change',function(newZone)
+    previewState.friendReadyAt=clock()+3
+    previewState.pending=nil;journeyView.cancel_preview()
+    journeyPreview.cancel()
+    if gui then pcall(gui.cancelEditor) end
+    cache.reset(newZone or zone())
+    if mark then mark.gap=true;mark.points={} end
+    geo_checkpoint=nil;last_seen=nil;stopmove()
+    local z=newZone or zone()
+    if previewState.transport and previewState.transport.zone_changed(z) then return end
+    if not S then return end
+    if S.phase=='learn' then
+        local ok,msg=pcall(exits.save,S,z,clock())
+        return finish(ok and msg or 'Could not save exit.')
+    elseif S.phase=='cross' then
+        if z~=S.trip[1].to then return finish('Unexpected zone. Return stopped.') end
+        journeyView.enter(z,clock())
+        table.remove(S.trip,1)
+        S={phase='settle',zone=z,trip=S.trip,name='Waiting for zone',untilTime=clock()+60}
+        say('Entered zone '..z..'. Waiting for normal movement.')
+    elseif S.phase~='travel' and S.phase~='query' then finish('Zone changed; stopped.') end
+end)
+windower.register_event('logout',function()
+    if previewState.transport then previewState.transport.logout() end
+    previewState.friends.cancel()
+    previewState.friendReadyAt=clock()+3
+    journeyPreview.clear()
+    if gui then pcall(gui.cancelEditor) end
+    cache.reset();nav.clear_cache(); mark=nil; protection_end={}; finish('Logged out.')
+    journey.close_profile()
+end)
+windower.register_event('unload',function()
+    if previewState.transport then previewState.transport.stop() end
+    previewState.friends.cancel()
+    journeyPreview.clear()
+    if gui then pcall(gui.destroy);gui=nil end
+    stopmove();journey.finish('Addon unloaded');journey.close_profile()
+end)
