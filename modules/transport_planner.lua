@@ -61,6 +61,50 @@ function M.plan(graph,source,goal,profile,mode,pause)
             push({id=e.to,time=l.time+time,gil=g,tabs=t,previous=l,edge=e})
         end
     end
+    -- A paid cross-zone warp has a destination-dependent price, not an
+    -- origin-dependent price. Keep a Pareto frontier for that shared hub.
+    -- For a dominated source, still expand destinations in the dominating
+    -- source's zone (that source could not cross-zone warp to its own zone).
+    local hubs,netZones,groups={},{hp={},sg={}},{ }
+    for kind,network in pairs(graph.networks or {}) do
+        for _,n in ipairs(network) do
+            local p=n.location
+            local row=netZones[kind][n.zone] or {};netZones[kind][n.zone]=row;row[#row+1]=n
+            if kind=='hp' and p.group>0 then local g=groups[p.group] or {};groups[p.group]=g;g[#g+1]=n end
+        end
+    end
+    local function eligible(n)
+        return n.location and profile.unlocks[n.id]=='U' and not (profile.blocked and profile.blocked[n.id])
+    end
+    local function warp(l,node,target,time,gil,tabs)
+        if not eligible(target) then return end
+        add(l,{from=l.id,to=target.id,kind=node.location.kind,gil=gil,tabs=tabs,seconds=time},time,gil,tabs)
+    end
+    local function hub(l,node,key,targets,group)
+        local pool=hubs[key] or {};hubs[key]=pool
+        local old
+        for _,v in ipairs(pool) do if dominates(v,l) then old=v;break end end
+        if old then
+            if old.zone==node.zone then return end
+            targets=netZones[node.location.kind][old.zone] or {}
+        else
+            local row={}
+            for _,v in ipairs(pool) do if not dominates(l,v) then row[#row+1]=v end end
+            row[#row+1]={time=l.time,gil=l.gil,tabs=l.tabs,zone=node.zone};hubs[key]=row
+        end
+        for _,target in ipairs(targets or {}) do
+            if target.zone~=node.zone and (not group or target.location.group==group) and eligible(target) then
+                if node.kind=='hp' or node.location.kind=='hp' then
+                    local price=group and 0 or target.location.gil
+                    warp(l,node,target,18,profile.discount and price/5 or price,0)
+                elseif profile.free then warp(l,node,target,18,0,0)
+                else
+                    warp(l,node,target,18,profile.discount and 200 or 1000,0)
+                    warp(l,node,target,18,0,profile.discount and 10 or 50)
+                end
+            end
+        end
+    end
     push({id=source,time=0,gil=0,tabs=0})
     while #queue>0 do
         local l=pop()
@@ -75,23 +119,18 @@ function M.plan(graph,source,goal,profile,mode,pause)
             if expanded>50000 or serial>150000 then return nil,'Transportation search budget exceeded; reduce spending limits.' end
             local node=graph.nodes[l.id]
             for _,e in ipairs(graph.adj[l.id] or {}) do
-                local time=e.seconds or (e.kind=='walk' and e.cost/(profile.speed and profile.speed(node.zone) or 5) or e.cost)
+                local time=e.seconds or (e.kind=='walk' and e.cost/(profile.speed and profile.speed(node.zone) or 4.5) or e.cost)
                 add(l,e,time,0,0)
             end
             local p=node.location
-            if p and profile.unlocks[p.id]=='U' and not profile.disableWarps then
-                for _,target in ipairs(graph.networks[p.kind] or {}) do
-                    local b=target.location
-                    if b and profile.unlocks[b.id]=='U' and not (profile.blocked and (profile.blocked[p.id] or profile.blocked[b.id])) then
-                        local prices=M.price(p,b,profile.discount,profile.free)
-                        if prices then
-                            -- No hard-coded raw movement packet; same-zone HP arrivals
-                            -- are allowed only when visibly distinct locations.
-                            local separate=p.zone~=b.zone or (node.x-target.x)^2+(node.y-target.y)^2>100
-                            if separate then for _,price in ipairs(prices) do
-                                local time=p.zone==b.zone and 10 or 18
-                                add(l,{from=l.id,to=target.id,kind=p.kind,gil=price.gil,tabs=price.tabs,seconds=time},time,price.gil,price.tabs)
-                            end end
+            if p and eligible(node) and not profile.disableWarps then
+                hub(l,node,p.kind,graph.networks[p.kind] or {})
+                if p.kind=='hp' then
+                    if p.group>0 then hub(l,node,'group:'..p.group,groups[p.group],p.group) end
+                    for _,target in ipairs(netZones.hp[node.zone] or {}) do
+                        if target.id~=node.id and (node.x-target.x)^2+(node.y-target.y)^2>100 and eligible(target) then
+                            local prices=M.price(p,target.location,profile.discount)
+                            for _,price in ipairs(prices or {}) do warp(l,node,target,10,price.gil,price.tabs) end
                         end
                     end
                 end

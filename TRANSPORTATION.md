@@ -1,4 +1,4 @@
-# 0.9.0 transportation development checkpoint
+# 0.9.0-test.3 transportation development checkpoint
 
 Experimental only. Feature-Testing; no Main merge. Existing marks, friends,
 mounts, walking routes, previews and their caches retain the existing command
@@ -77,7 +77,7 @@ behavior. The transport features are explicit opt-in through Travel or the
 
 - [x] Source identities, bit offsets, fee model and coordinate axis verification;
       full stable registry (219 candidate coordinates).
-- [x] Manager separate transport graph, floor/component/reciprocal-link checks,
+- [x] Manager separate incremental transport graph, floor/component/reciprocal-link checks,
       cancellation, provenance, visual inspection, Windows CI executable.
 - [x] Runtime profile, passive menu observations, search and direct physical
       transportation-location destinations.
@@ -85,7 +85,7 @@ behavior. The transport features are explicit opt-in through Travel or the
       three modes, independent caps, optional mount speed estimate.
 - [x] Assisted handoff, real destination payload recheck, same-zone arrival
       confirmation, live walking continuation, Travel preview/controls.
-- [x] Offline simulator and synthetic regressions. Actual performance on real
+- [x] Offline simulators (Manager GUI and Lua) and synthetic regressions. Actual performance on real
       full-world graph has not been measured.
 - [ ] Retail testing: confirm candidate coverage, live 0x034 decoding on
       HP/SG, expansion masks, city/dungeon pricing, free events, mount/dismount,
@@ -103,3 +103,29 @@ behavior. The transport features are explicit opt-in through Travel or the
       endpoint attachments / graph caching. Goal <2–3s for warm full preview;
       target, not yet verified.
 - [ ] Release only after live validation and user approval.
+
+## 0.9.0-test.3 / Manager 0.3.20 follow-up
+
+- Windows CRLF graph compatibility regression added; graph is fingerprinted in
+  binary mode and record line endings normalized.
+- Manager reuses unchanged zones on repeated transportation builds and now has
+  an integrated offline simulator.
+- Runtime route search uses shared Pareto hub frontiers with same-zone
+  exceptions; validated against exhaustive reference search on randomized
+  graphs. Local synthetic 999-node graph, all 219 transport locations, all
+  unlocked with discount: median ~58 ms for three searches on LuaTeX 5.3
+  versus ~748 ms before hub optimization (excludes IO and mesh attachment).
+- **Test next:** enable `//pn transport probe on`, interact with one Home Point
+  and one Survival Guide, perform a normal warp with each, and if possible
+  a same-zone Home Point hop. Run `//pn transport probe off` and send the
+  resulting `diagnostics/transport-probe-*.tsv`. It records transport menu
+  exchanges only, no chat or player names. This is necessary to verify the
+  actual retail menu sequence before implementing automated payment.
+
+### Actual uploaded mesh cross-check
+Northern San d'Oria archive: all 4 Home Points sampled within 0.28 y of the
+mesh; the #3 position additionally agrees with the uploaded live NPC snapshot.
+Jugner Forest SG sampled within 0.29 y. Northern San d'Oria SG source had
+height -4 versus unique mesh floor +3.8 at the same XY. Manager 0.3.21
+PNTRANS2 permits this narrowly checked mirror correction for server candidates
+only. Current source location IDs and source data remain unchanged.

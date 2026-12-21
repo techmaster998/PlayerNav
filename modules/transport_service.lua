@@ -10,6 +10,7 @@ return function(api)
     local connect=assert(loadfile(dir..'transport_connect.lua'))()
     local fingerprint=assert(loadfile(dir..'gate_routes.lua'))().fingerprint
     local registry,profile,preview,job,active,lastMessage=nil,nil,nil,nil,nil,nil
+    local probe=assert(loadfile(dir..'transport_probe.lua'))()(api)
     local M={}
     local filter=""
     local function tell(t) lastMessage=t;api.say(t) end
@@ -40,15 +41,20 @@ return function(api)
         if not data or #data>2000000 then return end
         return fingerprint(data,pause)
     end
-    local function prepare(origin,dest,pause)
+    local function prepare(origin,dest,pause,walkingOnly)
         local base=hash_file(dir..'zone_lines.lua',pause)
         local ext=hash_file(dir..'zone_lines_extended.lua',pause,true)
         if not base or not ext then return nil,'Walking catalog unavailable.' end
         local g,why=graphLib.read(api.root..'data/transport-network.tsv',registry,fingerprint,base,ext,pause)
         if not g then return nil,why end
+        if dest.id and registry.byId[dest.id] then
+            local n=g.nodes[dest.id]
+            if not n then return nil,'This transportation location did not attach to its mesh. Check Manager audit.' end
+            dest={id=dest.id,name=dest.name,zone=n.zone,x=n.x,y=n.y,z=n.z}
+        end
         g,why=connect(g,api.nav,api.load,api.file,origin,dest,pause,api.speed)
         if not g then return nil,why end
-        local p=snapshot()
+        local p=snapshot();p.disableWarps=walkingOnly
         local results=planner.alternatives(g,'origin','goal',p,pause)
         return {graph=g,results=results,origin=origin,dest=dest,mode=p.settings.mode,profile=p,created=api.clock()}
     end
@@ -65,7 +71,10 @@ return function(api)
         if message and not quiet then tell(message) end
     end
     function M.stop() cancel(nil,true) end
-    function M.logout() M.stop();if profile then profile.reset_session() end end
+    function M.logout() M.stop();probe.stop();if profile then profile.reset_session() end end
+    function M.outgoing(id,data) probe.outgoing(id,data) end
+    function M.reply(id,data) probe.reply(id,data) end
+    function M.busy() return active~=nil or job~=nil end
     -- Only called for the original menu-open packet. Live NPC and current
     -- zone identity are checked before any unlock state is updated.
     function M.incoming(data)
@@ -73,6 +82,7 @@ return function(api)
         if not packet or not init() then return end
         local npc=api.npc(packet.index)
         local observed=registryLib.observe(registry,packet,npc,api.zone())
+        probe.menu(packet,npc,observed)
         if not observed then return end
         local ok=profile.observe(observed)
         if not ok then api.say('Transportation unlocks observed; could not save profile.') end
@@ -84,7 +94,7 @@ return function(api)
                 for _,c in ipairs(price or {}) do
                     if c.gil==w.leg.gil and c.tabs==w.leg.tabs and c.gil<=p.gil and c.tabs<=p.tabs and
                         active.spentGil+c.gil<=active.capGil and active.spentTabs+c.tabs<=active.capTabs then
-                        w.menuVerified=true
+                        w.menuVerified=true;w.gilBefore=observed.gil
                     end
                 end
                 if w.menuVerified then tell('Unlock and funds verified. Choose '..w.leg.target.location.name..' in the game menu; check fee before accepting.')
@@ -92,17 +102,17 @@ return function(api)
             else w.menuVerified=false end
         end
     end
-    local function plan(query)
+    local function plan(query,walkingOnly)
         if not api.idle() or active or job then return tell('Stop the current journey first.') end
         local origin=where();if not origin then return tell('Wait for normal movement.') end
         if query=='' then return tell('Use //pn transport preview <mark or location ID>.') end
         local dest,why=goal(query);if not dest then return tell(why) end
         dest={zone=dest.zone,x=dest.x,y=dest.y,z=dest.z,name=dest.name,id=dest.id}
         preview=nil
-        job={origin=origin,dest=dest,deadline=api.clock()+180}
+        job={origin=origin,dest=dest,deadline=api.clock()+180,walkingOnly=walkingOnly}
         local j=job
         j.task=coroutine.create(function()
-            return prepare(origin,dest,function() if api.clock()>=j.slice then coroutine.yield() end end)
+            return prepare(origin,dest,function() if api.clock()>=j.slice then coroutine.yield() end end,j.walkingOnly)
         end)
         api.set_task('transport_plan','Planning transportation')
         tell('Comparing Fastest, Cheapest and Balanced. No movement until Begin.')
@@ -135,6 +145,7 @@ return function(api)
         elseif message=='Stopped.' then preview=nil end
     end
     function M.zone_changed(z)
+        probe.arrival(z)
         if active and active.wait then
             local w=active.wait
             if z~=w.leg.target.zone or not w.menuVerified then
@@ -188,6 +199,7 @@ return function(api)
                 job=nil;api.clear_task()
                 if not result then tell(why or 'No transportation route.');return true end
                 preview=result
+                if j.walkingOnly then return begin('cheapest') or true end
                 for _,mode in ipairs({'fastest','cheapest','balanced'}) do
                     local r=result.results[mode]
                     tell(r.error and (mode..': '..r.error) or ('%s: ~%ds | %dg / %d tabs'):format(mode,math.ceil(r.time),r.gil,r.tabs))
@@ -217,7 +229,10 @@ return function(api)
             if w.menuVerified and within(where(),w.leg.target,8,2.5) and (w.zoneAt or w.leg.source.zone==w.leg.target.zone) then
                 w.arrivedAt=w.arrivedAt or now
                 if now-w.arrivedAt>=3 then
-                    active.spentGil=active.spentGil+w.leg.gil;active.spentTabs=active.spentTabs+w.leg.tabs
+                    local balance=api.gil()
+                    local actual=w.gilBefore and balance and math.max(0,w.gilBefore-balance)
+                    if actual and actual>w.leg.gil then return cancel('Observed gil spend exceeded the selected estimate. Journey stopped; preview again.') end
+                    active.spentGil=active.spentGil+(actual or w.leg.gil);active.spentTabs=active.spentTabs+w.leg.tabs
                     active.wait=nil;active.index=active.index+1;api.clear_task()
                     tell('Warp arrival confirmed. Resuming live walking route.')
                 end
@@ -242,6 +257,7 @@ return function(api)
     end
     function M.command(action,query,value)
         action=action or 'status';query=query or ''
+        if action=='probe' then return tell(probe.command(query)) end
         if action=='cancel' then return cancel('Transportation preview cancelled.') end
         local ok,why=init();if not ok then return tell(why) end
         if action=='preview' then return plan(query)
@@ -253,8 +269,7 @@ return function(api)
             return tell(('%d matches (showing %d). U=unlocked, L=locked, ?=unknown.'):format(#list,limit))
         elseif action=='goto' then
             if not api.idle() or active then return tell('Stop navigation first.') end
-            local p,e=goal(query);if not p then return tell(e) end
-            return api.walk(p)
+            return plan(query,true)
         elseif action=='mode' or action=='gil' or action=='tabs' or action=='value' or action=='tabvalue' then
             if not api.idle() or active then return tell('Stop navigation first.') end
             local saved,err=profile.set(action,query:lower());if saved then preview=nil end
@@ -264,7 +279,7 @@ return function(api)
         local u,l=0,0
         for _,s in pairs(p.unlocks) do if s=='U' then u=u+1 elseif s=='L' then l=l+1 end end
         tell(('%d unlocked, %d locked, %d unknown | %s | caps %dg / %d tabs'):format(u,l,#registry.list-u-l,p.settings.mode,p.settings.gil,p.settings.tabs))
-        api.say('Open any Home Point and Survival Guide once to learn each network. //pn transport search, preview, goto, begin, mode, gil, tabs, value, tabvalue, cancel.')
+        api.say('Open any Home Point and Survival Guide once to learn each network. //pn transport search, preview, goto, begin, mode, gil, tabs, value, tabvalue, probe, cancel.')
     end
     function M.view(query)
         if not registry then

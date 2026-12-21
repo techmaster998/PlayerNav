@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.9.0-test.2'
+_addon.version = '0.9.0-test.3'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -2094,7 +2094,10 @@ do
         if id==0x034 then
             local ok,err=pcall(previewState.transport.incoming,data)
             if not ok then journey.event('TRANSPORT_MENU_ERROR',tostring(err)) end
-        end
+        elseif id==0x05C then pcall(previewState.transport.reply,id,data) end
+    end)
+    windower.register_event('outgoing chunk',function(id,data)
+        if id==0x05B or id==0x05C then pcall(previewState.transport.outgoing,id,data) end
     end)
 end
 local function waypoint(cmd,option)
@@ -2199,9 +2202,10 @@ local function command(cmd,name,y,alt,extra,...)
     if cmd=='transport' then
         local action=(name or 'status'):lower()
         if action=='cancel' and S then return finish('Stopped.') end
-        if S and action~='status' and action~='search' and action~='filter' then return say('Stop navigation first.') end
+        if S and action~='status' and action~='search' and action~='filter' and action~='probe' then return say('Stop navigation first.') end
         return previewState.transport.command(action,table.concat({y,alt,extra,...},' '))
     end
+    if not S and previewState.transport.busy() and cmd~='stop' and cmd~='status' and cmd~='pos' then return say('Transportation journey active. Use //pn stop first.') end
     if cmd=='log' then return say(journey.command(name)) end
     if cmd=='preload' then
         local previous=cache.mode()
@@ -2497,7 +2501,7 @@ do
                 end
             end,
             state=function()
-                return {zone=zone(),busy=S~=nil,status=S and S.name or nil,
+                return {zone=zone(),busy=S~=nil or previewState.transport.busy(),status=S and S.name or nil,
                     stage=S and (S.mountState and S.mountState.pending and 'mounting' or S.task and S.stage or S.phase) or nil,
                     remaining=S and S.route and #S.route or nil,
                     cache=cache.status(),mark=mark,logging=journey.enabled()}

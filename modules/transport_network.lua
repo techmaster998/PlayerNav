@@ -4,12 +4,13 @@ local function finite(n,limit) return n and n==n and math.abs(n)<limit end
 function M.read(path,registry,fingerprint,catalog,extended,pause)
     local f=io.open(path,'rb');if not f then return nil,'Build Transportation graph in Manager first.' end
     local function fail(why) f:close();return nil,why end
-    local header=f:read('*l') or ''
-    local a,b,c=header:match('^PNTRANS1\t(%d+)\t(%d+)\t(%d+)$')
+    local header=(f:read('*l') or ''):gsub('\r$','')
+    local version,a,b,c=header:match('^PNTRANS([12])\t(%d+)\t(%d+)\t(%d+)$')
     if tonumber(a)~=fingerprint(registry.bytes,pause) or tonumber(b)~=catalog or tonumber(c)~=extended then return fail('Transportation graph is stale; rebuild in Manager.') end
     local g={nodes={},adj={},zones={},meshes={},networks={hp={},sg={}},count=0}
     local lines=0
     for line in f:lines() do
+        line=line:gsub('\r$','')
         lines=lines+1;if lines>500000 or #line>1024 then return fail('Oversized transportation graph.') end
         local z,h=line:match('^mesh\t(%d+)\t(%d+)$')
         if z then
@@ -21,7 +22,7 @@ function M.read(path,registry,fingerprint,catalog,extended,pause)
                 zone,x,y,z2=tonumber(zone),tonumber(x),tonumber(y),tonumber(z2)
                 local p=registry.byId[id]
                 if g.nodes[id] or not g.meshes[zone] or not finite(x,100000) or not finite(y,100000) or not finite(z2,100000) or
-                    not ((p and p.zone==zone and p.kind==kind and math.abs(p.x-x)<.015 and math.abs(p.y-y)<.015 and math.abs(p.z-z2)<=1.251) or
+                    not ((p and p.zone==zone and p.kind==kind and math.abs(p.x-x)<.015 and math.abs(p.y-y)<.015 and (math.abs(p.z-z2)<=1.251 or (version=='2' and p.source~='superwarp' and math.abs(p.z+z2)<=1.251))) or
                          (kind=='entry' and id:match('^g%d+a$')) or (kind=='exit' and id:match('^g%d+e$'))) then return fail('Invalid transportation node.') end
                 local n={id=id,zone=zone,kind=kind,x=x,y=y,z=z2,location=p}
                 g.nodes[id]=n;g.adj[id]={};g.count=g.count+1

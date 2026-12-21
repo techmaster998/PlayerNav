@@ -67,11 +67,20 @@ assert(planner.price(a,b,true)[1].gil==200)
 assert(planner.price(c,d,true)[2].tabs==10)
 local g=io.open(tmp,'wb')
 local fp=hash(reg.bytes,noop)
-g:write(('PNTRANS1\t%d\t12\t0\nmesh\t243\t42\nnode\t%s\t%d\tsg\t%.9f\t%.9f\t%.9f\n'):format(fp,sg.id,sg.zone,sg.x,sg.y,sg.z));g:close()
+g:write(('PNTRANS1\t%d\t12\t0\r\nmesh\t243\t42\r\nnode\t%s\t%d\tsg\t%.9f\t%.9f\t%.9f\r\n'):format(fp,sg.id,sg.zone,sg.x,sg.y,sg.z));g:close()
 assert(network.read(tmp,reg,hash,12,0,noop))
 assert(not network.read(tmp,reg,hash,13,0,noop))
 g=io.open(tmp,'ab');g:write('edge\tsg:3\tmissing\twalk\t1\n');g:close()
 assert(not network.read(tmp,reg,hash,12,0,noop));os.remove(tmp)
+-- PNTRANS2 allows a narrowly validated server candidate mirror, never a
+-- changed authoritative landing. PNTRANS1 cannot claim the new correction.
+local function mirror_fixture(version,q)
+    local f=assert(io.open(tmp,'wb'))
+    f:write(('PNTRANS%d\t%d\t12\t0\nmesh\t%d\t42\nnode\t%s\t%d\t%s\t%.9f\t%.9f\t%.9f\n'):format(version,fp,q.zone,q.id,q.zone,q.kind,q.x,q.y,-q.z));f:close()
+    local result=network.read(tmp,reg,hash,12,0,noop);os.remove(tmp);return result
+end
+assert(mirror_fixture(2,sg0) and not mirror_fixture(1,sg0))
+assert(not mirror_fixture(2,hp3))
 print('Transportation: 219 locations, strict menu decoding, character isolation, Pareto caps, unknown unlocks, stale graph OK')
 -- Offline coordinator: no real input or packets are sent. Existing walking
 -- is stubbed only at the boundary. Verify menu, future mesh and same-session

@@ -538,7 +538,7 @@ Acceptance: repeat Jugner -> Batallia mounted, verify full-resolution
 Current zone and Entire journey maps, and check the latest diagnostics
 for any remaining stop or long load. Main is unchanged.
 
-## Experimental transportation (0.9.0-test.2)
+## Experimental transportation (0.9.0-test.3)
 See [TRANSPORTATION.md](TRANSPORTATION.md) for the separate Manager graph,
 character unlock detection, three route alternatives, budgets, assisted warp
 handoffs and the offline simulator. Existing walking behavior is unchanged.
