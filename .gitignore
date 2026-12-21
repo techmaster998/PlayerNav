@@ -36,3 +36,6 @@ PreviewCache/
 
 /data/terrain-avoid.tsv
 /data/friends.tsv
+
+/data/transport-network.tsv
+/data/transport-profile/

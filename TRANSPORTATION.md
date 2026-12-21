@@ -1,0 +1,105 @@
+# 0.9.0 transportation development checkpoint
+
+Experimental only. Feature-Testing; no Main merge. Existing marks, friends,
+mounts, walking routes, previews and their caches retain the existing command
+behavior. The transport features are explicit opt-in through Travel or the
+`transport` command. The normal walking follower owns every walking segment.
+
+## Sources and validation
+
+- SuperWarp, Akaden (BSD-3-clause notice retained in modules):
+  https://github.com/AkadenTK/superwarp/blob/master/map/homepoints.lua
+  blob 24c087b7a2499a4d2cf8713367eb08921b857e97;
+  https://github.com/AkadenTK/superwarp/blob/master/map/survivalguides.lua
+  blob 6d8a3626fc8c4b1f05756609a95997d35aa7fabe.
+  121 Home Points (index 67 is deliberately absent), 98 Survival Guides.
+  Home Point unlock bit offset 32, SG offset 96 plus per-guide unlock offset.
+- Missing HP candidate landing coordinates and fee-group facts checked against
+  https://github.com/LandSandBoat/server/blob/base/scripts/globals/homepoint.lua
+  blob addd9c7258ba4c250562b9b793efbd55124effac. SG candidate landings cross-checked
+  by index AND zone against
+  https://github.com/project-topaz/topaz/blob/master/scripts/globals/survival_guide_map.lua
+  blob f1c724f284c33b67ee490577c421b1700128817e.
+  These are factual candidate coordinates, not imported server implementations.
+  Server XYZ was normalized to PNAV X-Y-horizontal, Z-height. All must pass
+  actual baked mesh floor validation; NPC presence, identity, and reach must
+  also be checked in-game. Candidate landing is not necessarily the NPC itself.
+- Windower packet field definitions:
+  https://github.com/Windower/Lua/blob/dev/addons/libs/packets/fields.lua
+  blob 770d84081df549099c403ffee3c73945793c9f60.
+  0x034 menu packet, 32-byte parameters, NPC ID/index/zone/menu identity.
+  Home Point menus 8700–8704; Survival Guide 8500/8501. No packets injected.
+  Rhapsody in White key item ID 2884 verified against Windower Resources.
+- Fee estimates: same-city HP may be free; other HP 500/1000 gil; SG
+  1000 gil or 50 tabs; Rhapsody in White reduces fees by 80%; SG menu
+  8501 indicates Thrifty Transit. Actual game menu is authoritative.
+  https://ffxi.gamerescape.com/wiki/Survival_Guide
+  https://ffxi.gamerescape.com/wiki/Rhapsody_in_White
+  https://wiki.zenithxi.com/index.php/Home_Point
+
+## Setup and initial test
+
+1. Update PlayerNav and PlayerNavManager from Feature-Testing. Open Manager,
+   Transportation, then Build transportation graph, pointing to the existing
+   mesh folder. No PNAV or world-index rebuild necessary. The separate graph
+   is `data/transport-network.tsv`; audit failures in diagnostics.
+2. Reload PlayerNav. In game, visit/open any Home Point and any Survival Guide
+   normally. Close each menu normally. This automatically learns each
+   network's unlock state, persists locally by character, and observes tabs.
+   Unobserved entries are never eligible for a warp. No guessing based on
+   storyline progress or requirement for another addon.
+3. `//pn transport status`, then Travel tab or
+   `//pn transport search Northern San`. U/L/? means unlocked/locked/unknown.
+   Use `//pn transport goto sg:0` for a physical walking destination.
+4. Set explicit trip limits with `//pn transport gil 2000`,
+   `//pn transport tabs 50`. Defaults 5000 gil, 50 tabs; Balanced values 200
+   gil/minute and 20 gil/tab. Cheapest minimizes equivalent currency cost then
+   travel time; Fastest minimizes time under both caps; Balanced combines them.
+5. `//pn transport preview Church` (replace with your saved mark) or preview a
+   location by ID. Marks tab includes a transportation preview button.
+   Travel shows all alternatives, areas, and warp transitions. Begin from
+   the same position; the addon validates landing mesh and live NPC before
+   asking for a warp.
+6. **Assisted warp in this checkpoint**: open the indicated NPC normally,
+   check the destination and fee in the retail menu, then select manually.
+   Do not accept a higher fee than the preview. The addon observes the menu,
+   verifies known unlock and available balance, confirms the target zone and
+   landing point (including same-zone HP), waits for stable movement, then
+   resumes walking automatically. Wrong or unverified arrival, timeout, stale
+   mesh, failed walking, stop, and logout abort. Resume by previewing again.
+   The addon never initiates a currency payment or synthesizes an NPC response.
+7. Offline simulator: with Lua5.1 or LuaJIT installed, from addon root run
+   `lua tools/transport-simulator.lua hp:0 hp:3 5000 50 discounted`.
+   Use all/none/discounted or a local PNUNLOCK1 profile path. This uses the
+   runtime solver and reports CPU time separately from graph loading.
+
+## Resume checklist
+
+- [x] Source identities, bit offsets, fee model and coordinate axis verification;
+      full stable registry (219 candidate coordinates).
+- [x] Manager separate transport graph, floor/component/reciprocal-link checks,
+      cancellation, provenance, visual inspection, Windows CI executable.
+- [x] Runtime profile, passive menu observations, search and direct physical
+      transportation-location destinations.
+- [x] Pareto multiresource route solver, source/destination live attachments,
+      three modes, independent caps, optional mount speed estimate.
+- [x] Assisted handoff, real destination payload recheck, same-zone arrival
+      confirmation, live walking continuation, Travel preview/controls.
+- [x] Offline simulator and synthetic regressions. Actual performance on real
+      full-world graph has not been measured.
+- [ ] Retail testing: confirm candidate coverage, live 0x034 decoding on
+      HP/SG, expansion masks, city/dungeon pricing, free events, mount/dismount,
+      differing character progress, same-zone warp arrival and failure cases.
+- [ ] Capture real menu exchanges / quote evidence and implement opt-in
+      automatic warp execution with fresh price validation and cancellation.
+      Do not automate payment based solely on a guessed fee or old packet.
+- [ ] Extend multimodal visualization into full Journey map atlas with per-leg
+      cached corridor geometry; this checkpoint shows the full typed route
+      in Travel and the actual currently executing walking segment in Journey.
+- [ ] Optional offline import of prior AutoAttack menu-cache data if its exact
+      schema and provenance can be validated; current passive detection is
+      self-contained.
+- [ ] Performance: benchmark the real world graph and optimize repeated preview
+      endpoint attachments / graph caching. Goal <2–3s for warm full preview;
+      target, not yet verified.
+- [ ] Release only after live validation and user approval.

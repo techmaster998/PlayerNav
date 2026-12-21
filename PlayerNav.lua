@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.9.0-test.1'
+_addon.version = '0.9.0-test.2'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -65,6 +65,7 @@ local function finish(t)
     else
         previewState.pending=nil;journeyView.cancel_preview()
     end
+    if previewState.transport then previewState.transport.finished(t) end
 end
 local function aa(t) windower.send_command('lua c autoattack '..t) end
 -- Read-only status duration tracking, using the same clock as AutoAttack.
@@ -2034,6 +2035,68 @@ local function go_zone(z,m,goal,dest,preview)
         job.tripReady,job.routeName=trip,detail
     end)
 end
+-- Transportation is an optional coordinator layered on the established
+-- walking follower. Existing mark and walking commands stay unchanged.
+do
+    local factory=assert(loadfile(windower.addon_path..'modules/transport_service.lua'))()
+    previewState.transport=factory({
+        root=windower.addon_path,clock=clock,zone=zone,position=position,nav=nav,
+        ensure=ensure_diagnostics,say=say,file=cache.file,
+        raw=function() return windower.ffxi.get_mob_by_target('me') end,
+        identity=function()
+            local p,i=windower.ffxi.get_player(),windower.ffxi.get_info()
+            if not p or not i or i.logged_in==false or not p.name or not p.name:match('^%a+$') then return end
+            local server=i.server or i.world or p.id
+            if server==nil then return end
+            return tostring(server):gsub('[^%w_%-]','_')..'-'..p.name:lower()
+        end,
+        gil=function()
+            if windower.ffxi.get_items then
+                local ok,items=pcall(windower.ffxi.get_items)
+                if ok and items then return tonumber(items.gil) end
+            end
+        end,
+        discount=function()
+            if windower.ffxi.get_key_items then
+                local ok,items=pcall(windower.ffxi.get_key_items)
+                if ok then for _,id in pairs(items or {}) do if id==2884 then return true end end end
+            end
+            return false
+        end,
+        speed=function(z) return previewState.mounts.expected(z) and 8.1 or 4.5 end,
+        npc=function(i) return windower.ffxi.get_mob_by_index and windower.ffxi.get_mob_by_index(i) end,
+        find_npc=function(p,matches)
+            local found
+            for _,n in pairs(windower.ffxi.get_mob_array and windower.ffxi.get_mob_array() or {}) do
+                if locations.npc(n) and matches(p,n) then if found then return end;found=n end
+            end
+            return found
+        end,
+        mark=destinations.get,idle=function() return S==nil end,
+        set_task=function(phase,name) S={phase=phase,name=name,zone=zone()} end,
+        clear_task=function()
+            if S and (S.phase=='transport_plan' or S.phase=='transport_wait') then stopmove();S=nil end
+        end,
+        load=function(z,pause)
+            local file=cache.file(z);if not file then return end
+            if z==zone() then return cache.get(z,file,pause) end
+            return nav.load(file,pause)
+        end,
+        walk=function(target)
+            local m,z=position(),zone()
+            if S or not m or not z or not has_mesh(z) or not has_mesh(target.zone) then return false end
+            local dest={zone=target.zone,x=target.x,y=target.y,z=target.z,name=target.name or (target.location and target.location.name)}
+            if z==dest.zone then begin_mesh(z,m,dest,'goto') else go_zone(z,m,dest.zone,dest,false) end
+            return S~=nil
+        end,
+    })
+    windower.register_event('incoming chunk',function(id,data)
+        if id==0x034 then
+            local ok,err=pcall(previewState.transport.incoming,data)
+            if not ok then journey.event('TRANSPORT_MENU_ERROR',tostring(err)) end
+        end
+    end)
+end
 local function waypoint(cmd,option)
     local m,z=position(),zone()
     if cmd=='status' then
@@ -2132,6 +2195,12 @@ local function command(cmd,name,y,alt,extra,...)
         elseif action=='remove' then ok,why=f.remove(y)
         else return say('Use //pn friends [list|add NAME|remove NAME|share on/off|cancel].') end
         return say(ok and 'Friend list updated.' or why)
+    end
+    if cmd=='transport' then
+        local action=(name or 'status'):lower()
+        if action=='cancel' and S then return finish('Stopped.') end
+        if S and action~='status' and action~='search' and action~='filter' then return say('Stop navigation first.') end
+        return previewState.transport.command(action,table.concat({y,alt,extra,...},' '))
     end
     if cmd=='log' then return say(journey.command(name)) end
     if cmd=='preload' then
@@ -2349,7 +2418,7 @@ local function command(cmd,name,y,alt,extra,...)
     elseif cmd=='status' then say(S and (S.name..': '..S.phase..' (zone '..tostring(S.zone or '?')..')') or ('Idle. Saved player: '..(last_player or 'none')))
         waypoint('status')
         if cache.status() then say(cache.status()) end
-    else say('//pn gui | begin | cancel | history | marks | mark <name> | export <name> | import CODE [name] | friends | friend NAME | visit <name> | npc [name] | snapshot | mesh | maps | mark | route [zone] | travel <zone> | learn | return [travel|aa] | retrace | goto X Y Z | find <name> | search [free|fresh|quiet|legacy] | follow <name> | farm [name] | handoff [name] | stop | status | pos | mount [on|off|random|chocobo|select] | ffxidb [on|off|status] | preload [balanced|low|off|status] | quiet [on|off|status|debug]') end
+    else say('//pn gui | transport | begin | cancel | history | marks | mark <name> | export <name> | import CODE [name] | friends | friend NAME | visit <name> | npc [name] | snapshot | mesh | maps | mark | route [zone] | travel <zone> | learn | return [travel|aa] | retrace | goto X Y Z | find <name> | search [free|fresh|quiet|legacy] | follow <name> | farm [name] | handoff [name] | stop | status | pos | mount [on|off|random|chocobo|select] | ffxidb [on|off|status] | preload [balanced|low|off|status] | quiet [on|off|status|debug]') end
 end
 local function zoneName(id)
     local entry=id and res.zones and res.zones[id]
@@ -2404,7 +2473,8 @@ do
         return factory({
             version=_addon.version,command=command,marks=destinations.list,getMark=destinations.get,
             edit=edit_destination,zoneName=zoneName,
-            friends=previewState.friends,
+            friends=previewState.friends,transport=previewState.transport,
+            transportSearch=function() pcall(windower.send_command,'type "//pn transport filter "') end,
             captureMark=function()
                 local m,z=position(),zone()
                 if m and z and z>0 then return {zone=z,x=m.x,y=m.y,z=m.z,mapid=locations.map(m)} end
@@ -2486,6 +2556,11 @@ local function movement_tick()
     -- Sample only local waypoint tests at higher frequency. Preserve the
     -- existing 200 ms player search and Tomb planner cadence.
     local now=clock()
+    if previewState.transport then
+        local ok,handled=pcall(previewState.transport.tick,now)
+        if not ok then finish('Transportation stopped: '..tostring(handled));return end
+        if handled then return end
+    end
     if not S then
         local err=cache.tick(now)
         if err then say(err) end
@@ -2728,8 +2803,9 @@ windower.register_event('zone change',function(newZone)
     cache.reset(newZone or zone())
     if mark then mark.gap=true;mark.points={} end
     geo_checkpoint=nil;last_seen=nil;stopmove()
-    if not S then return end
     local z=newZone or zone()
+    if previewState.transport and previewState.transport.zone_changed(z) then return end
+    if not S then return end
     if S.phase=='learn' then
         local ok,msg=pcall(exits.save,S,z,clock())
         return finish(ok and msg or 'Could not save exit.')
@@ -2742,6 +2818,7 @@ windower.register_event('zone change',function(newZone)
     elseif S.phase~='travel' and S.phase~='query' then finish('Zone changed; stopped.') end
 end)
 windower.register_event('logout',function()
+    if previewState.transport then previewState.transport.logout() end
     previewState.friends.cancel()
     previewState.friendReadyAt=clock()+3
     journeyPreview.clear()
@@ -2750,6 +2827,7 @@ windower.register_event('logout',function()
     journey.close_profile()
 end)
 windower.register_event('unload',function()
+    if previewState.transport then previewState.transport.stop() end
     previewState.friends.cancel()
     journeyPreview.clear()
     if gui then pcall(gui.destroy);gui=nil end

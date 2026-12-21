@@ -11,6 +11,7 @@ return function(api,clock,path)
     local press,nextTick,signature=nil,0,nil
     local modal,notice=nil,nil
     local friendsOpen,friendPage,friendSelected=false,1,nil
+    local transportPage,transportSelected,transportChoice,transportFilter=1,nil,nil,nil
     local mapOpen,mapMode,mapFocus=false,'atlas',false
     local compact=false
     local compactPath=path..'.compact'
@@ -554,6 +555,10 @@ return function(api,clock,path)
                 line(('X %.2f   Y %.2f   Z %.2f'):format(chosen.x,chosen.y,chosen.z))
                 cells(button(' Preview route ',22,'preview:'..selected,preview(chosen.name),not state.busy),
                     button(' Visit mark ',22,'visit:'..selected,run('visit',chosen.name),not state.busy,'good'))
+                if api.transport then
+                    line('[ Preview with transportation ]',state.busy and 'muted' or 'action',not state.busy and 'transport-mark' or nil,
+                        not state.busy and function() api.command('transport','preview',chosen.name);tab='Travel';scrollOffset=1 end or nil)
+                end
                 cells(button(' Rename ',22,'rename:'..selected,function()startEdit('rename',chosen)end,not state.busy),
                     button(' Delete ',22,'delete:'..selected,function()startEdit('delete',chosen)end,not state.busy,'stop'))
                 line('[ Copy location code ]',state.busy and 'muted' or 'action',not state.busy and 'export:'..selected or nil,
@@ -599,6 +604,78 @@ return function(api,clock,path)
             line('//pn route <zone ID or name>','muted')
             line('//pn travel <zone ID or name>','muted')
             line('Choose saved destinations in Marks.','muted')
+            if api.transport then
+                local t=api.transport.view()
+                local cfg=t.settings
+                if cfg then
+                    line('Transportation','title')
+                    cells(button(' Fastest ',15,'transport-fastest',function()api.command('transport','mode','fastest')end,not state.busy,cfg.mode=='fastest' and 'selected' or 'action'),
+                          button(' Cheapest ',15,'transport-cheapest',function()api.command('transport','mode','cheapest')end,not state.busy,cfg.mode=='cheapest' and 'selected' or 'action'),
+                          button(' Balanced ',15,'transport-balanced',function()api.command('transport','mode','balanced')end,not state.busy,cfg.mode=='balanced' and 'selected' or 'action'))
+                    line(('Trip caps: %dg | %d tabs'):format(cfg.gil,cfg.tabs))
+                    cells(button(' Gil -500 ',11,'transport-gil-minus',function()api.command('transport','gil',tostring(math.max(0,cfg.gil-500)))end,not state.busy),
+                          button(' Gil +500 ',11,'transport-gil-plus',function()api.command('transport','gil',tostring(math.min(10000000,cfg.gil+500)))end,not state.busy),
+                          button(' Tabs -10 ',11,'transport-tabs-minus',function()api.command('transport','tabs',tostring(math.max(0,cfg.tabs-10)))end,not state.busy),
+                          button(' Tabs +10 ',11,'transport-tabs-plus',function()api.command('transport','tabs',tostring(math.min(10000000,cfg.tabs+10)))end,not state.busy))
+                    if t.planning then
+                        line('Comparing routes...','good')
+                        line('[ Cancel planning ]','stop','transport-cancel',function()api.command('transport','cancel')end)
+                    elseif t.preview or t.active then
+                        local plan=t.preview
+                        local selectedRoute=t.active and t.active.plan or nil
+                        local graph=plan and plan.graph or t.active.graph
+                        if plan then
+                            transportChoice=transportChoice or plan.mode
+                            for _,mode in ipairs({'fastest','cheapest','balanced'}) do
+                                local r=plan.results[mode];local v=mode
+                                line(r.error and (mode..': unavailable') or ('%s | ~%dm %02ds | %dg / %dt'):format(mode,math.floor(r.time/60),math.floor(r.time%60),r.gil,r.tabs),
+                                    transportChoice==mode and 'selected' or (r.error and 'muted' or 'action'),
+                                    not r.error and 'transport-choice:'..mode or nil,not r.error and function()transportChoice=v end or nil)
+                            end
+                            selectedRoute=plan.results[transportChoice]
+                            cells(button(' Begin selected route ',27,'transport-begin',function()api.command('transport','begin',transportChoice)end,selectedRoute and not selectedRoute.error and not state.busy,'good'),
+                                  button(' Cancel ',18,'transport-cancel',function()api.command('transport','cancel')end,true))
+                        else
+                            line(('Active: %s | leg %d/%d'):format(selectedRoute.mode,t.active.index,#t.active.legs),'good')
+                            line('[ Stop transportation ]','stop','transport-stop',run('stop'))
+                        end
+                        if selectedRoute and selectedRoute.edges then
+                            line('Planned route','title')
+                            local prevZone
+                            for _,e in ipairs(selectedRoute.edges) do
+                                local a,b=graph.nodes[e.from],graph.nodes[e.to]
+                                if not prevZone then line(api.zoneName(a.zone),'normal');prevZone=a.zone end
+                                if e.kind=='hp' or e.kind=='sg' then
+                                    line(('%s warp: %s'):format(e.kind:upper(),api.zoneName(b.zone)),'good')
+                                elseif b.zone~=prevZone then line('Walk > '..api.zoneName(b.zone)) end
+                                prevZone=b.zone
+                            end
+                            line('Warps require selection in the game menu.','muted')
+                        end
+                    else
+                        local list=t.list or {}
+                        if transportFilter~=t.filter then transportFilter=t.filter;transportPage=1;transportSelected=nil end
+                        line(('%d locations | %s'):format(#list,t.filter~='' and t.filter or 'All'),'title')
+                        cells(button(' Search... ',22,'transport-search',api.transportSearch,not state.busy and api.transportSearch~=nil),
+                              button(' Clear search ',22,'transport-clear',function()api.command('transport','filter','')end,not state.busy))
+                        local pages=math.max(1,math.ceil(#list/6));transportPage=math.min(transportPage,pages)
+                        for i=(transportPage-1)*6+1,math.min(#list,transportPage*6) do
+                            local p=list[i];local status=t.unlocks[p.id] or '?'
+                            line(status..' '..p.id..' '..p.name,p.id==transportSelected and 'selected' or 'action','transport-location:'..p.id,
+                                function()transportSelected=p.id end)
+                        end
+                        cells(button(' < Previous ',14,'transport-prev',function()transportPage=transportPage-1 end,transportPage>1),
+                              item((' %d / %d '):format(transportPage,pages),15,'muted'),
+                              button(' Next > ',15,'transport-next',function()transportPage=transportPage+1 end,transportPage<pages))
+                        if transportSelected then
+                            cells(button(' Preview travel ',22,'transport-preview',function()transportChoice=nil;api.command('transport','preview',transportSelected)end,not state.busy),
+                                  button(' Walk to unlock ',22,'transport-walk',function()api.command('transport','goto',transportSelected)end,not state.busy))
+                        end
+                        line('U unlocked | L locked | ? not observed','muted')
+                    end
+                    if t.status then line(t.status,'muted') end
+                else line(t.status or 'Transportation unavailable.','muted') end
+            end
             line('[ Status in chat ]','action','status',run('status'))
         elseif tab=='Journey' then
             local view=api.journey and api.journey()

@@ -58,6 +58,8 @@ jobs:
             lua5.1 "tests/$test.lua"
             luajit "tests/$test.lua"
           done
+      - name: Transportation registry, profile, constrained route and handoff regressions
+        run: lua5.1 tests/transport.lua && luajit tests/transport.lua
       - name: Report synthetic timings without machine-specific pass thresholds
         run: |
           lua5.1 tools/performance/benchmark.lua
