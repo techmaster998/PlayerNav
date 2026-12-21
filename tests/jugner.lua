@@ -26,13 +26,21 @@ for _,cmd in ipairs({'route','travel'}) do
     events['addon command'](cmd,'105')
     for i=1,5 do now=now+.06;events.prerender() end
     local log=table.concat(messages,'\n')
-    assert(log:find('sample 8/14: no mesh coverage',1,true),log)
-    assert(log:find('Probe 588.55',1,true) and log:find('No validated exit',1,true),log)
+    assert(log:find('No validated walking exit',1,true),log)
 end
 io.open=open
 print('Jugner exit rejection OK')
 local C=dofile('modules/crossings.lua')
 local function yes() return true end
+-- Detailed gate diagnostics are no longer echoed to chat. Exercise the
+-- actual binder on the same fixture so the coordinates remain covered.
+local actual=dofile('modules/pnav.lua')
+local tmp=os.tmpname()
+local out=assert(io.open(tmp,'wb'));out:write(floor);out:close()
+local sample=assert(actual.load(tmp,yes));os.remove(tmp)
+local accepted,why,probe=C.bind(actual,sample,actual.start(sample,m,yes),C.route(104,105,yes,m)[1],yes)
+assert(not accepted and why:find('sample 8/14: no mesh coverage',1,true),why)
+assert(probe:find('Probe 588.55',1,true),probe)
 local function check(miss,reason)
     local edge=C.route(104,105,yes,m)[1]
     local count=0

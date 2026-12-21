@@ -873,7 +873,7 @@ return function(api,clock,path)
     function M.mapRequest()
         if not hidden and expanded and tab=='Journey' and mapOpen and textureAvailable then return mapRequestMode,mapCompanionMode end
     end
-    function M.mapReady(mode)
+    local function mapReady(mode)
         if hidden or not expanded or tab~='Journey' or not mapOpen or not textureAvailable then return end
         if mode==mapRequestMode then
             refresh(false)
@@ -886,13 +886,23 @@ return function(api,clock,path)
             end
         end
     end
+    function M.mapReady(mode)
+        local probe=package.loaded.PlayerNavFrameProbe
+        if not probe then return mapReady(mode) end
+        local t=clock()
+        mapReady(mode)
+        probe.bind=(clock()-t)*1000
+    end
     function M.tick()
+        local probe=package.loaded.PlayerNavFrameProbe
+        local started=probe and clock()
         if press and windower.has_focus and not windower.has_focus() then
             if press.moved then savePosition() end
             press=nil
         end
         local now=clock()
         if now>=nextTick then nextTick=now+.5;refresh(false) end
+        if probe then probe.gui=(clock()-started)*1000 end
     end
     function M.destroy()
         cancelEdit();press=nil;hidden=true;captured={}

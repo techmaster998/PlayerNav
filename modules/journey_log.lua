@@ -2,6 +2,22 @@
 local M={}
 function M.open(dir,clock,legacy,ensure)
     local J={}
+    local probe
+    if windower and windower.register_event and windower.addon_path then
+        local factory=loadfile(windower.addon_path..'modules/FrameProbe.lua')
+        if factory then
+            probe=factory('module')(dir,ensure or function()return true end,
+                function(msg)windower.add_to_chat(207,'[PN] '..msg)end,_addon.version)
+            -- Registered before both PlayerNav render callbacks. The previous
+            -- frame's work is paired with the interval ending at this call.
+            windower.register_event('prerender',function()
+                if probe.active then probe.frame(clock(),'partial') end
+                if not probe.active and package.loaded.PlayerNavFrameProbe==probe then
+                    package.loaded.PlayerNavFrameProbe=nil
+                end
+            end)
+        end
+    end
     local file,path,last,started,nextSample,bytes
     local enabled=true
     local previous,metrics,leg,perf
@@ -95,6 +111,7 @@ function M.open(dir,clock,legacy,ensure)
             1000*p.interval/math.max(1,p.intervals),1000*p.maxInterval,collectgarbage('count')))
     end
     function J.performance(now,elapsed,mode)
+        if probe and probe.active then probe.measured(elapsed,mode) end
         if not file then return end
         if perf and (perf.mode~=mode or now-perf.start>=5) then
             perf_summary(perf);perf=nil
@@ -120,6 +137,12 @@ function M.open(dir,clock,legacy,ensure)
     end
     function J.enabled() return enabled end
     function J.command(option)
+        if option=='profile' or option=='endprofile' or option=='cancelprofile' then
+            if not probe then return 'Frame profiler unavailable.' end
+            probe.command(option=='profile' and 90 or option=='endprofile' and 'stop' or 'cancel','pnav')
+            package.loaded.PlayerNavFrameProbe=probe.active and probe or nil
+            return probe.active and 'Frame capture active. //pn log endprofile to finish early.' or 'Frame capture inactive.'
+        end
         if option=='off' then J.finish('Logging disabled');enabled=false;return 'Journey logging off.' end
         if option=='on' then enabled=true;return 'Journey logging on (next journey).' end
         if option=='last' then

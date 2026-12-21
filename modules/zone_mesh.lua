@@ -132,6 +132,8 @@ return function(nav,res,clock)
         local firstStage=warm.stage
         local ok,result=coroutine.resume(warm.task)
         local duration=math.max(0,clock()-started)
+        local probe=package.loaded.PlayerNavFrameProbe
+        if probe then probe.warm=duration*1000 end
         warm.steps=warm.steps+1;warm.work=warm.work+duration
         warm.maxSlice=math.max(warm.maxSlice,duration)
         warm.next=clock()+policy.interval

@@ -142,6 +142,11 @@ return function(view,nav,map,load,clock,render,name,notice)
         end
         local duration=clock()-started
         if duration>.012 then nextTick=now+math.min(.5,duration*4) end
+        local probe=package.loaded.PlayerNavFrameProbe
+        if probe then
+            probe.worker=duration*1000
+            probe.kind=job and renderMode or 'future-route'
+        end
         return completed,true
     end
     return M
