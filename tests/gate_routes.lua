@@ -21,6 +21,25 @@ assert(not nav.cached_plan(g,1,1,target,stored,no),'Wrong arrival polygon reused
 assert(not nav.cached_plan(g,0,1,p(6,7,0),stored,no),'Different goal reused')
 stored.hash=stored.hash+1
 assert(not nav.cached_plan(g,0,1,target,stored,no),'Stale mesh reused')
+stored.hash=cache.fingerprint(bytes,no)
+local resumed,how=nav.resume_cached(g,{id=0},{id=1},target,stored,no)
+assert(how=='exact' and #resumed==2 and resumed[2].x==4)
+resumed,how=nav.resume_cached(g,{id=1},{id=1},target,stored,no)
+assert(how=='suffix' and #resumed==1)
+local short={hash=stored.hash,route={target}}
+resumed,how=nav.resume_cached(g,{id=0},{id=1},target,short,no)
+assert(how=='adjacent' and #resumed==2 and resumed[2].poly==0 and resumed[2].x==4)
+assert(not nav.resume_cached(g,{id=0},{id=1},target,short,no,{[0]={[1]=true}}))
+assert(not nav.resume_cached(g,{id=0},{id=1},target,stored,no,{[0]={[1]=true}}))
+assert(not nav.resume_cached(g,{id=nil},{id=1},target,stored,no))
+assert(not nav.resume_cached(g,{id=0},{id=0},target,stored,no))
+assert(not nav.resume_cached(g,{id=0},{id=1},p(6,7,0),stored,no))
+stored.hash=stored.hash+1
+assert(not nav.resume_cached(g,{id=0},{id=1},target,stored,no))
+stored.hash=stored.hash-1
+assert(nav.near_connected(g,0,1,no) and not g.regions)
+print('Cached arrival exact/suffix/neighbor, floor, fingerprint and avoid checks passed')
+
 
 local old=io.open
 local rows={'PNROUTE1\t2\t12\t34\t56','c1\tc2\t5\t0,0,0\t1,3,4,0'}
@@ -42,6 +61,17 @@ io.open=old
 
 windower={addon_path='./'}
 local crossings=dofile('modules/crossings.lua')
+-- A verified cached corridor proves the exit approach without flooding the
+-- region. Trigger samples still use the live mesh and reject wrong floors.
+local gate={from=1,to=2,a=p(7,7,0),b=p(7,6,0)}
+local hit=nav.start(g,p(1,1,0),no)
+local approach=nav.probe(g,gate.a,no)
+local prepared=assert(nav.resume_cached(g,hit,approach,gate.a,stored,no))
+assert(crossings.bind(nav,g,hit,gate,no,prepared,approach))
+assert(not g.regions,'Valid cached exit must not label the entire region')
+gate.b=p(20,20,0)
+assert(not crossings.bind(nav,g,hit,gate,no,prepared,approach),'Cached path must not bypass crossing validation')
+
 local function e(key,from,to)return{key=key,from=from,to=to,a=p(0,0,0),b=p(1,0,0),arrival=p(0,0,0),auto=true}end
 local a,b,c,d,f=e('c1',1,2),e('c2',2,3),e('c3',1,4),e('c4',4,5),e('c5',5,3)
 local graph={[1]={[2]={a},[4]={c}},[2]={[3]={b}},[4]={[5]={d}},[5]={[3]={f}}}

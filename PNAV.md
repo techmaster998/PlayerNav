@@ -247,13 +247,16 @@ Zones have independent coordinate systems. These panels are schematics of
 the existing coarse mesh corridor and neighbors, not a single geographically
 registered world map or the official FFXI map. Stacked floors can overlap.
 Future sections initially use known arrival/exit coordinates or an unknown
-path indicator. With Entire journey selected, a display-only coroutine
-loads and calculates one future leg at a time, outside the live zone cache,
-with a small per-tick budget. It never changes the itinerary or starts movement;
-it pauses during live planning and zone transitions, and cancels when the
-map closes or the route changes. Predicted arrivals and exits are not live
-validated, so estimates remain marked `*`. The live local plan replaces
-the preview when you actually enter a zone; completed compact tiles remain.
+path indicator. A cooperative coroutine loads and calculates one missing
+future leg at a time, outside the live zone cache, with a small per-tick
+budget. As of 0.8.10-test.6 it saves the actual route in the active itinerary,
+as well as the map and distance. Balanced/Low impact background preload
+also fills gaps when the panel is closed or Current zone is selected.
+Off disables this extra background planning, but Entire journey can still
+request previews. It never starts movement or changes the selected zone
+sequence; live planning and zoning take priority. Predicted arrivals and
+exits remain estimates until the live route is validated; completed compact
+tiles remain.
 No mesh rebaking, Manager changes, map assets or world-index regeneration
 are required. Four rotating atlas BMP files in `PlayerNav/cache/` are
 separate from meshes and diagnostics. No per-frame rasterization occurs.
@@ -391,8 +394,18 @@ planned from actual/predicted positions before departure when a matching
 index is present. A cached corridor is reconstructed from the live mesh only
 if the fingerprint, actual start/goal polygons and all reciprocal links
 match. The usual live crossing checks, movement readiness, stuck recovery,
-detours and A* fallback remain in force. Stale hashes, missing routes, novel
-learned crossings and different arrival polygons use normal planning.
-Cache generation and cost-based routing are independent of the opt-in map
-image feature. A separate begin/cancel journey confirmation UI remains
-future work.
+detours and A* fallback remain in force. Since 0.8.10-test.6, an actual
+arrival on a later polygon of the certified corridor can use its remaining
+suffix, or attach through one reciprocal portal near its beginning. The
+verified corridor proves the route to the exit without a full component
+scan; short crossing samples are still verified on the loaded mesh. Stale
+hashes, invalid/missing routes and unrelated arrival polygons use normal
+planning. The active itinerary is retained in memory across zoning, not
+across addon reloads or logout. The usual three-second settle allowance,
+mesh verification and movement readiness checks remain; they are not A*.
+
+Journey diagnostics include `ROUTE_CACHE` when a missing future corridor is
+stored, and `ROUTE_RESUME` (exact/suffix/adjacent or a fallback reason) when
+arriving. Successful reuse prints `PNAV cached` rather than `PNAV A*`.
+No Manager update/rebake/reindex is needed. Cache generation and cost-based
+routing are independent of the opt-in map image feature.

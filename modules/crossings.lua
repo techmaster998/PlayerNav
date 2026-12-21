@@ -240,8 +240,8 @@ end
 
 -- Trigger centers are above the ground. Estimate the floor from the paired
 -- landing box, then sample actual PNAV heights out to the crossing.
-function C.bind(nav,g,start,e,pause)
-    local a=nav.probe(g,e.a,pause)
+function C.bind(nav,g,start,e,pause,corridor,approach)
+    local a=approach or nav.probe(g,e.a,pause)
     local function reject(stage,p,hit,reason)
         reason=reason or (not hit.nearest and 'no mesh coverage' or
             not hit.id and 'height mismatch' or 'separate regions')
@@ -249,7 +249,11 @@ function C.bind(nav,g,start,e,pause)
             nav.report(g,'Probe',p,hit,pause)
     end
     if not start.id then return false,'No matching player floor.' end
-    if not nav.pair(g,start,a,pause) then return reject('approach',e.a,a) end
+    -- The caller has rebuilt every portal of this corridor on the current
+    -- mesh. It is already a positive proof of start-to-approach connectivity.
+    local certified=a.id and corridor and #corridor>0 and
+        corridor[#corridor].poly==start.id and corridor[1].poly==a.id
+    if not certified and not nav.pair(g,start,a,pause) then return reject('approach',e.a,a) end
     local n=math.ceil(dist(e.a,e.b)/.6)
     local h=a.z
     local heights={h}
@@ -257,7 +261,8 @@ function C.bind(nav,g,start,e,pause)
         local t=i/n
         local p={x=e.a.x+(e.b.x-e.a.x)*t,y=e.a.y+(e.b.y-e.a.y)*t,z=h}
         local hit=nav.probe(g,p,pause)
-        if not nav.pair(g,a,hit,pause) then
+        if not (certified and nav.near_connected and nav.near_connected(g,a.id,hit.id,pause))
+            and not nav.pair(g,a,hit,pause) then
             return reject(('sample %d/%d'):format(i,n),p,hit)
         end
         if math.abs(hit.z-h)>.75 then

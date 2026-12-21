@@ -284,6 +284,7 @@ end
 -- At shared boundaries allow only a coincident floor within one vertical cell.
 function M.pair(g,a,b,pause)
     if not a.id or not b.id then return end
+    if a.id==b.id then return a.id,b.id end
     if island(g,a.id,pause)==island(g,b.id,pause) then return a.id,b.id end
     local goals={}
     for i,z in pairs(b.options) do
@@ -385,38 +386,102 @@ function M.route_hash(g,pause)
     if not g.routeFingerprint then g.routeFingerprint=gateRoutes.fingerprint(g.data,pause) end
     return g.routeFingerprint
 end
-function M.cached_plan(g,start,goal,target,cached,pause,avoid)
-    local stored=cached and cached.route
-    if not stored or #stored==0 or stored[#stored].poly~=start or stored[1].poly~=goal then return end
-    if (target.x-stored[1].x)^2+(target.y-stored[1].y)^2>.001 or math.abs(target.z-stored[1].z)>=1.25 then return end
-    if not g.routeFingerprint then g.routeFingerprint=gateRoutes.fingerprint(g.data,pause) end
-    if g.routeFingerprint~=cached.hash then return end
-    local route={{x=target.x,y=target.y,z=target.z,poly=goal}}
-    local seen={[goal]=true}
-    for i=2,#stored do
-        local from,to=stored[i].poly,stored[i-1].poly
-        if from<0 or from>=g.count or to<0 or to>=g.count or seen[from] or (avoid and avoid[from] and avoid[from][to]) then return end
-        seen[from]=true
-        local valid
-        local n=byte(g.data,g.offset[from])
-        for k=0,n-1 do
-            if link(g,from,k)==to then
-                local a,b=corner(g,from,k),corner(g,from,(k+1)%n)
-                local nn=byte(g.data,g.offset[to])
-                for j=0,nn-1 do
-                    if link(g,to,j)==from and corner(g,to,j)==b and corner(g,to,(j+1)%nn)==a then
-                        local x,y,z=portal(g,from,k)
-                        route[#route+1]={x=x,y=y,z=z,poly=from}
-                        valid=true;break
-                    end
+local function validPoly(g,id)
+    return type(id)=='number' and id%1==0 and id>=0 and id<g.count
+end
+local function reciprocal(g,from,to)
+    if not validPoly(g,from) or not validPoly(g,to) then return end
+    local n=byte(g.data,g.offset[from])
+    for k=0,n-1 do
+        if link(g,from,k)==to then
+            local a,b=corner(g,from,k),corner(g,from,(k+1)%n)
+            local nn=byte(g.data,g.offset[to])
+            for j=0,nn-1 do
+                if link(g,to,j)==from and corner(g,to,j)==b and corner(g,to,(j+1)%nn)==a then
+                    return k
                 end
-                if valid then break end
             end
         end
-        if not valid then return end
+    end
+end
+-- Cheap positive connectivity proof for the short zone trigger segment.
+-- A miss is inconclusive; the caller retains the full region fallback.
+function M.near_connected(g,from,to,pause)
+    if not validPoly(g,from) or not validPoly(g,to) then return false end
+    if from==to then return true end
+    local q,seen={from},{[from]=true}
+    local i=1
+    while i<=#q and i<=32 do
+        local at=q[i]
+        for k=0,byte(g.data,g.offset[at])-1 do
+            local other=link(g,at,k)
+            if other~=65535 and not seen[other] and reciprocal(g,at,other) then
+                if other==to then return true end
+                seen[other]=true;q[#q+1]=other
+            end
+        end
+        i=i+1;if i%8==0 then pause() end
+    end
+    return false
+end
+local function rebuild(g,start,goal,target,cached,pause,avoid,last)
+    local stored=cached and cached.route
+    if not stored or not last or last<1 or not validPoly(g,start) or not validPoly(g,goal)
+        or stored[last].poly~=start or stored[1].poly~=goal then return end
+    if (target.x-stored[1].x)^2+(target.y-stored[1].y)^2>.001 or math.abs(target.z-stored[1].z)>=1.25 then return end
+    if M.route_hash(g,pause)~=cached.hash then return end
+    local route={{x=target.x,y=target.y,z=target.z,poly=goal}}
+    local seen={[goal]=true}
+    for i=2,last do
+        local from,to=stored[i].poly,stored[i-1].poly
+        if not validPoly(g,from) or seen[from] or (avoid and avoid[from] and avoid[from][to]) then return end
+        seen[from]=true
+        local k=reciprocal(g,from,to)
+        if not k then return end
+        local x,y,z=portal(g,from,k)
+        route[#route+1]={x=x,y=y,z=z,poly=from}
         if i%64==0 then pause() end
     end
     return route
+end
+function M.cached_plan(g,start,goal,target,cached,pause,avoid)
+    return rebuild(g,start,goal,target,cached,pause,avoid,cached and cached.route and #cached.route)
+end
+-- Resume against the actual primary floor hits. A later polygon on the
+-- same stored corridor needs only its suffix. A neighboring arrival may
+-- join through one genuine portal near the planned start; anything else
+-- falls back to normal live A*. Never move along serialized coordinates.
+function M.resume_cached(g,a,b,target,cached,pause,avoid)
+    local stored=cached and cached.route
+    if not stored or #stored==0 then return nil,'missing' end
+    if not a or not b or not validPoly(g,a.id) or not validPoly(g,b.id) then return nil,'floor' end
+    if stored[1].poly~=b.id or (target.x-stored[1].x)^2+(target.y-stored[1].y)^2>.001
+        or math.abs(target.z-stored[1].z)>=1.25 then return nil,'goal' end
+    if M.route_hash(g,pause)~=cached.hash then return nil,'fingerprint' end
+    for i=#stored,1,-1 do
+        if stored[i].poly==a.id then
+            local route=rebuild(g,a.id,b.id,target,cached,pause,avoid,i)
+            if route then return route,i==#stored and 'exact' or 'suffix' end
+            return nil,'invalid-corridor'
+        end
+        if i%64==0 then pause() end
+    end
+    -- Check only the first eight planned polygons, not the entire mesh.
+    for i=#stored,math.max(1,#stored-7),-1 do
+        local join=stored[i].poly
+        if not (avoid and avoid[a.id] and avoid[a.id][join]) then
+            local k=reciprocal(g,a.id,join)
+            if k then
+                local route=rebuild(g,join,b.id,target,cached,pause,avoid,i)
+                if route then
+                    local x,y,z=portal(g,a.id,k)
+                    route[#route+1]={x=x,y=y,z=z,poly=a.id}
+                    return route,'adjacent'
+                end
+            end
+        end
+    end
+    return nil,'arrival'
 end
 -- A short lookahead may cross two adjacent portals without following
 -- their midpoints. Convex coarse polygons guarantee the XY corridor when

@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.10-test.5'
+_addon.version = '0.8.10-test.6'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -1263,11 +1263,26 @@ local function begin_mesh(z,m,dest,mode,tracking,carry)
             return ('PNAV zone %d | %d polygons | '):format(z,mesh.count)..
                 (a.entry and 'near edge' or a.id and 'floor matched' or 'no floor match')
         end
+        local route,reuseReason
         if job.trip and job.trip[1].auto then
             local edge=job.trip[1]
             local started=clock()
             local function check(candidate)
-                local ok,reason,detail=exits.bind(nav,mesh,a,candidate,pause)
+                local hit,prepared,why
+                if candidate.cached then
+                    hit=nav.probe(mesh,candidate.a,pause)
+                    if hit.id then
+                        local target={x=candidate.a.x,y=candidate.a.y,z=hit.z}
+                        local began=clock()
+                        prepared,why=nav.resume_cached(mesh,a,hit,target,candidate.cached,pause,job.avoid)
+                        journey.event('PLAN_TIMING',('stage=cached_resume zone=%d seconds=%.3f result=%s'):format(
+                            z,clock()-began,why or 'unavailable'))
+                    end
+                end
+                -- A rebuilt cached corridor proves approach connectivity;
+                -- still sample and verify the live zone-line crossing.
+                local ok,reason,detail=exits.bind(nav,mesh,a,candidate,pause,prepared,hit)
+                if ok then route,reuseReason=prepared,why end
                 if not ok then
                     say(reason or 'Exit validation failed.')
                     if detail then say(detail) end
@@ -1312,26 +1327,39 @@ local function begin_mesh(z,m,dest,mode,tracking,carry)
             journeyView.itinerary(trip)
         end
         local b=nav.goal(mesh,dest,pause)
-        local first,goal=nav.pair(mesh,a,b,pause)
-        if not first or mode=='route' then
+        local target=b.approach or dest
+        local stored=job.trip and job.trip[1] and job.trip[1].cached or job.cachedPlan
+        local started=clock()
+        -- The auto gate binding may already have verified this route. For
+        -- marks and learned gates, validate directly before any region flood.
+        if route and (not b.id or route[1].poly~=b.id or route[1].x~=target.x or
+            route[1].y~=target.y or route[1].z~=target.z) then route=nil end
+        if not route then
+            route,reuseReason=nav.resume_cached(mesh,a,b,target,stored,pause,job.avoid)
+        end
+        local reused=route~=nil
+        journey.event('ROUTE_RESUME',('zone=%d cached=%s result=%s'):format(
+            z,tostring(stored~=nil),reuseReason or 'missing'))
+        if stored then
+            journey.event('STATIC_ROUTE',reused and ('Validated cached corridor ('..reuseReason..').') or
+                ('Cached corridor rejected ('..tostring(reuseReason)..'); using A*.'))
+        end
+        if not reused then
+            local first,goal=nav.pair(mesh,a,b,pause)
+            if not first or mode=='route' then
+                say(nav.report(mesh,'Here',origin,a,pause))
+                say(nav.report(mesh,'Goal',dest,b,pause))
+            end
+            if not first then
+                local why=not a.id and 'player outside mesh or wrong Z' or
+                    not b.id and 'goal outside mesh or wrong Z' or 'separate mesh regions'
+                return 'PNAV: '..why..'. No movement.'
+            end
+            route=nav.plan(mesh,first,goal,target,pause)
+        elseif mode=='route' then
             say(nav.report(mesh,'Here',origin,a,pause))
             say(nav.report(mesh,'Goal',dest,b,pause))
         end
-        if not first then
-            local why=not a.id and 'player outside mesh or wrong Z' or
-                not b.id and 'goal outside mesh or wrong Z' or 'separate mesh regions'
-            return 'PNAV: '..why..'. No movement.'
-        end
-        local target=b.approach or dest
-        local stored=job.trip and job.trip[1] and job.trip[1].cached or job.cachedPlan
-        local route
-        local started=clock()
-        if stored and not a.entry then
-            route=nav.cached_plan(mesh,first,goal,target,stored,pause,job.avoid)
-            journey.event('STATIC_ROUTE',route and 'Validated cached corridor from actual start polygon.' or 'Cached corridor does not match live arrival; using A*.')
-        end
-        local reused=route~=nil
-        if not route then route=nav.plan(mesh,first,goal,target,pause) end
         journey.event('PLAN_TIMING',('stage=local_corridor zone=%d seconds=%.3f cached=%s'):format(z,clock()-started,tostring(reused)))
         if not route then return 'PNAV: disconnected floors. No movement.' end
         if b.approach then
@@ -1348,7 +1376,7 @@ local function begin_mesh(z,m,dest,mode,tracking,carry)
         journey.route(z,route,total,clock()-job.start,pause)
         local map
         started=clock()
-        if reused and stored.map and stored.origin and
+        if reused and reuseReason=='exact' and stored.map and stored.origin and
             distance(origin.x,origin.y,stored.origin.x,stored.origin.y)<=.25 and math.abs(origin.z-stored.origin.z)<=.25 then
             map=stored.map
         else map=preview_map(mesh,route,origin,pause,mode=='route') end
@@ -2184,8 +2212,9 @@ end
 local journeyPreview=assert(loadfile(windower.addon_path..'modules/journey_preview.lua'))()(
     journeyView,nav,journeyMap,function(z,pause)
         local file=cache.file(z)
-        -- Display-only work never loads into the live current-zone cache.
-        return file and nav.load(file,pause)
+        -- Future-leg work never replaces the current-zone mesh. The stage
+        -- hook also enables cooperative chunked reads for large files.
+        return file and nav.load(file,pause,nil,function()pause()end)
     end,clock,render_journey_map(),zoneName,journey.event)
 local function guiFailed(err)
     if gui then pcall(gui.destroy);gui=nil end
@@ -2243,7 +2272,9 @@ windower.register_event('prerender',function()
     local mode,companion
     if gui then mode,companion=gui.mapRequest() end
     local allow=not S or (S.phase=='pnav' and not S.task)
-    local ok,completed,worked=pcall(journeyPreview.tick,mode,allow,clock(),companion,not S)
+    local preloadMode=cache.mode()
+    local background=preloadMode=='balanced' and .001 or preloadMode=='low' and .0005 or false
+    local ok,completed,worked=pcall(journeyPreview.tick,mode,allow,clock(),companion,not S,background)
     if not ok then journeyPreview.clear();journey.event('MAP_PREVIEW_FAILED',tostring(completed))
     elseif completed and gui then
         local success,err=pcall(gui.mapReady,completed)

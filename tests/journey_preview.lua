@@ -4,11 +4,13 @@ local now=0
 local view=viewFactory(function()return now end)
 local function p(x,y,z)return{x=x,y=y or 0,z=z or 0}end
 local loads,renders,plans,fail=0,0,0,false
+local itinerary
 local function clock()now=now+.0005;return now end
 local map={tile=function(nav,mesh,route,origin,pause)
     pause();return {pixels='tile'}
 end}
-local nav={start=function(g,p,pause)pause();return{id=1}end,
+local nav={route_hash=function(g,pause)pause();return 1234+g.zone end,
+    start=function(g,p,pause)pause();return{id=1}end,
     goal=function(g,p,pause)pause();return{id=2}end,
     pair=function(g,a,b,pause)pause();return a.id,b.id end,
     plan=function(g,a,b,p,pause)plans=plans+1;pause();if not fail then return {p} end end}
@@ -19,8 +21,9 @@ end,clock,function(s,mode,name,pause)
 end,function(z)return 'zone '..z end)
 local function start()
     view.begin(1,p(0),{zone=3,x=50,y=0,z=0},false)
-    view.itinerary({{from=1,to=2,a=p(10),b=p(11),arrival=p(100)},
-                    {from=2,to=3,a=p(130),b=p(131),arrival=p(10)}})
+    itinerary={{from=1,to=2,a=p(10),b=p(11),arrival=p(100)},
+                    {from=2,to=3,a=p(130),b=p(131),arrival=p(10)}}
+    view.itinerary(itinerary)
     view.plan(1,{p(10)},10,p(0),{a=p(10),b=p(11),arrival=p(100)},{pixels='current'})
 end
 local function tick(mode,allow,n)
@@ -33,6 +36,8 @@ tick('local',true,100);assert(loads==0 and renders==1 and worker.get().mode=='lo
 tick('atlas',true,200)
 local s=view.snapshot()
 assert(loads==2 and plans==2 and renders==4 and s.legs[2].source=='preview' and s.legs[3].source=='preview')
+assert(itinerary[2].cached.hash==1236 and itinerary[2].cached.route[1].x==130)
+assert(itinerary.finalCached.hash==1237 and itinerary.finalCached.route[1].x==50)
 assert(worker.get().revision==s.mapRevision)
 local oldLoads,oldRenders=loads,renders
 tick('atlas',true,100)
@@ -89,3 +94,29 @@ assert(completedAtlas and worker.get('local') and renders==before+2,'Interrupted
 view.enter(2,now)
 assert(not worker.get('local'),'Previous zone texture shown as new zone')
 print('Interrupted view workers resume and old-zone local textures are rejected')
+
+-- With balanced preload, routes are planned even when GUI is minimized or
+-- the user watches the current area. The exact same itinerary survives the
+-- zone-change handler's table.remove and no future path gets recalculated.
+start();worker.clear();before=renders;local oldPlans=plans
+for i=1,200 do now=now+.03;worker.tick(nil,true,now,nil,false,.001) end
+assert(renders==before and plans==oldPlans+2)
+local nextRoute=assert(itinerary[2].cached)
+local finalRoute=assert(itinerary.finalCached)
+view.enter(2,now);table.remove(itinerary,1);worker.cancel()
+assert(itinerary[1].cached==nextRoute and itinerary.finalCached==finalRoute)
+for i=1,100 do now=now+.03;worker.tick(nil,true,now,nil,false,.001) end
+assert(plans==oldPlans+2,'A planned future leg was calculated again after zoning')
+view.enter(3,now);table.remove(itinerary,1)
+assert(itinerary.finalCached==finalRoute)
+print('Hidden background route cache survives intermediate and final zone transitions')
+
+-- A gate correction invalidates only the old predicted arrival's plan.
+start();worker.clear()
+for i=1,200 do now=now+.03;worker.tick(nil,true,now,nil,false,.001) end
+finalRoute=assert(itinerary.finalCached)
+itinerary[1].arrival=p(101)
+view.plan(1,{p(10)},10,p(0),itinerary[1],{pixels='corrected'})
+assert(not itinerary[2].cached and itinerary.finalCached==finalRoute)
+assert(view.preview_request().origin.x==101)
+print('Changed arrival invalidates only its affected cached route')

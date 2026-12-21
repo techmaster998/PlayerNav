@@ -63,7 +63,7 @@ return function(clock)
             end
             legs[#legs+1]=last
         end
-        if #legs>0 then trip.legs=legs;trip.index=1;changed() end
+        if #legs>0 then trip.legs=legs;trip.edges=edges;trip.index=1;changed() end
     end
     -- Route is the reverse stack used by the follower. Prefix lengths
     -- are immutable for the plan; popping points is O(1) to account for.
@@ -76,6 +76,10 @@ return function(clock)
             local nextLeg=trip.legs[trip.index+1]
             local new=point(edge.arrival)
             if nextLeg and new and not sameOrigin(nextLeg.origin,new) then
+                -- The same future itinerary is used by the follower.
+                -- Discard the old plan if a gate changes the predicted arrival.
+                if nextLeg.edge then nextLeg.edge.cached=nil
+                elseif trip.edges then trip.edges.finalCached=nil end
                 local replacement=roughLeg(nextLeg.zone,new,nextLeg.goal,nextLeg.edge)
                 if nextLeg.source=='arrival' then replacement.source='arrival';replacement.distance=0 end
                 trip.legs[trip.index+1]=replacement
@@ -120,7 +124,7 @@ return function(clock)
         leg.elapsed=math.max(0,now-trip.legStarted)
         leg.completed=true
         -- Keep only the compact tile and analytics; no full geometry/routes.
-        leg.route=nil;leg.lengths=nil;changed()
+        leg.route=nil;leg.lengths=nil;leg.edge=nil;changed()
         trip.index=trip.index+1;trip.legStarted=now;trip.enteredAt=now
         trip.previous=nil
     end
@@ -236,8 +240,15 @@ return function(clock)
     function M.preview_publish(req,result)
         if not M.preview_valid(req) then return false end
         local leg=req.token
-        if result and result.map and result.distance then
+        if result and result.distance and (result.map or result.route) then
             leg.map=result.map;leg.distance=result.distance+(leg.crossing or 0);leg.source='preview'
+            -- The itinerary is shared with PlayerNav's navigation task.
+            -- Retain the certified, immutable route and payload fingerprint,
+            -- not only its map. The live follower rebuilds portals on entry.
+            if result.route and result.hash and result.origin then
+                if leg.edge then leg.edge.cached=result
+                elseif trip.edges then trip.edges.finalCached=result end
+            end
         else leg.previewFailed=true end
         changed();return true
     end

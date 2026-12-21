@@ -1,10 +1,10 @@
--- Display-only future-leg planner. At most one unloaded mesh is held, and
--- it never enters the movement cache or changes the itinerary/steering.
+-- Future-leg planner and independent image worker. At most one extra
+-- mesh is held here. Publish fingerprinted corridors to the current itinerary;
+-- the live follower must still verify each one against the actual arrival.
 return function(view,nav,map,load,clock,render,name,notice)
     local M={}
     local deadline,result,preview,request
     local nextTick=0
-    local visible=false
     local entries,slots,jobs,serial,currentId={}, {},{},0,nil
     local function slot_for(mode)
         if slots[mode] then return slots[mode] end
@@ -38,7 +38,10 @@ return function(view,nav,map,load,clock,render,name,notice)
             if i%32==0 then pause() end
         end
         local tile=map.capture and map.capture(route,req.origin,pause) or map.tile(nav,mesh,route,req.origin,pause,true)
-        if tile then return {map=tile,distance=distance} end
+        -- Capture the actual corridor before releasing the mesh. A render
+        -- failure must not discard usable path data.
+        return {route=route,origin=req.origin,hash=nav.route_hash(mesh,pause),
+            map=tile,distance=distance,live=true}
     end
     local function wanted(mode)
         local id,rev,signature=view.identity(mode)
@@ -59,7 +62,7 @@ return function(view,nav,map,load,clock,render,name,notice)
     function M.cancel() dropPreview();jobs={} end
     -- Only future mesh planning blocks the warm cache. Texture-only work
     -- is independent and can share alternate frames with mesh preloading.
-    function M.busy() return visible and preview~=nil end
+    function M.busy() return preview~=nil end
     function M.clear() M.cancel();result=nil;entries={};slots={};currentId=nil end
     local function ready(mode)
         local e=entries[mode]
@@ -83,26 +86,26 @@ return function(view,nav,map,load,clock,render,name,notice)
         end)}
         return jobs[mode]
     end
-    function M.tick(mode,allow,now,companion,idle)
-        visible=not not mode
+    function M.tick(mode,allow,now,companion,idle,background)
+        local wantFuture=mode=='atlas' or mode=='game-atlas' or type(background)=='number'
         local id=view.identity()
         if not id then M.clear();return end
         if currentId~=id then M.clear();currentId=id;nextTick=0 end
         for m,j in pairs(jobs) do if j.key~=wanted(m) then jobs[m]=nil end end
-        if preview and ((mode~='atlas' and mode~='game-atlas') or not allow or not view.preview_valid(request)) then dropPreview() end
+        if preview and (not wantFuture or not allow or not view.preview_valid(request)) then dropPreview() end
         -- A hidden window or live planning pauses pure image work without
         -- destroying completed pixels or the in-progress render.
-        if not mode or not allow or now<nextTick then return end
+        if (not mode and not wantFuture) or not allow or now<nextTick then return end
         nextTick=now+.016
-        local visibleReady=ready(mode)
+        local visibleReady=mode and ready(mode)
         if visibleReady then result=M.get(mode) end
         local job,renderMode
-        if not visibleReady then renderMode=mode
-        elseif companion and companion~=mode and not ready(companion) then renderMode=companion end
+        if mode and not visibleReady then renderMode=mode
+        elseif mode and companion and companion~=mode and not ready(companion) then renderMode=companion end
         if renderMode then
             job=jobs[renderMode] or startRender(renderMode)
             serial=serial+1;job.age=serial
-        elseif mode=='atlas' or mode=='game-atlas' then
+        elseif wantFuture then
             if not preview then
                 local req=view.preview_request()
                 if req then request=req;preview=coroutine.create(function()return nextLeg(req)end) end
@@ -111,7 +114,7 @@ return function(view,nav,map,load,clock,render,name,notice)
         local task=job and job.task or (not renderMode and preview)
         if not task then return end
         local started=clock()
-        deadline=started+(idle and .004 or .0015)
+        deadline=started+(idle and .004 or (job and .0015 or type(background)=='number' and background or .0015))
         local ok,value=coroutine.resume(task)
         if job then job.work=job.work+clock()-started end
         local completed
@@ -128,7 +131,12 @@ return function(view,nav,map,load,clock,render,name,notice)
                 completed=renderMode
                 if notice then notice('MAP_TIMING',('mode=%s seconds=%.3f callback_seconds=%.3f success=%s'):format(renderMode,clock()-job.started,job.work,tostring(ok and value~=nil))) end
             else
-                view.preview_publish(request,ok and value or nil)
+                local accepted=view.preview_publish(request,ok and value or nil)
+                if accepted and notice then
+                    notice('ROUTE_CACHE',('zone=%d result=%s points=%d'):format(request.zone,
+                        ok and value and value.route and 'stored' or 'unavailable',
+                        ok and value and value.route and #value.route or 0))
+                end
                 dropPreview()
             end
         end
