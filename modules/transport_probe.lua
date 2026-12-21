@@ -25,8 +25,10 @@ return function(api)
             local target=root..'transport-probe-'..os.date('%Y%m%d-%H%M%S')..'.tsv'
             local f=io.open(target,'w');if not f then return 'Cannot open transportation probe.' end
             f:write('PNTPROBE1\n');f:close();path=target;last=nil;count=0
+            line('START',api.zone() or '?')
             return 'Transportation probe recording: '..path
         elseif value=='off' then
+            line('STOP',api.zone() or '?')
             local old=path;path=nil;last=nil
             return old and ('Transportation probe saved: '..old) or 'Transportation probe is off.'
         end
@@ -42,7 +44,15 @@ return function(api)
         if not obs then line('UNMATCHED_REASON',packet.zone,packet.menu,reason or 'unavailable') end
     end
     function M.outgoing(id,data)
-        if not last or not path or api.clock()-last.time>180 then return end
+        if not path then return end
+        if id==0x01A then
+            local index=u(data,9,2)
+            local npc=index and api.npc(index)
+            if npc and npc.is_npc and type(npc.name)=='string' and (npc.name:find('Home Point',1,true) or npc.name:find('Survival Guide',1,true)) then
+                line('INTERACT',api.zone() or '?',index,npc.name)
+            end
+        end
+        if not last or api.clock()-last.time>180 then return end
         if id==0x05B and u(data,5,4)==last.id and u(data,13,2)==last.index and u(data,17,2)==last.zone and u(data,19,2)==last.menu then
             line('OPTION',last.zone,last.menu,u(data,9,2),u(data,11,2),u(data,15,1),u(data,16,1))
         elseif id==0x05C and u(data,17,4)==last.id and u(data,29,2)==last.index and u(data,25,2)==last.zone and u(data,27,2)==last.menu then
