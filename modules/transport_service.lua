@@ -73,7 +73,22 @@ return function(api)
     end
     function M.stop() cancel(nil,true) end
     function M.logout() M.stop();probe.stop();if profile then profile.reset_session() end end
-    function M.outgoing(id,data) probe.outgoing(id,data) end
+    function M.outgoing(id,data)
+        probe.outgoing(id,data)
+        local w=active and active.wait
+        if not w or not w.menuVerified or not w.sameMenu then return end
+        local action,index=registryLib.home_point_action(id,data,w.sameMenu)
+        if action=='select' then
+            w.sameSelected=index==w.leg.target.location.index
+            w.sameRequested=nil;w.sameCompleted=nil;w.arrivedAt=nil
+        elseif action=='request' then
+            w.sameRequested=w.sameSelected;w.sameCompleted=nil
+        elseif action=='complete' then
+            w.sameCompleted=w.sameRequested
+        elseif action=='cancel' then
+            w.menuVerified=false;w.sameMenu=nil;w.sameSelected=nil;w.sameRequested=nil;w.sameCompleted=nil;w.arrivedAt=nil
+        end
+    end
     function M.reply(id,data) probe.reply(id,data) end
     function M.busy() return active~=nil or job~=nil end
     -- Only called for the original menu-open packet. Live NPC and current
@@ -82,17 +97,25 @@ return function(api)
         local packet=registryLib.decode_packet(data)
         if not packet then return end
         local npc=api.npc(packet.index)
-        local ready=init()
-        local observed=ready and registryLib.observe(registry,packet,npc,api.zone()) or nil
+        local ready,why=init()
+        local observed
+        if ready then observed,why=registryLib.observe(registry,packet,npc,api.zone()) end
         -- Keep the opt-in diagnostic usable even when installation is
-        -- incomplete. Unmatched menus never update unlocks.
-        probe.menu(packet,npc,observed)
+        -- incomplete. Unmatched menus never update unlocks or authorize
+        -- arrival using a stale observation from a previous menu.
+        probe.menu(packet,npc,observed,why)
+        if active and active.wait then
+            local w=active.wait
+            w.menuVerified=false;w.arrivedAt=nil
+            w.sameMenu=nil;w.sameSelected=nil;w.sameRequested=nil;w.sameCompleted=nil
+        end
         if not observed then return end
         local ok=profile.observe(observed)
         if not ok then api.say('Transportation unlocks observed; could not save profile.') end
         if active and active.wait then
-            local w=active.wait;w.menuVerified=false
-            if observed.source.id==w.leg.source.id and observed.states[w.leg.target.id]=='U' then
+            local w=active.wait
+            if observed.source.id==w.leg.source.id and observed.states[w.leg.target.id]=='U' and
+                registryLib.matches(w.leg.source.location,npc,w.leg.source) then
                 local p=snapshot()
                 local price=planner.price(w.leg.source.location,w.leg.target.location,p.discount,observed.free)
                 for _,c in ipairs(price or {}) do
@@ -101,7 +124,9 @@ return function(api)
                         w.menuVerified=true;w.gilBefore=observed.gil
                     end
                 end
-                if w.menuVerified then tell('Unlock and funds verified. Choose '..w.leg.target.location.name..' in the game menu; check fee before accepting.')
+                if w.menuVerified then
+                    if w.leg.kind=='hp' and w.leg.source.zone==w.leg.target.zone then w.sameMenu=packet end
+                    tell('Unlock and funds verified. Choose '..w.leg.target.location.name..' in the game menu; check fee before accepting.')
                 else tell('Transportation quote changed or exceeds budget. Do not accept; stop and preview again.') end
             else w.menuVerified=false end
         end
@@ -167,7 +192,7 @@ return function(api)
             return cancel('Warp prerequisites changed; preview again.')
         end
         -- Confirm the actual local NPC exists near the preprocessed point.
-        local npc=api.find_npc(source,registryLib.matches)
+        local npc=api.find_npc(source,function(p,n) return registryLib.matches(p,n,leg.source) end)
         local me=where()
         if not npc or not within({zone=source.zone,x=npc.x,y=npc.y,z=npc.z},me,6,2) then
             return cancel('Transport NPC not within reach at the mapped landing. No warp initiated.')
@@ -230,7 +255,11 @@ return function(api)
         if active.wait then
             local w=active.wait;local z=api.zone()
             if now>w.deadline then cancel('Warp handoff timed out.');return true end
-            if w.menuVerified and within(where(),w.leg.target,8,2.5) and (w.zoneAt or w.leg.source.zone==w.leg.target.zone) then
+            -- Same-zone movement alone cannot prove a teleport. Require
+            -- the manually selected destination and observed native request
+            -- and completion, in addition to a stable landing.
+            if w.menuVerified and within(where(),w.leg.target,8,2.5) and
+                (w.zoneAt or (w.leg.source.zone==w.leg.target.zone and w.sameCompleted)) then
                 w.arrivedAt=w.arrivedAt or now
                 if now-w.arrivedAt>=3 then
                     local balance=api.gil()
@@ -280,9 +309,13 @@ return function(api)
             return tell(saved and (action..' set to '..query..(err and (' ('..err..')') or '')) or err)
         end
         local p=snapshot()
-        local u,l=0,0
-        for _,s in pairs(p.unlocks) do if s=='U' then u=u+1 elseif s=='L' then l=l+1 end end
-        tell(('%d unlocked, %d locked, %d unknown | %s | caps %dg / %d tabs'):format(u,l,#registry.list-u-l,p.settings.mode,p.settings.gil,p.settings.tabs))
+        local totals={hp={U=0,L=0,['?']=0},sg={U=0,L=0,['?']=0}}
+        for _,loc in ipairs(registry.list) do
+            local t=totals[loc.kind];local state=p.unlocks[loc.id] or '?';t[state]=t[state]+1
+        end
+        local h,g=totals.hp,totals.sg
+        tell(('%d unlocked, %d locked, %d unknown | %s | caps %dg / %d tabs'):format(h.U+g.U,h.L+g.L,h['?']+g['?'],p.settings.mode,p.settings.gil,p.settings.tabs))
+        api.say(('Home Points: %d U / %d L / %d ? | Survival Guides: %d U / %d L / %d ?'):format(h.U,h.L,h['?'],g.U,g.L,g['?']))
         api.say('Open any Home Point and Survival Guide once to learn each network. //pn transport search, preview, goto, begin, mode, gil, tabs, value, tabvalue, probe, cancel.')
     end
     function M.view(query)

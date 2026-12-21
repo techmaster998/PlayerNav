@@ -53,6 +53,7 @@ local function uint(bytes,offset,size)
     local v=0;for k=size-1,0,-1 do v=v*256+bytes:byte(offset+k) end;return v
 end
 function M.provider(menu)
+    if type(menu)~='number' then return end
     if menu>=8700 and menu<=8704 then return 'hp' end
     if menu==8500 or menu==8501 then return 'sg' end
 end
@@ -62,25 +63,65 @@ function M.decode_packet(data)
     local menu=uint(data,45,2);if not M.provider(menu) then return end
     return {id=uint(data,5,4),index=uint(data,41,2),zone=uint(data,43,2),menu=menu,params=data:sub(9,40)}
 end
-function M.matches(p,npc)
+-- Read-only evidence for an actual same-zone Home Point handoff. Checked
+-- against two retail exchanges; no outgoing packet is generated/modified.
+function M.home_point_action(id,data,menu)
+    if not menu or M.provider(menu.menu)~='hp' or type(data)~='string' then return end
+    if id==0x05B and #data>=20 and uint(data,5,4)==menu.id and uint(data,13,2)==menu.index and
+        uint(data,17,2)==menu.zone and uint(data,19,2)==menu.menu then
+        local option,value=uint(data,9,2),uint(data,11,2)
+        if option==2 then return 'select',value end
+        if option==0 and value==16384 then return 'cancel' end
+        if option==3 and value==0 and uint(data,15,1)==0 then return 'complete' end
+    elseif id==0x05C and #data>=32 and uint(data,17,4)==menu.id and uint(data,29,2)==menu.index and
+        uint(data,25,2)==menu.zone and uint(data,27,2)==menu.menu then
+        return 'request'
+    end
+end
+-- Stable name/zone and actual menu source are separate from DAT entity
+-- indexes: the latter can shift when unrelated NPCs are added to a zone.
+local function name_matches(p,npc)
     if not p or not npc or not npc.is_npc or type(npc.name)~='string' then return false end
     if p.kind=='sg' then return npc.name=='Survival Guide' end
-    if p.npc>=0 and npc.index~=p.npc then return false end
+    if p.kind~='hp' then return false end
     local number=tonumber(npc.name:match('^Home Point%s*#?%s*(%d+)$'))
     return (number==p.number or (p.number==1 and npc.name=='Home Point'))
 end
+-- Only for live approach. Use the validated Manager graph landing, not a
+-- raw server candidate or an obsolete NPC index. Caller checks current zone,
+-- uniqueness and actual distance from the player independently.
+function M.matches(p,npc,anchor)
+    if not name_matches(p,npc) then return false end
+    anchor=anchor or p
+    if anchor.zone~=p.zone or not coord(npc.x) or not coord(npc.y) or not coord(npc.z) or
+        not coord(anchor.x) or not coord(anchor.y) or not coord(anchor.z) then return false end
+    return (npc.x-anchor.x)^2+(npc.y-anchor.y)^2<=8^2 and math.abs(npc.z-anchor.z)<=2.5
+end
 function M.observe(reg,packet,npc,z)
     if not packet or packet.zone~=z or not npc or npc.id~=packet.id or npc.index~=packet.index or
-       type(packet.params)~='string' or #packet.params~=32 then return end
-    local kind=M.provider(packet.menu);if not kind then return end
+       type(packet.params)~='string' or #packet.params~=32 then return nil,'packet/NPC identity mismatch' end
+    local kind=M.provider(packet.menu);if not kind then return nil,'unknown provider' end
     local source
-    for _,p in ipairs(reg.byZone[z] or {}) do
-        if p.kind==kind and M.matches(p,npc) then
-            if source then return end;source=p
+    -- Retail captures of HP #1 and #2 identify the *stable* origin in the
+    -- low 16 bits of event parameter 8 (bytes 29–30). This is orthogonal to
+    -- menu flags in the upper 16 bits and to the live NPC entity index.
+    -- Validate that origin against the actual NPC name and current zone.
+    if kind=='hp' then
+        source=reg.byId['hp:'..uint(packet.params,29,2)]
+        if not source or source.zone~=z or not name_matches(source,npc) then
+            return nil,'Home Point menu origin does not match live zone/name'
+        end
+    else
+        for _,p in ipairs(reg.byZone[z] or {}) do
+            if p.kind==kind and name_matches(p,npc) then
+                if source then return nil,'ambiguous Survival Guide';end
+                source=p
+            end
         end
     end
-    -- A menu with no source unlock bit may be stale or a different event.
-    if not source or not M.bit(packet.params,source.bit) then return end
+    -- Global unlock data does not require a mesh attachment or known
+    -- landing coordinate. Never infer unlocks from an unverified event.
+    if not source or not M.bit(packet.params,source.bit) then return nil,'source unlock bit not set' end
     local states={}
     for _,p in ipairs(reg.list) do
         if p.kind==kind then

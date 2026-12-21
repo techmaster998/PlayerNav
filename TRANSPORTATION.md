@@ -1,4 +1,4 @@
-# 0.9.0-test.6 transportation development checkpoint
+# 0.9.0-test.7 transportation development checkpoint
 
 Experimental only. Feature-Testing; no Main merge. Existing marks, friends,
 mounts, walking routes, previews and their caches retain the existing command
@@ -149,3 +149,54 @@ probe also records unmatched menus if the registry cannot load.
 Use the documented chat-open boolean rather than treating nonempty chat
 buffer text as focus. Native prefill is suppressed if the chat status cannot
 be determined; manual editing remains available.
+
+
+### 0.9.0-test.7: retail unlock and assisted handoff repair
+
+Two actual Ru'Lude Gardens Home Point menus showed a +2 shift in the
+live NPC entity index relative to the static catalog. Their event parameter
+8 (low 16 bits, bytes 29–30 of the 32-byte parameters) independently
+identified the correct stable Home Point IDs, 29 and 30. Identity now
+requires matching the actual menu packet's NPC ID/index, current zone,
+stable origin and live NPC name. Survival Guides continue to require a
+unique matching live NPC name in the current zone. Passive unlock learning
+does not require a mesh attachment; assisted travel still requires a
+matching, nearby NPC and a validated graph anchor, including the narrow
+Manager height correction for SG candidates.
+
+The captured menus are replayed offline in tests/transport_retail.lua
+with synthetic entity IDs: 98 unlocked / 23 locked HP and 66 unlocked /
+32 locked SG, 164 unlocked / 55 locked total, with correct separation of
+the two networks. The captured values are a replay baseline, not a
+substitute for verifying the character's actual in-game menu. Malformed
+identity, incorrect origin, wrong zone/name, unknown source and missing
+source unlock bit must not change the saved profile.
+
+The same capture showed two same-zone HP selections (native option 2 plus
+the destination index), a matching outgoing 0x05C request and native
+option 3 completion. Same-zone assisted travel now requires that sequence
+for the intended destination plus the existing stable landing check.
+An unrelated, rejected or cancelled menu invalidates prior verification.
+Cross-zone assisted travel still requires a verified menu and actual
+zone transition. All event handling remains read-only. Neither automatic
+menu selection nor packet injection nor automatic spending is enabled.
+
+**Update and retest (no graph or mesh rebuild):**
+1. Update the addon to test.7 and reload. If prompted about missing
+   managed assets, update again with the repaired updater.
+2. Open a normal Home Point and close it. Repeat at a Survival Guide.
+   Run `//pn transport status`: it now lists HP and SG counts separately.
+   Compare a few known unlocked/locked entries using `//pn transport search`.
+3. Preview a saved mark, compare route modes and walk-only fallback.
+   During assisted travel, select and approve the displayed destination
+   manually, only at the expected fee. Verify navigation resumes after
+   landing. Stop if any identity, price or position is unexpected.
+4. If a menu fails, enable the transport probe and reopen it once. The
+   diagnostics TSV now includes an UNMATCHED_REASON record. Send that
+   and the existing transport-audit.tsv for any unattached Manager nodes.
+
+No catalog coordinates, graph format, fingerprint, Manager build or updater
+changes in this checkpoint. The 17 reported unattached graph locations
+need their actual per-location audit rows before any geometry correction;
+do not guess or force-attach them. Automated payment and full multimodal
+map visualization remain deferred pending live validation.

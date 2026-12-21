@@ -32,13 +32,14 @@ return function(api)
         end
         return path and ('Transportation probe recording: '..path) or 'Use //pn transport probe on/off.'
     end
-    function M.menu(packet,npc,obs)
+    function M.menu(packet,npc,obs,reason)
         if not path then return end
         last={id=packet.id,index=packet.index,zone=packet.zone,menu=packet.menu,time=api.clock()}
         local p=api.raw() or {}
         line('MENU',packet.zone,packet.menu,packet.index,obs and obs.source.id or 'unmatched',
             npc and npc.is_npc and npc.name or '?',npc and npc.x or '?',npc and npc.y or '?',npc and npc.z or '?',
             p.x or '?',p.y or '?',p.z or '?',hex(packet.params))
+        if not obs then line('UNMATCHED_REASON',packet.zone,packet.menu,reason or 'unavailable') end
     end
     function M.outgoing(id,data)
         if not last or not path or api.clock()-last.time>180 then return end

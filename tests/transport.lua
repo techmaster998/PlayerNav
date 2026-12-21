@@ -27,8 +27,8 @@ assert(not obs.states['hp:0'])
 assert(not registry.observe(reg,packet,{id=npc.id,index=npc.index,name='Not Guide',is_npc=true},sg.zone))
 assert(not registry.observe(reg,packet,npc,231))
 assert(not registry.decode_packet(raw:sub(1,20)))
-local hp=reg.byId['hp:0'];local hp3=reg.byId['hp:3']
-local hpn={id=57,index=hp.npc,name='Home Point #1',is_npc=true}
+local hp=reg.byId['hp:0'];local hp1=reg.byId['hp:1'];local hp3=reg.byId['hp:3']
+local hpn={id=57,index=hp.npc+2,name='Home Point #1',is_npc=true,x=hp.x,y=hp.y,z=hp.z}
 local hpobs=assert(registry.observe(reg,{id=hpn.id,index=hpn.index,zone=hp.zone,menu=8700,params=bytes({hp.bit,hp3.bit,192},9000,0,true)},hpn,hp.zone))
 assert(hpobs.states[hp.id]=='U' and hpobs.states[hp3.id]=='U' and hpobs.states['sg:0']==nil)
 assert(registry.observe(reg,{id=hpn.id,index=hpn.index,zone=hp.zone,menu=8700,params=bytes({hp.bit,hp3.bit},9000,0,true)},hpn,hp.zone).states[hp3.id]=='L')
@@ -101,8 +101,11 @@ do
     local meshBytes={[hp.zone]='mesh-A',[hp3.zone]='mesh-B'}
     local f=assert(io.open('./data/transport-network.tsv','wb'))
     f:write(('PNTRANS1\t%d\t%d\t%d\n'):format(fp,bh,eh))
-    for _,q in ipairs({hp,hp3}) do
-        f:write(('mesh\t%d\t%d\nnode\t%s\t%d\thp\t%.9f\t%.9f\t%.9f\n'):format(q.zone,hash(meshBytes[q.zone],noop),q.id,q.zone,q.x,q.y,q.z))
+    for zone,data in pairs(meshBytes) do
+        f:write(('mesh\t%d\t%d\n'):format(zone,hash(data,noop)))
+    end
+    for _,q in ipairs({hp,hp1,hp3}) do
+        f:write(('node\t%s\t%d\thp\t%.9f\t%.9f\t%.9f\n'):format(q.id,q.zone,q.x,q.y,q.z))
     end
     f:close()
     local current=hp;local busy=false;local time=0;local chat={};local walked,stopped=false,false
@@ -114,20 +117,22 @@ do
         nav={start=function()return {id=1}end,goal=function()return {id=1}end,pair=function()return 1,1 end,
             plan=function(_,_,_,b)return {b}end,route_hash=function(m)return m.hash end,
             read_payload=function(path)return meshBytes[tonumber(path)]end},
-        mark=function(q)if q=='destination' then return hp3 elseif q=='nearby' then return {zone=hp.zone,x=hp.x+10,y=hp.y,z=hp.z} end end,
+        mark=function(q)if q=='destination' then return hp3 elseif q=='same' then return hp1 elseif q=='nearby' then return {zone=hp.zone,x=hp.x+10,y=hp.y,z=hp.z} end end,
         gil=function()return 9000 end,discount=function()return false end,speed=function()return 5 end,
-        npc=function()return hpn end,find_npc=function()return {x=hp.x,y=hp.y,z=hp.z}end,
+        npc=function()return hpn end,find_npc=function(p,matches)if matches(p,hpn) then return hpn end end,
         idle=function()return not busy end,set_task=function()busy=true end,clear_task=function()busy=false end,
         walk=function()walked=true;busy=true;return true end,
         stop_walk=function()stopped=true;busy=false end,
     })
-    local hpraw=string.rep('\0',4)..le(hpn.id,4)..bytes({hp.bit,hp3.bit,192},9000,0,true)..le(hpn.index,2)..le(hp.zone,2)..le(8700,2)..'\0\0'
+    local hpraw=string.rep('\0',4)..le(hpn.id,4)..bytes({hp.bit,hp1.bit,hp3.bit,192},9000,0,true)..le(hpn.index,2)..le(hp.zone,2)..le(8700,2)..'\0\0'
     service.incoming(hpraw)
     service.command('preview','destination');assert(busy);service.tick(time)
     local view=service.view();assert(view.preview and view.preview.results.fastest.gil==0)
     service.command('begin','fastest')
     for i=1,4 do service.tick(time) end
     assert(service.view().active.wait and not service.view().active.wait.menuVerified)
+    service.incoming(hpraw);assert(service.view().active.wait.menuVerified)
+    service.incoming(raw);assert(not service.view().active.wait.menuVerified)
     service.incoming(hpraw);assert(service.view().active.wait.menuVerified)
     current=hp3;assert(service.zone_changed(hp3.zone));service.tick(time);time=4;service.tick(time)
     service.tick(time);service.tick(time)
@@ -143,6 +148,35 @@ do
     assert(service.view().active and service.view().active.plan.gil==0)
     service.tick(time);assert(walked and busy and service.view().active.walking)
     service.command('cancel');assert(stopped and not busy and not service.view().active)
+    -- Same-zone arrival must be supported by the original manual menu
+    -- exchange, not by walking into the target radius or another warp.
+    current=hp;service.command('preview','same');service.tick(time)
+    service.command('begin','fastest')
+    for i=1,4 do service.tick(time) end
+    assert(service.view().active.wait and service.view().active.wait.leg.target.id==hp1.id)
+    service.incoming(hpraw);assert(service.view().active.wait.menuVerified)
+    current=hp1;service.tick(time);time=time+5;service.tick(time)
+    assert(service.view().active.wait)
+    current=hp;service.tick(time)
+    local function option(index,value,automated)
+        return string.rep('\0',4)..le(hpn.id,4)..le(index,2)..le(value,2)..le(hpn.index,2)..le(automated,1)..'\0'..le(hp.zone,2)..le(8700,2)
+    end
+    local request=string.rep('\0',16)..le(hpn.id,4)..string.rep('\0',4)..le(hp.zone,2)..le(8700,2)..le(hpn.index,2)..'\0\0'
+    service.outgoing(0x05B,option(2,hp3.index,1))
+    service.outgoing(0x05C,request);service.outgoing(0x05B,option(3,0,0))
+    assert(not service.view().active.wait.sameCompleted)
+    service.outgoing(0x05B,option(2,hp1.index,1))
+    service.outgoing(0x05C,request);service.outgoing(0x05B,option(3,0,0))
+    assert(service.view().active.wait.sameCompleted)
+    service.outgoing(0x05B,option(0,16384,0))
+    assert(not service.view().active.wait.menuVerified and not service.view().active.wait.sameCompleted)
+    service.incoming(hpraw)
+    service.outgoing(0x05B,option(2,hp1.index,1))
+    service.outgoing(0x05C,request);service.outgoing(0x05B,option(3,0,0))
+    assert(service.view().active.wait.sameCompleted)
+    current=hp1;service.tick(time);time=time+4;service.tick(time)
+    service.tick(time);service.tick(time)
+    assert(not service.view().active and not busy)
     -- The opt-in probe must capture menu evidence even when the shipped
     -- catalog is missing (as with the old updater allowlist).
     local log=prefix..'-probe.tsv'
