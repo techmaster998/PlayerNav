@@ -24,7 +24,7 @@ return function(api)
         end
         if not path then return end
         started=api.clock()
-        M.event('START',('mode=%s destination_zone=%d authorized_gil=%d authorized_tabs=%d automatic=%s'):format(a.plan.mode,a.dest.zone,a.capGil,a.capTabs,tostring(a.auto)))
+        M.event('START',('mode=%s destination_zone=%d authorized_gil=%d authorized_tabs=%d automatic_payment=%s native_open=%s'):format(a.plan.mode,a.dest.zone,a.capGil,a.capTabs,tostring(a.auto),tostring(a.openmenu)))
         for _,l in ipairs(a.legs) do
             M.event('LEG',('%s zone=%d destination=%s estimated_seconds=%.2f gil=%d tabs=%d'):format(l.kind,l.target.zone,l.target.id,l.seconds or 0,l.gil or 0,l.tabs or 0))
         end

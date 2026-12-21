@@ -109,7 +109,7 @@ do
     end
     f:close()
     local current=hp;local busy=false;local time=0;local balance=9000;local discounted=false;local chat={};local walked,stopped=false,false
-    local sent={}
+    local sent,keys={},{};local game={safe=true,normal=true,target=nil}
     local service=assert(loadfile('modules/transport_service.lua'))()({
         root='./',clock=function()return time end,zone=function()return current.zone end,
         position=function()return current end,raw=function()return current end,
@@ -121,7 +121,10 @@ do
         mark=function(q)if q=='destination' then return hp3 elseif q=='paid' then return hp40 elseif q=='same' then return hp1 elseif q=='nearby' then return {zone=hp.zone,x=hp.x+10,y=hp.y,z=hp.z} end end,
         gil=function()return balance end,discount=function()return discounted end,speed=function()return 5 end,
         send_packet=function(id,fields)sent[#sent+1]={id=id,fields=fields};return true end,
-        approach=function()return true end,
+        native_state=function()return game end,
+        native_target=function(name) keys[#keys+1]='target:'..name;game.target=hpn;return true end,
+        native_enter=function() keys[#keys+1]='enter';return true end,
+        native_dismount=function() keys[#keys+1]='dismount';return true end,
         zones=function()return {{id=hp.zone,name='Southern San d\'Oria'},{id=hp3.zone,name='Northern San d\'Oria'}}end,
         marks=function()return {{name='destination',zone=hp3.zone}}end,
         npc=function()return hpn end,find_npc=function(p,matches)if matches(p,hpn) then return hpn end end,
@@ -130,6 +133,13 @@ do
         stop_walk=function()stopped=true;busy=false end,
     })
     local hpraw=string.rep('\0',4)..le(hpn.id,4)..bytes({hp.bit,hp1.bit,hp3.bit,hp40.bit,192},9000,0,true)..le(hpn.index,2)..le(hp.zone,2)..le(8700,2)..'\0\0'
+    local function option(index,value,automated)
+        return string.rep('\0',4)..le(hpn.id,4)..le(index,2)..le(value,2)..le(hpn.index,2)..le(automated,1)..'\0'..le(hp.zone,2)..le(8700,2)
+    end
+    local function confirm(point)
+        service.outgoing(0x05B,option(2,point.index,1))
+        service.outgoing(0x05B,option(2,point.index,0))
+    end
     service.incoming(hpraw)
     service.command('preview','destination');assert(busy);service.tick(time)
     local view=service.view();assert(view.preview and view.preview.results.fastest.gil==0)
@@ -139,7 +149,7 @@ do
     service.incoming(hpraw);assert(service.view().active.wait.menuVerified)
     service.incoming(raw);assert(not service.view().active.wait.menuVerified)
     service.incoming(hpraw);assert(service.view().active.wait.menuVerified)
-    current=hp3;assert(service.zone_changed(hp3.zone));service.tick(time);time=4;service.tick(time)
+    confirm(hp3);current=hp3;assert(service.zone_changed(hp3.zone));service.tick(time);time=4;service.tick(time)
     service.tick(time);service.tick(time)
     assert(not service.view().active and not busy)
     -- A new warp must have a fresh provider menu. An unexpected arrival
@@ -163,9 +173,6 @@ do
     current=hp1;service.tick(time);time=time+5;service.tick(time)
     assert(service.view().active.wait)
     current=hp;service.tick(time)
-    local function option(index,value,automated)
-        return string.rep('\0',4)..le(hpn.id,4)..le(index,2)..le(value,2)..le(hpn.index,2)..le(automated,1)..'\0'..le(hp.zone,2)..le(8700,2)
-    end
     local request=string.rep('\0',16)..le(hpn.id,4)..string.rep('\0',4)..le(hp.zone,2)..le(8700,2)..le(hpn.index,2)..'\0\0'
     service.outgoing(0x05B,option(2,hp3.index,1))
     service.outgoing(0x05C,request);service.outgoing(0x05B,option(3,0,0))
@@ -182,69 +189,62 @@ do
     current=hp1;service.tick(time);time=time+4;service.tick(time)
     service.tick(time);service.tick(time)
     assert(not service.view().active and not busy)
-    -- Same live coordinator, now with explicit per-character authorization.
-    -- Named zone destination chooses an actual attached arrival; no fake center.
+    -- A stale legacy payment opt-in must not re-enable packet automation.
     current=hp;assert(service.view().settings.auto==0)
     local hits=service.search('Northern San','zone')
     assert(#hits==1 and hits[1].query=='zone:231')
     assert(#service.search('destination','mark')==1)
-    service.command('auto','on');assert(service.view().settings.auto==1)
+    service.command('auto','on');assert(service.view().settings.auto==0)
+    service.command('openmenu','on');assert(service.view().settings.openmenu==1)
     service.command('preview','231');service.tick(time)
     local prv=assert(service.view().preview)
     assert(prv.results.fastest.destination.zone==hp3.zone)
     local atlas=assert(service.atlas());assert(#atlas.legs==2)
     service.command('begin','fastest')
     for i=1,4 do service.tick(time) end
-    assert(service.view().active.wait.auto)
-    time=time+1.1;service.tick(time);assert(sent[#sent].id==0x01A)
-    assert(service.incoming(hpraw)==true)
-    time=time+1.1;service.tick(time);assert(sent[#sent].fields['Option Index']==8)
-    service.reply(0x05C,string.rep('r',36))
-    time=time+1.1;service.tick(time);assert(sent[#sent].id==0x114)
-    time=time+1.1;service.tick(time);assert(sent[#sent].fields['Option Index']==2)
-    service.reply(0x05C,string.rep('r',36))
-    time=time+1.3;service.tick(time);assert(sent[#sent].fields['Automated Message']==false)
-    local paid=#sent;service.tick(time+1);assert(#sent==paid)
+    assert(service.view().active.wait.opening)
+    time=time+1;service.tick(time);assert(keys[#keys]=='target:Home Point #1')
+    time=time+1;service.tick(time);assert(keys[#keys]=='enter')
+    service.incoming(hpraw)
+    assert(not service.view().active.wait.opening)
+    local nativeCount=#keys;time=time+1;service.tick(time);assert(#keys==nativeCount)
+    -- Neither stale nor injected confirmations authorize progression.
+    service.outgoing(0x05B,option(2,hp3.index,1),true)
+    service.outgoing(0x05B,option(2,hp3.index,0),true)
+    assert(not service.view().active.wait.committed)
+    confirm(hp3)
     current=hp3;assert(service.zone_changed(hp3.zone))
     service.tick(time);time=time+4;service.tick(time);service.tick(time);service.tick(time)
     assert(not service.view().active and service.view().last.success)
     assert(service.atlas().success)
-    -- Nonzero payment: the selected estimate is the ceiling even when
-    -- the overall character configuration permits a larger expenditure.
+    -- Changed balance or wrong native destination may not authorize a warp.
     current=hp;service.command('preview','paid');service.tick(time)
     assert(service.view().preview.results.fastest.gil==500)
     service.command('begin','fastest');for i=1,4 do service.tick(time) end
     assert(service.view().active.capGil==500)
-    time=time+1.1;service.tick(time);assert(service.incoming(hpraw)==true)
-    time=time+1.1;service.tick(time);service.reply(0x05C,string.rep('r',36))
-    time=time+1.1;service.tick(time)
-    time=time+1.1;service.tick(time);service.reply(0x05C,string.rep('r',36))
-    balance=499 -- live funds changed after selection, before payment
-    time=time+1.3;service.tick(time)
-    assert(not service.view().active and sent[#sent].fields['_unknown1']==16384,'Payment denied after balance change')
-    balance=9000
+    balance=499;service.incoming(hpraw)
+    assert(not service.view().active.wait.menuVerified)
+    balance=9000;service.incoming(hpraw);confirm(hp3)
+    assert(not service.view().active.wait.committed)
+    service.command('cancel')
     service.command('preview','paid');service.tick(time);service.command('begin','fastest')
     for i=1,4 do service.tick(time) end
-    time=time+1.1;service.tick(time);assert(service.incoming(hpraw)==true)
-    time=time+1.1;service.tick(time);service.reply(0x05C,string.rep('r',36))
-    time=time+1.1;service.tick(time)
-    time=time+1.1;service.tick(time);service.reply(0x05C,string.rep('r',36))
-    time=time+1.3;service.tick(time)
-    assert(sent[#sent].fields['_unknown1']==40 and sent[#sent].fields['Automated Message']==false)
+    service.incoming(hpraw);confirm(hp40)
     balance=8500;current=hp40;assert(service.zone_changed(hp40.zone))
     service.tick(time);time=time+4;service.tick(time);service.tick(time);service.tick(time)
     assert(service.view().last.success and service.view().last.gil==500)
     balance=9000
-    -- Cancellation before the confirm must only close the owned menu.
+    -- Cancellation never interacts with the game or releases a user menu.
     current=hp;service.command('preview','destination');service.tick(time);service.command('begin','fastest')
     for i=1,4 do service.tick(time) end
-    time=time+1.1;service.tick(time);assert(service.incoming(hpraw)==true)
-    service.command('cancel')
-    assert(sent[#sent].fields['_unknown1']==16384 and not service.view().active)
-    service.command('auto','off');assert(service.view().settings.auto==0)
+    service.incoming(hpraw)
+    nativeCount=#keys;service.command('cancel')
+    assert(#keys==nativeCount and #sent==0 and not service.view().active)
+    service.command('openmenu','off');assert(service.view().settings.openmenu==0)
     assert(p.set('auto','on'));assert(p.snapshot().settings.auto==1)
-    id='B';assert(p.snapshot().settings.auto==0)
-    id='A';assert(p.snapshot().settings.auto==1)
+    assert(p.set('openmenu','on'));assert(p.snapshot().settings.openmenu==1)
+    id='B';assert(p.snapshot().settings.auto==0 and p.snapshot().settings.openmenu==0)
+    id='A';assert(p.snapshot().settings.auto==1 and p.snapshot().settings.openmenu==1)
     os.remove(tmp..'-A.tsv');os.remove(tmp..'-B.tsv')
     -- The opt-in probe must capture menu evidence even when the shipped
     -- catalog is missing (as with the old updater allowlist).
@@ -260,9 +260,12 @@ do
         raw=function()return hp end,npc=function()return hpn end,
         ensure=function()return true end,say=noop
     })
-    missing.command('probe','on');missing.incoming(hpraw);missing.command('probe','off')
+    missing.command('probe','on')
+    missing.outgoing(0x01A,string.rep('\0',8)..le(hpn.index,2))
+    missing.incoming(hpraw);missing.command('probe','off')
     local evidence=assert(open(log,'rb'));local content=evidence:read('*a');evidence:close()
     assert(content:find('MENU',1,true) and content:find('unmatched',1,true))
+    assert(content:find('START',1,true) and content:find('INTERACT',1,true) and content:find('STOP',1,true))
     remove(log)
     io.open,os.rename,os.remove=open,rename,remove
     remove(prefix..'-graph');remove(prefix..'-test-character.tsv');remove(prefix..'-test-character.tsv.bak')

@@ -1,4 +1,4 @@
-# 0.9.0-test.8 transportation release candidate
+# 0.9.0-test.9 transportation release candidate
 
 Experimental only. Feature-Testing; no Main merge. Existing marks, friends,
 mounts, walking routes, previews and their caches retain the existing command
@@ -202,7 +202,7 @@ do not guess or force-attach them. Automated payment and full multimodal
 map visualization remain deferred pending live validation.
 
 
-## 0.9.0-test.8: integrated Navigation + automatic transportation
+## 0.9.0-test.8: integrated Navigation (automatic payment superseded)
 
 The separate Travel and Journey tabs are replaced by Navigation. Search is
 docked on the side when there is room, scoped by All / Zones / Marks / HP /
@@ -223,61 +223,74 @@ caching, walking route history, marks, friends, mount and settings remain.
 Multimodal travel has a separate cached overview worker, never performing
 mesh pathfinding for these display-only estimates.
 
-Automatic transportation is OFF on existing or new profiles until explicitly
-authorized. The setting persists per character. Enable it using the
-Navigation toggle or `//pn transport auto on`, set the whole-journey
-gil/tab caps, preview, and explicitly Begin the chosen route. The selected
-route estimate itself is the maximum authorized spend, even if configured
-caps are higher. The controller checks the destination mesh fingerprint,
-actual nearby NPC, character, fresh unlocks, relevant currency stock and
-price rules before taking each menu action. For HP the menu's discount flag
-must also agree with the character key item. Actions are separated by
-fixed one-second pauses (1.25 seconds before confirmation), bounded
-response deadlines and actual menu responses. No automatic retry after a
-timeout, interruption, rejected event or confirmation. Stop cancels an
-owned unconfirmed menu; it cannot reverse an already-submitted teleport.
-
-Protocol and license: the exact retail HP cross-zone selection/confirmation
-sequence was observed on Northern San d'Oria -> Mhaura and Mhaura ->
-Port San d'Oria. Same-zone HP and SG menu sequences were additionally
-checked against AkadenTK/SuperWarp (BSD-3-Clause; attribution retained):
-https://github.com/AkadenTK/superwarp/blob/master/map/homepoints.lua
-https://github.com/AkadenTK/superwarp/blob/master/map/survivalguides.lua
-and Windower/Lua packet field definitions. Only the 82 same-zone destination
-records whose coordinates match the shipped registry have landing metadata.
-Same-zone paid or missing-metadata moves deliberately use manual selection
-until the retail fare/landing evidence is sufficient. The protocol provides
-menu parameters rather than a separately authenticated numeric quote;
-estimated prices are verified against known rules and fresh funds, not
-represented as server-guaranteed quotes. Observed gil above the expected
-amount stops the trip; tab amounts are conservatively accounted for by
-the selected fare. Any unsupported menu stays manual. No fabricated incoming
-packets, guessed coordinates, or purchase retries.
+The test.8 packet-driven automatic purchase experiment caused live menu
+interaction problems and is superseded; do not use it. The native-menu
+replacement below is the current supported behavior.
 
 With Journey logging on, a `diagnostics/transport-journey-*.tsv` file now
 records the full multimodal timeline alongside existing detailed walking
 leg logs. The separate opt-in transport probe retains raw menu evidence.
 
-**Release candidate validation (Feature-Testing only):**
-1. Update and confirm test.8. No Manager, mesh, or transport graph rebuild.
-2. Verify ordinary walking preview and map switching: search a saved
-   mark with Walking only, Begin, and Stop. Verify search at small UI size.
-3. Search Jugner Forest by name or ID 104; compare Fastest, Balanced and
-   Cheapest; confirm full route overview, costs and correct zone sequence.
-4. Test with automatic payment OFF first. Verify manual HP routing works.
-5. Before the paid test, enable the probe (`//pn transport probe on`), set
-   a low gil limit, enable automatic payment, and preview a known
-   inexpensive HP trip. Begin and stay near the intended departure NPC.
-   Verify menu actions occur once, price is within the previewed amount,
-   arrival is verified, and walking resumes. Stop if anything unexpected.
-6. Verify free same-zone city HP, then SG gil and tabs if available.
-   Do not leave the first automatic tests unattended. Repeat cancellation
-   before confirmation and a zero-budget preview. Turn off automatic
-   payment after the test if desired.
-7. Turn off probe and send the new transport-journey and transport-probe
-   logs. Live automatic execution still requires validation.
+## 0.9.0-test.9: native interaction and manual purchase
 
-The 17 rejected transport locations (12 HP, five SG) remain excluded, as
-their audit reports no exact floor. No forced attachment, no mesh changes,
-and no Main merge. Full walking corridors for all future multimodal
-segments and live exact native quote decoding are not claimed by this build.
+No transport packet injection, suppression or mutation. Packet callbacks
+only observe original game events for unlocks, diagnostics and arrival.
+The former automated packet sender has been replaced by a native opener.
+Explicitly opt in per character via Navigation > Auto open or
+`//pn transport openmenu on`. Default is off; old auto flags are ignored.
+The opener checks the character, exact nearby NPC, focus, closed chat and
+menu, normal player status and destination mesh. If mounted, it issues
+the regular /dismount command once. It then targets the provider once,
+checks its actual ID and index again, waits, and issues one Enter press
+and release. Any uncertain state or timeout falls back to manual control;
+no automated menu option, confirmation, forced cancel, or retry.
+
+Once the provider opens, the destination, relevant city group where known,
+HP number and expected currency/fee are shown as guidance. The shipped
+registry provides 121 HP and 98 SG; available locations come from the
+character's observed unlock flags, not all possible destinations.
+`//pn transport menu hp` or `//pn transport menu sg` lists unlocked
+candidates (up to 20; use searchable Navigation to see all). Lists are not
+native cursor order. HP menus can be configured by expansion or region.
+The available Windower API documents chat_open/menu_open but does not
+expose the visible option labels or selected row. Consequently automated
+payment is intentionally disabled pending an independently verified
+native menu reader. No automatic purchase on guessed keypress counts.
+References:
+https://github.com/Windower/Lua/blob/dev/definitions/windower.lua
+https://docs.windower.net/commands/input/
+https://forum.square-enix.com/ffxi/threads/49065
+
+Manual confirmation is user-controlled: the selected preview and refreshed
+unlock/fund checks guide the trip, but a manual purchase cannot be blocked
+or reversed by PlayerNav. Cross-zone auto-resume now requires a native
+matching destination/currency selection and confirmation as well as the
+usual correct zone and stable landing. Same-zone HP retains its native
+request/completion check. Injected outgoing events are ignored. Cancelling
+a trip does not close or manipulate the game menu.
+
+**Release candidate validation (Feature-Testing only):**
+1. Update PlayerNav and confirm test.9. No Manager, mesh, or transport
+   graph rebuild. If the earlier packet-based build left a stuck event,
+   finish/exit it normally before testing; relog if necessary.
+2. Open any HP and SG once manually to refresh unlocks. Turn on
+   `//pn transport probe on` if recording a supervised test.
+3. Preview a cheap free city HP to another zone; Begin with Auto open OFF,
+   interact manually, choose the exact destination and accept the shown
+   fee. Verify arrival and resumed walking.
+4. Turn Auto open ON. Repeat a same-zone HP and a cross-zone HP (e.g.
+   Whitegate if unlocked). The addon should open the native provider,
+   then wait for your destination selection and payment. Verify no
+   unexpected input after selecting Stop.
+5. Try an SG trip while mounted, with a small gil/tab cap. Verify
+   dismount, opening, correct fee and native arrival; then a mixed trip
+   (Escha - Zi'Tah, if the planner can reach it). If a provider cannot
+   be opened, interact manually; no retry or payment is sent.
+6. Test cancellation and a locked or unverified destination. Verify
+   no menu interference and ordinary FFXI interaction still works.
+7. `//pn transport probe off`. Send newly written transport-journey and
+   transport-probe logs from diagnostics if any step fails.
+
+The 17 rejected transport locations (12 HP, five SG) remain excluded
+where the graph found no exact floor. No mesh, Manager, or Main changes.
+Full automatic menu navigation/payment and retail validation remain open.

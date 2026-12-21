@@ -78,6 +78,24 @@ function M.home_point_action(id,data,menu)
         return 'request'
     end
 end
+-- Read-only cross-zone confirmation. The native option is matched to the
+-- opening event, destination index and currency; no protocol is emitted.
+function M.travel_action(id,data,menu)
+    if id~=0x05B or not menu or type(data)~='string' or #data<20 or
+        uint(data,5,4)~=menu.id or uint(data,13,2)~=menu.index or
+        uint(data,17,2)~=menu.zone or uint(data,19,2)~=menu.menu then return end
+    local kind=M.provider(menu.menu)
+    if not kind then return end
+    local option,value,automatic=uint(data,9,2),uint(data,11,2),uint(data,15,1)
+    if option==0 and value==16384 then return 'cancel' end
+    if kind=='hp' and option==2 then
+        if automatic==1 then return 'select',value end
+        if automatic==0 then return 'confirm',value,'gil' end
+    elseif kind=='sg' and (option==1 or option==257) then
+        if automatic==1 and option==1 then return 'select',value end
+        if automatic==0 then return 'confirm',value,option==257 and 'tabs' or 'gil' end
+    end
+end
 -- Stable name/zone and actual menu source are separate from DAT entity
 -- indexes: the latter can shift when unrelated NPCs are added to a zone.
 local function name_matches(p,npc)

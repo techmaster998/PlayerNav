@@ -22,7 +22,14 @@ return function(api)
             if path then return 'Transportation probe already recording: '..path end
             local root=api.root..'diagnostics/'
             if not api.ensure(root) then return 'Cannot create diagnostics folder.' end
-            local target=root..'transport-probe-'..os.date('%Y%m%d-%H%M%S')..'.tsv'
+            local base=root..'transport-probe-'..os.date('%Y%m%d-%H%M%S')
+            local target
+            for i=0,99 do
+                local candidate=base..(i==0 and '' or ('-'..i))..'.tsv'
+                local old=io.open(candidate,'r')
+                if old then old:close() else target=candidate;break end
+            end
+            if not target then return 'Cannot reserve transportation probe filename.' end
             local f=io.open(target,'w');if not f then return 'Cannot open transportation probe.' end
             f:write('PNTPROBE1\n');f:close();path=target;last=nil;count=0
             line('START',api.zone() or '?')
@@ -69,6 +76,6 @@ return function(api)
             line('ZONE',last.zone,z);last=nil
         end
     end
-    function M.stop() path=nil;last=nil end
+    function M.stop() if path then M.command('off') end end
     return M
 end

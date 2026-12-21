@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.9.0-test.8'
+_addon.version = '0.9.0-test.9'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -2079,6 +2079,22 @@ do
             end
             return found
         end,
+        native_state=function()
+            local i,p=windower.ffxi.get_info(),windower.ffxi.get_player()
+            return {safe=i and i.logged_in==true and i.chat_open==false and i.menu_open==false and
+                    windower.has_focus and windower.has_focus()==true,
+                normal=p and p.status==0 and not previewState.mounts.riding(p),
+                mounted=previewState.mounts.riding(p),target=windower.ffxi.get_mob_by_target('t')}
+        end,
+        native_target=function(name)
+            -- Registry names are fixed, not arbitrary command input.
+            if name~='Survival Guide' and name~='Home Point' and not name:match('^Home Point #([1-9])$') then return false end
+            windower.send_command('input /target "'..name..'"');return true
+        end,
+        native_dismount=function() windower.send_command('input /dismount');return true end,
+        native_enter=function()
+            windower.send_command('setkey enter down; wait 0.1; setkey enter up');return true
+        end,
         mark=destinations.get,marks=destinations.list,zones=function()return zones end,
         idle=function() return S==nil end,
         set_task=function(phase,name) S={phase=phase,name=name,zone=zone()} end,
@@ -2109,7 +2125,7 @@ do
         elseif id==0x032 or id==0x052 then pcall(previewState.transport.interrupt) end
     end)
     windower.register_event('outgoing chunk',function(id,data,modified,injected,blocked)
-        if not blocked and (id==0x01A or id==0x05B or id==0x05C) then
+        if not injected and not blocked and (id==0x01A or id==0x05B or id==0x05C) then
             pcall(previewState.transport.outgoing,id,data,injected)
         end
     end)
@@ -2516,6 +2532,8 @@ do
                 local ok,open=pcall(chat.is_open)
                 if ok and type(open)=='boolean' then return open end
             end
+            local info=windower.ffxi.get_info()
+            if info and type(info.chat_open)=='boolean' then return info.chat_open end
         end
         return factory({
             version=_addon.version,command=command,marks=destinations.list,getMark=destinations.get,

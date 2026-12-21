@@ -3,7 +3,7 @@ local M={}
 function M.open(root,registry,identity,ensure)
     local current,states,balances,settings=nil,{}, {},nil
     local P={}
-    local defaults={mode='balanced',gil=5000,tabs=50,value=200,tabvalue=20,auto=0}
+    local defaults={mode='balanced',gil=5000,tabs=50,value=200,tabvalue=20,auto=0,openmenu=0}
     local function key()
         local id=identity()
         if type(id)=='string' and #id<=100 and id:match('^[%w_%-]+$') then return id end
@@ -24,7 +24,7 @@ function M.open(root,registry,identity,ensure)
                 if name=='mode' and (value=='fastest' or value=='cheapest' or value=='balanced') then settings.mode=value
                 elseif defaults[name] and name~='mode' then
                     local n=tonumber(value)
-                    if n and n>=0 and n<=10000000 and n%1==0 and (name~='value' or n>0) and (name~='auto' or n<=1) then settings[name]=n end
+                    if n and n>=0 and n<=10000000 and n%1==0 and (name~='value' or n>0) and ((name~='auto' and name~='openmenu') or n<=1) then settings[name]=n end
                 end
             end
         end
@@ -36,7 +36,7 @@ function M.open(root,registry,identity,ensure)
         local f=io.open(path..'.tmp','w');if not f then return nil end
         local lines={'PNUNLOCK1'}
         for _,p in ipairs(registry.list) do if states[p.id] then lines[#lines+1]=p.id..'\t'..states[p.id] end end
-        for _,k in ipairs({'mode','gil','tabs','value','tabvalue','auto'}) do lines[#lines+1]='setting\t'..k..'\t'..settings[k] end
+        for _,k in ipairs({'mode','gil','tabs','value','tabvalue','auto','openmenu'}) do lines[#lines+1]='setting\t'..k..'\t'..settings[k] end
         local ok=f:write(table.concat(lines,'\n')..'\n');local closed=f:close()
         if not ok or not closed then return nil end
         -- Windows rename cannot replace an existing file. Keep a recoverable
@@ -65,8 +65,8 @@ function M.open(root,registry,identity,ensure)
         if k=='mode' then if v~='fastest' and v~='cheapest' and v~='balanced' then return nil,'Choose fastest, cheapest or balanced.' end
         else
             if not defaults[k] then return nil,'Unknown transport setting.' end
-            if k=='auto' then v=v=='on' and 1 or v=='off' and 0 or v end
-            v=tonumber(v);if not v or v%1~=0 or v<0 or v>10000000 or (k=='value' and v==0) or (k=='auto' and v>1) then return nil,'Invalid transport limit/value.' end
+            if k=='auto' or k=='openmenu' then v=v=='on' and 1 or v=='off' and 0 or v end
+            v=tonumber(v);if not v or v%1~=0 or v<0 or v>10000000 or (k=='value' and v==0) or ((k=='auto' or k=='openmenu') and v>1) then return nil,'Invalid transport limit/value.' end
         end
         settings[k]=v;local ok=save();if ok then return true end;return true,'Session only: could not save.'
     end

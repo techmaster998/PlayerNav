@@ -634,9 +634,9 @@ return function(api,clock,path)
     local function transportOptions(state,t)
         local cfg=t.settings
         if not cfg then return end
-        local enabled=cfg.auto==1
-        cells(button(enabled and ' Auto payment: ON ' or ' Auto payment: OFF ',27,'transport-auto',function()
-                api.command('transport','auto',enabled and 'off' or 'on')
+        local enabled=cfg.openmenu==1
+        cells(button(enabled and ' Auto open: ON ' or ' Auto open: OFF ',27,'transport-openmenu',function()
+                api.command('transport','openmenu',enabled and 'off' or 'on')
             end,not state.busy,enabled and 'good' or 'action'),
             button(tripOptions and ' Hide options ' or ' Trip options ',19,'trip-options',function()tripOptions=not tripOptions end,true))
         if tripOptions then
@@ -648,7 +648,7 @@ return function(api,clock,path)
             cells(button(' Fastest ',15,'transport-fastest',function()api.command('transport','mode','fastest')end,not state.busy,cfg.mode=='fastest' and 'selected' or 'action'),
                   button(' Cheapest ',15,'transport-cheapest',function()api.command('transport','mode','cheapest')end,not state.busy,cfg.mode=='cheapest' and 'selected' or 'action'),
                   button(' Balanced ',15,'transport-balanced',function()api.command('transport','mode','balanced')end,not state.busy,cfg.mode=='balanced' and 'selected' or 'action'))
-            line(enabled and 'Applies to the entire selected trip.' or 'Manual confirmation required.','muted')
+            line('Payment always requires your confirmation.','muted')
         end
     end
     local function transportationView(state,t)
@@ -674,7 +674,7 @@ return function(api,clock,path)
             route=plan.results[transportChoice]
             cells(button(' Begin journey ',27,'transport-begin',function()api.command('transport','begin',transportChoice)end,route and not route.error and not state.busy,'good'),
                   button(' Cancel ',19,'transport-cancel',function()api.command('transport','cancel')end,true))
-            line(t.settings.auto==1 and 'Automatic payment authorized at Begin.' or 'Manual payment at each teleport.','muted')
+            line(t.settings.openmenu==1 and 'Auto opens menus; manual payment.' or 'Manual menu and payment at each teleport.','muted')
         else
             local count=math.max(1,#a.legs)
             local percent=math.floor(math.min(1,(a.index-1)/count)*100)
@@ -685,7 +685,11 @@ return function(api,clock,path)
                 button(compact and ' Detailed view ' or ' Compact view ',16,'compact-mode',function()changeCompact(not compact);scrollOffset=1 end,true))
             if a.wait then
                 local w=a.wait
-                line((w.auto and ('Auto: '..w.auto.stage:gsub('_',' ')) or 'Use game menu')..' > '..api.zoneName(w.leg.target.zone),'good')
+                line((w.opening and 'Opening game menu' or 'Use game menu')..' > '..api.zoneName(w.leg.target.zone),'good')
+                if w.hint then
+                    line(w.hint.area..(w.hint.point and (' | '..w.hint.point) or ''),'title')
+                    line(w.menuVerified and ('Verify fee: '..w.hint.payment) or 'Waiting for provider verification','muted')
+                end
             elseif a.verify then line('Checking destination mesh...','muted')
             elseif a.walking then line('Walking to '..(a.legs[a.index].target.name or api.zoneName(a.legs[a.index].target.zone)),'good') end
         end

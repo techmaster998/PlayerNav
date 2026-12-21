@@ -99,3 +99,18 @@ assert(not reglib.home_point_action(0x05C,request:sub(1,26)..le(p.menu+1,2)..req
 assert(not reglib.home_point_action(0x05C,request:sub(1,28)..le(p.index+1,2)..request:sub(31),p))
 assert(not reglib.home_point_action(0x05B,option(2,30,1):sub(1,16)..le(p.zone+1,2)..le(p.menu,2),p))
 print('Native same-zone exchange identity and cancellation checks passed')
+
+-- Cross-zone manual confirmation evidence is exact-identity and currency scoped.
+assert(reglib.travel_action(0x05B,option(2,30,1),p)=='select')
+local action,target,currency=reglib.travel_action(0x05B,option(2,30,0),p)
+assert(action=='confirm' and target==30 and currency=='gil')
+assert(not reglib.travel_action(0x05B,option(2,30,0):sub(1,19),p))
+assert(not reglib.travel_action(0x05B,option(2,30,0):sub(1,16)..le(p.zone+1,2)..le(p.menu,2),p))
+p=pack(fixtures[3])
+assert(reglib.travel_action(0x05B,option(1,0,1),p)=='select')
+action,target,currency=reglib.travel_action(0x05B,option(1,0,0),p)
+assert(action=='confirm' and target==0 and currency=='gil')
+action,target,currency=reglib.travel_action(0x05B,option(257,0,0),p)
+assert(action=='confirm' and target==0 and currency=='tabs')
+assert(reglib.travel_action(0x05B,option(0,16384,0),p)=='cancel')
+print('Cross-zone native confirmation checks passed')

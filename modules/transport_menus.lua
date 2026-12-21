@@ -23,7 +23,7 @@ function M.candidates(registry,unlocks,kind,sourceId)
     local result={}
     if kind~='hp' and kind~='sg' then return result end
     for _,p in ipairs(registry.list or {}) do
-        if p.kind==kind and p.id~=sourceId and unlocks[p.id]=='U' then
+        if p.kind==kind and p.id~=sourceId and (unlocks or {})[p.id]=='U' then
             result[#result+1]={id=p.id,name=p.name,zone=p.zone,number=p.number,
                 expansion=p.expansion,menuPositionVerified=false}
         end
@@ -33,6 +33,24 @@ function M.candidates(registry,unlocks,kind,sourceId)
         return a.name<b.name
     end)
     return result
+end
+-- Labels are hints rather than cursor positions. Retail can arrange HP menus
+-- by region or expansion; never assume what the current player chose.
+function M.instructions(source,target,gil,tabs)
+    if not source or not target or source.kind~=target.kind then return end
+    local area=target.name:gsub(' %- Home Point #%d+$',''):gsub(' %- Survival Guide$','')
+    local hint={area=area,payment=tabs>0 and (tostring(tabs)..' tabs') or (tostring(gil)..' gil')}
+    if source.kind=='hp' then
+        hint.entry='Travel to another home point.'
+        hint.point='Home Point #'..target.number
+        hint.confirm='Yes, please.'
+        -- City groups are explicitly known, not inferred from expansion.
+        hint.region=({[1]="San d'Oria",[2]="Bastok",[3]="Windurst"})[target.group]
+    elseif source.kind=='sg' then
+        hint.entry='Teleportation Assistance.'
+        hint.confirm=tabs>0 and 'Travel using tabs.' or 'Travel using gil.'
+    else return end
+    return hint
 end
 -- No executable sequence until actual menu state and ordering are verified.
 function M.sequence()
