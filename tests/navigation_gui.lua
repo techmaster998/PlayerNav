@@ -17,7 +17,7 @@ windower={get_windower_settings=function()return{ui_x_res=sw,ui_y_res=sh}end,
     set_position=function(id,x,y)rects[id].x=x;rects[id].y=y end,
     set_size=function(id,w,h)rects[id].w=w;rects[id].h=h end,
     set_color=function()end,set_texture=function()end}}
-local cfg={mode='balanced',gil=5000,tabs=50,auto=0,openmenu=0}
+local cfg={mode='balanced',gil=5000,tabs=50,auto=0,openmenu=0,menunav=0,nativepay=0}
 local t={settings=cfg,filter='Jugner',list={},unlocks={}}
 local results={{id='zone:104',query='zone:104',kind='zone',zone=104,name='Jugner Forest'},
     {id='sg:16',query='sg:16',kind='sg',zone=104,name='Jugner Forest - Survival Guide',unlock='U'}}
@@ -37,6 +37,7 @@ local api={version='test',state=function()return{zone=231,busy=false}end,marks=f
     command=function(...)
         cmd={...}
         if cmd[2]=='openmenu' then cfg.openmenu=cmd[3]=='on' and 1 or 0
+        elseif cmd[2]=='menunav' or cmd[2]=='nativepay' then cfg[cmd[2]]=cmd[3]=='on' and 1 or 0
         elseif cmd[2]=='preview' then t.preview={mode='balanced',dest={zone=104,name='Jugner Forest'},graph=graph,results={fastest=route,balanced=route,cheapest=route}}
         elseif cmd[2]=='cancel' then t.preview=nil end
     end}
@@ -59,6 +60,10 @@ for _,w in ipairs(texts) do
 end
 assert(find('Find destination >'))
 click('Auto open: OFF');assert(cfg.openmenu==1)
+click('Trip options');click('Auto menus: OFF');assert(cfg.menunav==1)
+click('Auto pay: OFF');assert(cfg.nativepay==1)
+click('Auto menus: ON');click('Auto pay: ON');assert(cfg.menunav==0 and cfg.nativepay==0)
+click('Hide options')
 click('Find destination >')
 local title=assert(find('Find destination'))
 local result=assert(find('Zone | Jugner Forest'))
@@ -66,7 +71,7 @@ assert(result.x>assert(find('PlayerNav')).x,'Search is docked beside primary pan
 inside()
 click('SG');assert(category=='sg' and not find('Zone | Jugner Forest'))
 click('SG U | Jugner Forest');assert(cmd[2]=='preview' and cmd[3]=='sg:16')
-assert(find('Begin journey') and find('Auto opens menus; manual payment.') and gui.transportMapRequest()=='atlas')
+assert(find('Begin journey') and find('Auto opens menus | Manual payment') and gui.transportMapRequest()=='atlas')
 assert(rects.PlayerNav_gui_route_map_21.shown)
 click('fastest');assert(choice=='fastest')
 click('Begin journey');assert(cmd[2]=='begin' and cmd[3]=='fastest')

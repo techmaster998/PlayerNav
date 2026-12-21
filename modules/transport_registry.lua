@@ -88,6 +88,7 @@ function M.travel_action(id,data,menu)
     if not kind then return end
     local option,value,automatic=uint(data,9,2),uint(data,11,2),uint(data,15,1)
     if option==0 and value==16384 then return 'cancel' end
+    if automatic==1 and value==0 and ((kind=='hp' and option==8) or (kind=='sg' and option==7)) then return 'chapter' end
     if kind=='hp' and option==2 then
         if automatic==1 then return 'select',value end
         if automatic==0 then return 'confirm',value,'gil' end
@@ -95,6 +96,19 @@ function M.travel_action(id,data,menu)
         if automatic==1 and option==1 then return 'select',value end
         if automatic==0 then return 'confirm',value,option==257 and 'tabs' or 'gil' end
     end
+end
+
+function M.native_option(id,data,menu)
+    if id~=0x05B or not menu or type(data)~='string' or #data<20 or
+        uint(data,5,4)~=menu.id or uint(data,13,2)~=menu.index or
+        uint(data,17,2)~=menu.zone or uint(data,19,2)~=menu.menu then return end
+    local action,index,currency=M.travel_action(id,data,menu)
+    if action then return action,index,currency end
+    if M.home_point_action(id,data,menu)=='complete' then return 'same_complete' end
+    return 'other'
+end
+function M.sg_reply_tabs(data)
+    if type(data)=='string' and #data>=36 then return uint(data,5,4) end
 end
 -- Stable name/zone and actual menu source are separate from DAT entity
 -- indexes: the latter can shift when unrelated NPCs are added to a zone.

@@ -552,3 +552,12 @@ Navigation > Auto open. The actual destination and payment are always
 selected manually in the game menu. No menu packets are generated,
 suppressed or modified. Legacy automatic-payment opt-ins are ignored.
 Existing walking behavior and commands are preserved.
+
+### Transportation test.10 (native menu controller)
+
+Optional experimental regional cursor navigation and native automatic
+payment are separate toggles under Navigation > Trip options.
+`//pn transport menunav on|off` and
+`//pn transport nativepay on|off` default off per character. They use
+native input and passive event checks, not packet injection.
+See TRANSPORTATION.md for assumptions, limits, and first-live-test steps.

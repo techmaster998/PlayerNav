@@ -1,5 +1,5 @@
--- Multimodal coordinator: native interaction can be opted in, but all
--- destination selections and payments are made in the game menu.
+-- Multimodal coordinator: optional native menu navigation and payment.
+-- All inputs go through the real game menu; network exchanges are observed only.
 -- Walking and arrival use the existing live PlayerNav follower.
 return function(api)
     local dir=api.root..'modules/'
@@ -10,6 +10,8 @@ return function(api)
     local atlasLib=assert(loadfile(dir..'transport_atlas.lua'))()
     local menus=assert(loadfile(dir..'transport_menus.lua'))()
     local opener=assert(loadfile(dir..'transport_automation.lua'))()
+    local menuCatalog=assert(loadfile(dir..'transport_menu_catalog.lua'))()
+    local menuDriver=assert(loadfile(dir..'transport_menu_driver.lua'))()
     local lastJourney,atlasSerial=nil,0
     local connect=assert(loadfile(dir..'transport_connect.lua'))()
     local fingerprint=assert(loadfile(dir..'gate_routes.lua'))().fingerprint
@@ -112,6 +114,36 @@ return function(api)
         if not active and not job then preview=nil;lastJourney=nil end
     end
     function M.logout() M.stop();probe.stop();if profile then profile.reset_session() end end
+    local function stop_menu(w,why)
+        if w and w.driver and w.driver.stage~='done' and w.driver.stage~='stopped' then
+            menuDriver.abort(w.driver,why);tell(why..' Continue in the game menu manually.')
+        end
+    end
+    function M.manual_input(key)
+        local w=active and active.wait
+        if not w then return end
+        if w.lastKey==key and api.clock()-(w.lastKeyAt or 0)<.3 then return end
+        if w.opening then w.opening=nil end
+        if w.driver and w.driver.stage=='manual' then return end
+        stop_menu(w,'Native input interrupted automatic menu navigation.')
+    end
+    function M.text(original)
+        local w=active and active.wait
+        if not w or type(original)~='string' then return end
+        local line=original:gsub('[%c]',' '):gsub('%s+',' '):lower()
+        local kind
+        if line:find('before you lies a survival guide',1,true) then kind='intro'
+        elseif line:find('adventurers may travel to the location of any previous books visited',1,true) then kind='explanation'
+        elseif menus.hp_quote(original,w.leg.target.location,w.leg.gil) then kind='quote'
+        elseif w.driver and w.selected and w.leg.kind=='hp' and
+            (line:find('gil to teleport to home point #',1,true) or line:find('there is no fee for teleporting to home point #',1,true)) then
+            stop_menu(w,'Native Home Point fare or destination differs from the plan.');return
+        end
+        if kind then
+            if kind=='intro' then w.introAt=api.clock() end
+            if w.driver then menuDriver.text(w.driver,kind,api.clock());log.event('MENU_TEXT',kind) end
+        end
+    end
     function M.outgoing(id,data,injected)
         if injected then return end
         probe.outgoing(id,data)
@@ -123,13 +155,18 @@ return function(api)
             w.menuVerified=false;w.menu=nil;w.selected=nil;w.sameMenu=nil
             w.sameSelected=nil;w.sameRequested=nil;w.sameCompleted=nil;w.arrivedAt=nil
             -- Our own Enter also produces 0x01A; do not re-arm the opener.
-            w.opening=nil
+            w.opening=nil;w.driver=nil
             return
         end
         if not w.menuVerified or not w.menu then return end
-        local action,index,currency=registryLib.travel_action(id,data,w.menu)
+        local action,index,currency=registryLib.native_option(id,data,w.menu)
+        if w.driver and action then
+            menuDriver.action(w.driver,action,index==w.leg.target.location.index,api.clock())
+            if w.driver.stage=='stopped' and action=='other' then tell('Unexpected menu option. Continue manually.') end
+            log.event('MENU_ACTION',action..' '..tostring(index or ''))
+        end
         if action=='cancel' then
-            w.menuVerified=false;w.menu=nil;w.sameMenu=nil;w.sameSelected=nil
+            w.menuVerified=false;w.menu=nil;w.selected=nil;w.sameMenu=nil;w.sameSelected=nil
             w.sameRequested=nil;w.sameCompleted=nil;w.committed=nil;w.arrivedAt=nil
             tell('Native menu cancelled. Reopen the planned provider or stop navigation.')
             return
@@ -151,6 +188,7 @@ return function(api)
             w.sameSelected=point==w.leg.target.location.index
             w.sameRequested=nil;w.sameCompleted=nil;w.arrivedAt=nil
         elseif same=='request' then
+            if w.driver then menuDriver.action(w.driver,'same_request',true,api.clock()) end
             w.sameRequested=w.sameSelected;w.sameCompleted=nil
         elseif same=='complete' then
             w.sameCompleted=w.sameRequested
@@ -158,6 +196,11 @@ return function(api)
     end
     function M.reply(id,data)
         probe.reply(id,data)
+        local w=active and active.wait
+        if w and w.menuVerified and w.driver and id==0x05C and type(data)=='string' and #data>=36 then
+            menuDriver.reply(w.driver,api.clock(),w.leg.kind=='sg' and registryLib.sg_reply_tabs(data) or nil)
+            log.event('MENU_REPLY',w.driver.stage)
+        end
     end
     function M.interrupt()
         -- Generic client menu transitions may occur during a legitimate
@@ -180,7 +223,7 @@ return function(api)
         if active and active.wait then
             local w=active.wait
             w.menuVerified=false;w.arrivedAt=nil;w.selected=nil;w.committed=nil;w.menu=nil;w.opening=nil
-            w.sameMenu=nil;w.sameSelected=nil;w.sameRequested=nil;w.sameCompleted=nil
+            w.sameMenu=nil;w.sameSelected=nil;w.sameRequested=nil;w.sameCompleted=nil;w.driver=nil
         end
         if not observed then
             return
@@ -201,7 +244,17 @@ return function(api)
                 end
                 if w.menuVerified then
                     if w.leg.kind=='hp' and w.leg.source.zone==w.leg.target.zone then w.sameMenu=packet end
-                    tell('Unlock and funds verified. Choose '..w.leg.target.location.name..' in the game menu; check fee before accepting.')
+                    local path,err
+                    if active.menunav then path,err=menus.sequence(menuCatalog,registry,observed.states,w.leg.source.location,w.leg.target.location) end
+                    if (path or active.nativepay) and api.native_key and api.native_menu_state then
+                        w.driver=menuDriver.start(w.leg.kind,path,active.nativepay,api.clock())
+                        if w.introAt and api.clock()-w.introAt<5 then menuDriver.text(w.driver,'intro',api.clock()) end
+                        if path then tell('Navigating native regional menu: '..w.leg.target.location.name..'.')
+                        else tell('Choose '..w.leg.target.location.name..' manually; automatic payment needs verified selection and fare.') end
+                        if err then tell(err) end
+                    else
+                        tell('Unlock and funds verified. Choose '..w.leg.target.location.name..' in the game menu; check fee before accepting.')
+                    end
                     local h=w.hint
                     if h then tell('Menu: '..h.entry..' > '..(h.region and (h.region..' > ') or '')..h.area..(h.point and (' > '..h.point) or '')..' > '..h.confirm..' ('..h.payment..').') end
                 else
@@ -238,7 +291,7 @@ return function(api)
         if result.gil>math.min(p.gil,p.settings.gil) or result.tabs>math.min(p.tabs,p.settings.tabs) then return tell('Budget or balance changed; preview again.') end
         active={legs=planner.legs(result,preview.graph,p),graph=preview.graph,plan=result,index=1,
             capGil=math.min(p.settings.gil,result.gil),capTabs=math.min(p.settings.tabs,result.tabs),spentGil=0,spentTabs=0,legStarted=api.clock(),
-            auto=false,openmenu=p.settings.openmenu==1,identity=api.identity(),started=api.clock(),dest=result.destination or preview.dest}
+            auto=false,menunav=p.settings.menunav==1,nativepay=p.settings.nativepay==1,openmenu=p.settings.openmenu==1 or p.settings.menunav==1,identity=api.identity(),started=api.clock(),dest=result.destination or preview.dest}
         if not result.atlas then atlasSerial=atlasSerial+1;result.atlas=atlasLib.build(result,preview.graph,-atlasSerial) end
         active.atlas=result.atlas
         preview=nil
@@ -302,7 +355,7 @@ return function(api)
         active.wait=w;api.set_task('transport_wait','Waiting for '..source.kind:upper()..' selection')
         if active.openmenu and api.native_state and api.native_target and api.native_enter and api.native_dismount then
             w.opening=opener.start(npc,now)
-            if w.opening then tell('Opening the native provider menu if the game is ready. Select and pay manually.') end
+            if w.opening then tell('Opening the native provider menu if the game is ready.') end
         end
         tell(('Dismount if mounted. Use %s, select %s. Estimated %dg / %d tabs; do not accept a higher fee. Navigation resumes after verified arrival.'):format(
             source.name,target.name,leg.gil,leg.tabs))
@@ -358,9 +411,43 @@ return function(api)
                         if n and within({zone=z,x=n.x,y=n.y,z=n.z},me,6,2) then s.npc=n end
                         return s
                     end,
-                    target=api.native_target,enter=api.native_enter,dismount=api.native_dismount
+                    target=api.native_target,enter=function() w.lastKey='enter';w.lastKeyAt=now;return api.native_enter() end,dismount=api.native_dismount
                 })
                 if not ran then w.opening=nil;tell((why or 'Automatic opening unavailable.')..' Use the native menu manually.') end
+            end
+            if w.driver and w.driver.stage~='stopped' and w.driver.stage~='done' then
+                local function payment(d)
+                    if not active.nativepay or not w.menuVerified or not w.selected or w.committed or w.sameRequested then return end
+                    local leg=w.leg;local p=snapshot()
+                    local liveGil=api.gil()
+                    if liveGil==nil or liveGil<leg.gil or leg.tabs>p.tabs or active.spentGil+leg.gil>active.capGil or active.spentTabs+leg.tabs>active.capTabs then return end
+                    if leg.kind=='hp' and not d.quote then return end
+                    if leg.kind=='sg' then
+                        -- The captured retail selection reply carries the
+                        -- tabs fee in its first word. Free-event layout is
+                        -- different and is deliberately manual until tested.
+                        if w.observation.free or d.sgTabs~=(p.discount and 10 or 50) then return end
+                    end
+                    for _,fare in ipairs(planner.price(leg.source.location,leg.target.location,p.discount,w.observation.free) or {}) do
+                        if fare.gil==leg.gil and fare.tabs==leg.tabs then return leg.tabs>0 and 'tabs' or 'gil' end
+                    end
+                end
+                local function safe()
+                    local s=api.native_menu_state()
+                    if not s or not s.safe or api.identity()~=active.identity or api.zone()~=w.menu.zone or not w.menuVerified then return false end
+                    if s.target and (s.target.id~=w.menu.id or s.target.index~=w.menu.index) then return false end
+                    local npc=api.npc(w.menu.index)
+                    return s.event and npc and npc.id==w.menu.id and npc.index==w.menu.index
+                end
+                local state=api.native_menu_state()
+                if state and not state.safe then stop_menu(w,'Game focus or chat changed.')
+                else
+                    local ran,why=menuDriver.tick(w.driver,now,{safe=safe,payment=payment,key=function(key)
+                        w.lastKey=key;w.lastKeyAt=now;log.event('MENU_KEY',w.driver.stage..' '..key)
+                        return api.native_key(key)
+                    end})
+                    if not ran then tell((why or 'Menu navigation stopped.')..' Continue manually.') end
+                end
             end
             -- Same-zone movement alone cannot prove a teleport. Require
             -- the manually selected destination and observed native request
@@ -417,7 +504,7 @@ return function(api)
             if not api.idle() or active then return tell('Stop navigation first.') end
             return plan(query,true,true)
         elseif action=='auto' then
-            return tell('Automatic payment disabled. Use //pn transport openmenu on/off for native menu opening.')
+            return tell('Legacy auto setting ignored. Use //pn transport menunav on and //pn transport nativepay on for native input.')
         elseif action=='menu' then
             local kind=query:lower()
             if kind~='hp' and kind~='sg' then return tell('Use //pn transport menu hp|sg for unlocked locations.') end
@@ -425,7 +512,7 @@ return function(api)
             local limit=math.min(#list,20)
             for i=1,limit do api.say(list[i].id..' | '..list[i].name) end
             return tell(('%d unlocked destinations (showing %d; use search for all). Not cursor order.'):format(#list,limit))
-        elseif action=='mode' or action=='gil' or action=='tabs' or action=='value' or action=='tabvalue' or action=='openmenu' then
+        elseif action=='mode' or action=='gil' or action=='tabs' or action=='value' or action=='tabvalue' or action=='openmenu' or action=='menunav' or action=='nativepay' then
             if not api.idle() or active then return tell('Stop navigation first.') end
             local saved,err=profile.set(action,query:lower());if saved then preview=nil end
             return tell(saved and (action..' set to '..query..(err and (' ('..err..')') or '')) or err)
@@ -438,8 +525,8 @@ return function(api)
         local h,g=totals.hp,totals.sg
         tell(('%d unlocked, %d locked, %d unknown | %s | caps %dg / %d tabs'):format(h.U+g.U,h.L+g.L,h['?']+g['?'],p.settings.mode,p.settings.gil,p.settings.tabs))
         api.say(('Home Points: %d U / %d L / %d ? | Survival Guides: %d U / %d L / %d ?'):format(h.U,h.L,h['?'],g.U,g.L,g['?']))
-        api.say('Native menu opening: '..(p.settings.openmenu==1 and 'ON' or 'OFF')..'. Manual payment always required.')
-        api.say('Open any Home Point and Survival Guide once to learn each network. //pn transport search, preview, goto, begin, mode, gil, tabs, value, tabvalue, openmenu, menu, probe, cancel.')
+        api.say('Native menu opening: '..(p.settings.openmenu==1 and 'ON' or 'OFF')..'. Menu navigation: '..(p.settings.menunav==1 and 'ON' or 'OFF')..'. Automatic payment: '..(p.settings.nativepay==1 and 'ON' or 'OFF')..'.')
+        api.say('Open any Home Point and Survival Guide once to learn each network. //pn transport search, preview, goto, begin, mode, gil, tabs, value, tabvalue, openmenu, menunav, nativepay, menu, probe, cancel.')
     end
     local function search_all(query,category)
         local q=(query or ''):lower()

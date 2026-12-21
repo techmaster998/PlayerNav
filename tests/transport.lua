@@ -122,6 +122,8 @@ do
         gil=function()return balance end,discount=function()return discounted end,speed=function()return 5 end,
         send_packet=function(id,fields)sent[#sent+1]={id=id,fields=fields};return true end,
         native_state=function()return game end,
+        native_menu_state=function()return {safe=game.safe,event=true,target=hpn} end,
+        native_key=function(key)keys[#keys+1]=key;return true end,
         native_target=function(name) keys[#keys+1]='target:'..name;game.target=hpn;return true end,
         native_enter=function() keys[#keys+1]='enter';return true end,
         native_dismount=function() keys[#keys+1]='dismount';return true end,
@@ -241,10 +243,42 @@ do
     nativeCount=#keys;service.command('cancel')
     assert(#keys==nativeCount and #sent==0 and not service.view().active)
     service.command('openmenu','off');assert(service.view().settings.openmenu==0)
+    -- Native payment is separately opted in; even a matching actual
+    -- destination/reply cannot trigger a purchase without the exact HP quote.
+    assert(service.view().settings.nativepay==0 and service.view().settings.menunav==0)
+    service.command('nativepay','on')
+    service.command('preview','paid');service.tick(time);service.command('begin','fastest')
+    for i=1,4 do service.tick(time) end
+    service.incoming(hpraw)
+    service.manual_input('down') -- manual browse remains available
+    service.outgoing(0x05B,option(2,hp40.index,1))
+    service.reply(0x05C,string.rep('\0',36))
+    local count=#keys;time=time+2;service.tick(time);assert(#keys==count)
+    service.text("It costs 500 gil to teleport to Home Point #1 in Mhaura.")
+    time=time+1;service.tick(time);assert(keys[#keys]=='up' and #keys==count+1)
+    time=time+1;service.tick(time);assert(keys[#keys]=='enter' and #keys==count+2)
+    service.outgoing(0x05B,option(2,hp40.index,0))
+    balance=8500;current=hp40;assert(service.zone_changed(hp40.zone))
+    service.tick(time);time=time+4;service.tick(time);service.tick(time);service.tick(time)
+    assert(service.view().last.success and service.view().last.gil==500)
+    -- Candidate route drives the native chapter, but a wrong actual target
+    -- stops every further key including purchases.
+    balance=9000;current=hp;service.command('menunav','on')
+    service.command('preview','destination');service.tick(time);service.command('begin','fastest')
+    for i=1,4 do service.tick(time) end
+    service.incoming(hpraw);time=time+1;service.tick(time);assert(keys[#keys]=='enter')
+    service.outgoing(0x05B,option(8,0,1));service.reply(0x05C,string.rep('\0',36))
+    time=time+1;service.tick(time);assert(keys[#keys]=='down')
+    service.outgoing(0x05B,option(2,hp40.index,1))
+    count=#keys;service.reply(0x05C,string.rep('\0',36));time=time+2;service.tick(time)
+    assert(#keys==count and #sent==0 and service.view().active.wait.driver.stage=='stopped')
+    service.command('cancel');service.command('menunav','off');service.command('nativepay','off')
+
     assert(p.set('auto','on'));assert(p.snapshot().settings.auto==1)
     assert(p.set('openmenu','on'));assert(p.snapshot().settings.openmenu==1)
-    id='B';assert(p.snapshot().settings.auto==0 and p.snapshot().settings.openmenu==0)
-    id='A';assert(p.snapshot().settings.auto==1 and p.snapshot().settings.openmenu==1)
+    assert(p.set('menunav','on'));assert(p.set('nativepay','on'));assert(not p.set('nativepay',2))
+    id='B';assert(p.snapshot().settings.auto==0 and p.snapshot().settings.openmenu==0 and p.snapshot().settings.menunav==0 and p.snapshot().settings.nativepay==0)
+    id='A';assert(p.snapshot().settings.auto==1 and p.snapshot().settings.openmenu==1 and p.snapshot().settings.menunav==1 and p.snapshot().settings.nativepay==1)
     os.remove(tmp..'-A.tsv');os.remove(tmp..'-B.tsv')
     -- The opt-in probe must capture menu evidence even when the shipped
     -- catalog is missing (as with the old updater allowlist).

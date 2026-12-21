@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.9.0-test.9'
+_addon.version = '0.9.0-test.10'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -2086,6 +2086,16 @@ do
                 normal=p and p.status==0 and not previewState.mounts.riding(p),
                 mounted=previewState.mounts.riding(p),target=windower.ffxi.get_mob_by_target('t')}
         end,
+        native_menu_state=function()
+            local i,p=windower.ffxi.get_info(),windower.ffxi.get_player()
+            return {safe=i and i.logged_in==true and i.chat_open==false and windower.has_focus and windower.has_focus()==true,
+                event=p and p.status==4, target=windower.ffxi.get_mob_by_target('t')}
+        end,
+        native_key=function(key)
+            if key~='up' and key~='down' and key~='enter' then return false end
+            windower.send_command('setkey '..key..' down; wait 0.1; setkey '..key..' up')
+            return true
+        end,
         native_target=function(name)
             -- Registry names are fixed, not arbitrary command input.
             if name~='Survival Guide' and name~='Home Point' and not name:match('^Home Point #([1-9])$') then return false end
@@ -2123,6 +2133,9 @@ do
             end
         elseif id==0x05C then pcall(previewState.transport.reply,id,data)
         elseif id==0x032 or id==0x052 then pcall(previewState.transport.interrupt) end
+    end)
+    windower.register_event('incoming text',function(original)
+        pcall(previewState.transport.text,original)
     end)
     windower.register_event('outgoing chunk',function(id,data,modified,injected,blocked)
         if not injected and not blocked and (id==0x01A or id==0x05B or id==0x05C) then
@@ -2582,12 +2595,19 @@ do
 end
 windower.register_event('addon command',command)
 windower.register_event('mouse',function(...)
+    local kind=...
+    if (kind==1 or kind==4) and previewState.transport then pcall(previewState.transport.manual_input,'mouse') end
     if not gui then return end
     local ok,result=pcall(gui.mouse,...)
     if not ok then guiFailed(result);return end
     return result
 end)
 windower.register_event('keyboard',function(...)
+    local dik,pressed,flags,blocked=...
+    if pressed and not blocked and previewState.transport then
+        local key=({[200]='up',[208]='down',[28]='enter',[156]='enter'})[dik] or 'other'
+        pcall(previewState.transport.manual_input,key)
+    end
     if not gui then return end
     local ok,result=pcall(gui.keyboard,...)
     if not ok then guiFailed(result);return end

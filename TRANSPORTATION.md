@@ -1,4 +1,4 @@
-# 0.9.0-test.9 transportation release candidate
+# 0.9.0-test.10 transportation release candidate
 
 Experimental only. Feature-Testing; no Main merge. Existing marks, friends,
 mounts, walking routes, previews and their caches retain the existing command
@@ -294,3 +294,65 @@ a trip does not close or manipulate the game menu.
 The 17 rejected transport locations (12 HP, five SG) remain excluded
 where the graph found no exact floor. No mesh, Manager, or Main changes.
 Full automatic menu navigation/payment and retail validation remain open.
+
+## 0.9.0-test.10: experimental regional menu navigation and opt-in payment
+
+This build adds native Up/Down/Enter inputs, not a packet transport. It
+keeps the test.9 verified NPC opener, destination mesh/funds checks and
+verified arrival handoff. Original menu exchanges are observed read-only;
+no event packets are generated, modified, blocked, or replayed.
+
+- In Navigation > Trip options, **Auto menus** (or
+  `//pn transport menunav on`) opens the provider and attempts to navigate
+  its regional menu. This assumes regional sorting for both networks,
+  initial cancel rows and filtered unlocked destinations. Turn off if the
+  live layout differs, or if using expansion sorting.
+- **Auto pay** (or `//pn transport nativepay on`) is independent, per
+  character, and defaults to OFF. Historical packet-era auto settings do
+  not migrate. The controller waits for a matching native destination
+  selection and reply, checks the planned trip cap, live gil, last observed
+  tabs, and available fare. HP additionally requires a matching English
+  native price/destination dialog. SG uses the known normal fare schedule
+  and the tabs-cost word in the captured retail selection reply as
+  corroboration; free-event SG payment remains manual. The actual SG
+  gil text is in the native menu and is not available via the supported
+  Windower text API; price verification for SG is not equivalent to OCR.
+- Confirmation defaults were confirmed by the user: HP starts on the
+  negative bottom row, one Up to Yes; SG starts on the negative bottom
+  row, two Up for gil or one Up for tabs. There is a deliberate pause
+  between individual keys and after each Enter, no queued multi-key
+  confirmation macro. Focus, chat input, native event status, NPC identity,
+  timeouts, unexpected actions and manual keyboard input guard execution.
+  After a wrong destination or unknown payment state, use the native menu
+  manually or stop; the controller never sends an escape/release packet.
+- `transport_menu_catalog.lua` groups all 219 registered locations using
+  the geographic information in the public Home Point and Survival Guide
+  lists (Gamer Escape, VanaDB). User screenshots establish the opening,
+  top-level prefixes, several local rows and the confirmation layout.
+  Full retail cursor ordering, whether unavailable regions/areas/points
+  are suppressed, and per-account settings are **not yet verified**.
+  The catalog is an experimental candidate; actual destination evidence
+  is mandatory before any automatic payment. A real client test of both
+  families, including a locked destination and a different account, is
+  required before release. No rebake or Manager update is required.
+  Sources: https://ffxi.gamerescape.com/wiki/Survival_Guide ,
+  https://vanadb.com/warps.html and
+  https://wiki.zenithxi.com/index.php/Home_Point .
+
+### First live test
+
+1. Update Feature-Testing and reload, check 0.9.0-test.10. Set HP and SG
+   menus to regional sorting. Turn on journey logging and transport probe.
+2. `//pn transport menunav on`, `//pn transport nativepay off`.
+   Preview a known unlocked HP in San d'Oria, then begin Fastest.
+   Verify cursor navigation stops at the intended confirmation. Confirm
+   manually. Try an unlocked Survival Guide (e.g. Bastok Mines).
+3. If correct, turn on `//pn transport nativepay on`. Repeat with a
+   low gil cap and a nearby HP; then a paid HP and a normal Survival Guide.
+   Verify selected currency, actual balance change and landing.
+4. For the tabs path, set gil cap 0 and tab cap 10 or 50 depending on
+   discount. Preview a route that uses a Survival Guide, review the
+   preview and begin. Verify it selects tabs.
+5. On failure, stop with `//pn stop`, close the native menu manually,
+   turn off the probe and provide transport-journey/transport-probe logs
+   in diagnostics plus the screenshot of the first incorrect menu.

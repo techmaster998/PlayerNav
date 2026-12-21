@@ -1,6 +1,6 @@
--- Native menu reference, not an input driver.
+-- Native menu reference and unlock-filtered regional cursor planning.
 -- Retail screenshots: HP and SG menu hierarchy, 2026-12-21.
--- Registry order is NOT retail cursor order. Candidate lists are display only.
+-- Candidate ordering is separate from stable IDs and never authorizes payment.
 local M={}
 M.reference={
     hp={
@@ -52,8 +52,55 @@ function M.instructions(source,target,gil,tabs)
     else return end
     return hint
 end
--- No executable sequence until actual menu state and ordering are verified.
-function M.sequence()
-    return nil,'Native menu ordering and cursor state not yet verified; use manual selection.'
+
+-- Only include visited, available destinations, not the source itself.
+-- A regional list may hide entire regions. Explicit order, never alphabetical.
+function M.sequence(catalog,registry,states,source,target)
+    if not source or not target or source.kind~=target.kind or source.id==target.id or states[target.id]~='U' then
+        return nil,'Unavailable or identical destination.'
+    end
+    local kind=source.kind
+    if kind~='hp' and kind~='sg' then return nil,'Unknown travel family.' end
+    local groups=catalog[kind];if not groups then return nil,'No menu catalog.' end
+    local regions,sourceRegion,targetRegion={},nil,nil
+    for gi,zones in ipairs(groups) do
+        local areas={}
+        for _,z in ipairs(zones) do
+            if z==source.zone then sourceRegion=gi end
+            if z==target.zone then targetRegion=gi end
+            local points={}
+            for _,p in ipairs(registry.byZone[z] or {}) do
+                if p.kind==kind and p.id~=source.id and states[p.id]=='U' then points[#points+1]=p end
+            end
+            table.sort(points,function(a,b)return a.number<b.number end)
+            if #points>0 then areas[#areas+1]={zone=z,points=points} end
+        end
+        if #areas>0 then regions[#regions+1]={group=gi,areas=areas} end
+    end
+    for ri,r in ipairs(regions) do
+        if r.group==targetRegion then
+            for ai,a in ipairs(r.areas) do
+                if a.zone==target.zone then
+                    for pi,p in ipairs(a.points) do
+                        if p.id==target.id then
+                            -- Zero-based moves from the initial cancel row.
+                            local region=kind=='hp' and (sourceRegion==targetRegion and 2 or ri+2) or ri+1
+                            return {region=region,area=ai,point=kind=='hp' and pi or nil}
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return nil,'Destination not present in regional menu catalog.'
+end
+-- Only match the exact English retail quote for the chosen point and planned fare.
+function M.hp_quote(text,target,gil)
+    if type(text)~='string' or not target or target.kind~='hp' then return false end
+    local line=text:gsub('[%c]',' '):gsub('%s+',' '):lower()
+    local area=target.name:gsub(' %- Home Point #%d+$',''):lower()
+    local dest='home point #'..tostring(target.number)..' in '..area
+    if gil==0 then return line:find('there is no fee for teleporting to '..dest..'.',1,true)~=nil end
+    return line:find('it costs '..tostring(gil)..' gil to teleport to '..dest..'.',1,true)~=nil
 end
 return M
