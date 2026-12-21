@@ -27,7 +27,7 @@ assert(not obs.states['hp:0'])
 assert(not registry.observe(reg,packet,{id=npc.id,index=npc.index,name='Not Guide',is_npc=true},sg.zone))
 assert(not registry.observe(reg,packet,npc,231))
 assert(not registry.decode_packet(raw:sub(1,20)))
-local hp=reg.byId['hp:0'];local hp1=reg.byId['hp:1'];local hp3=reg.byId['hp:3']
+local hp=reg.byId['hp:0'];local hp1=reg.byId['hp:1'];local hp3=reg.byId['hp:3'];local hp40=reg.byId['hp:40']
 local hpn={id=57,index=hp.npc+2,name='Home Point #1',is_npc=true,x=hp.x,y=hp.y,z=hp.z}
 local hpobs=assert(registry.observe(reg,{id=hpn.id,index=hpn.index,zone=hp.zone,menu=8700,params=bytes({hp.bit,hp3.bit,192},9000,0,true)},hpn,hp.zone))
 assert(hpobs.states[hp.id]=='U' and hpobs.states[hp3.id]=='U' and hpobs.states['sg:0']==nil)
@@ -98,17 +98,18 @@ do
     io.open=function(path,mode) return open(redirected(path),mode) end
     os.rename=function(a,b) return rename(redirected(a),redirected(b)) end
     os.remove=function(a) return remove(redirected(a)) end
-    local meshBytes={[hp.zone]='mesh-A',[hp3.zone]='mesh-B'}
+    local meshBytes={[hp.zone]='mesh-A',[hp3.zone]='mesh-B',[hp40.zone]='mesh-C'}
     local f=assert(io.open('./data/transport-network.tsv','wb'))
     f:write(('PNTRANS1\t%d\t%d\t%d\n'):format(fp,bh,eh))
     for zone,data in pairs(meshBytes) do
         f:write(('mesh\t%d\t%d\n'):format(zone,hash(data,noop)))
     end
-    for _,q in ipairs({hp,hp1,hp3}) do
+    for _,q in ipairs({hp,hp1,hp3,hp40}) do
         f:write(('node\t%s\t%d\thp\t%.9f\t%.9f\t%.9f\n'):format(q.id,q.zone,q.x,q.y,q.z))
     end
     f:close()
-    local current=hp;local busy=false;local time=0;local chat={};local walked,stopped=false,false
+    local current=hp;local busy=false;local time=0;local balance=9000;local discounted=false;local chat={};local walked,stopped=false,false
+    local sent={}
     local service=assert(loadfile('modules/transport_service.lua'))()({
         root='./',clock=function()return time end,zone=function()return current.zone end,
         position=function()return current end,raw=function()return current end,
@@ -117,14 +118,18 @@ do
         nav={start=function()return {id=1}end,goal=function()return {id=1}end,pair=function()return 1,1 end,
             plan=function(_,_,_,b)return {b}end,route_hash=function(m)return m.hash end,
             read_payload=function(path)return meshBytes[tonumber(path)]end},
-        mark=function(q)if q=='destination' then return hp3 elseif q=='same' then return hp1 elseif q=='nearby' then return {zone=hp.zone,x=hp.x+10,y=hp.y,z=hp.z} end end,
-        gil=function()return 9000 end,discount=function()return false end,speed=function()return 5 end,
+        mark=function(q)if q=='destination' then return hp3 elseif q=='paid' then return hp40 elseif q=='same' then return hp1 elseif q=='nearby' then return {zone=hp.zone,x=hp.x+10,y=hp.y,z=hp.z} end end,
+        gil=function()return balance end,discount=function()return discounted end,speed=function()return 5 end,
+        send_packet=function(id,fields)sent[#sent+1]={id=id,fields=fields};return true end,
+        approach=function()return true end,
+        zones=function()return {{id=hp.zone,name='Southern San d\'Oria'},{id=hp3.zone,name='Northern San d\'Oria'}}end,
+        marks=function()return {{name='destination',zone=hp3.zone}}end,
         npc=function()return hpn end,find_npc=function(p,matches)if matches(p,hpn) then return hpn end end,
         idle=function()return not busy end,set_task=function()busy=true end,clear_task=function()busy=false end,
         walk=function()walked=true;busy=true;return true end,
         stop_walk=function()stopped=true;busy=false end,
     })
-    local hpraw=string.rep('\0',4)..le(hpn.id,4)..bytes({hp.bit,hp1.bit,hp3.bit,192},9000,0,true)..le(hpn.index,2)..le(hp.zone,2)..le(8700,2)..'\0\0'
+    local hpraw=string.rep('\0',4)..le(hpn.id,4)..bytes({hp.bit,hp1.bit,hp3.bit,hp40.bit,192},9000,0,true)..le(hpn.index,2)..le(hp.zone,2)..le(8700,2)..'\0\0'
     service.incoming(hpraw)
     service.command('preview','destination');assert(busy);service.tick(time)
     local view=service.view();assert(view.preview and view.preview.results.fastest.gil==0)
@@ -177,6 +182,70 @@ do
     current=hp1;service.tick(time);time=time+4;service.tick(time)
     service.tick(time);service.tick(time)
     assert(not service.view().active and not busy)
+    -- Same live coordinator, now with explicit per-character authorization.
+    -- Named zone destination chooses an actual attached arrival; no fake center.
+    current=hp;assert(service.view().settings.auto==0)
+    local hits=service.search('Northern San','zone')
+    assert(#hits==1 and hits[1].query=='zone:231')
+    assert(#service.search('destination','mark')==1)
+    service.command('auto','on');assert(service.view().settings.auto==1)
+    service.command('preview','231');service.tick(time)
+    local prv=assert(service.view().preview)
+    assert(prv.results.fastest.destination.zone==hp3.zone)
+    local atlas=assert(service.atlas());assert(#atlas.legs==2)
+    service.command('begin','fastest')
+    for i=1,4 do service.tick(time) end
+    assert(service.view().active.wait.auto)
+    time=time+1.1;service.tick(time);assert(sent[#sent].id==0x01A)
+    assert(service.incoming(hpraw)==true)
+    time=time+1.1;service.tick(time);assert(sent[#sent].fields['Option Index']==8)
+    service.reply(0x05C,string.rep('r',36))
+    time=time+1.1;service.tick(time);assert(sent[#sent].id==0x114)
+    time=time+1.1;service.tick(time);assert(sent[#sent].fields['Option Index']==2)
+    service.reply(0x05C,string.rep('r',36))
+    time=time+1.3;service.tick(time);assert(sent[#sent].fields['Automated Message']==false)
+    local paid=#sent;service.tick(time+1);assert(#sent==paid)
+    current=hp3;assert(service.zone_changed(hp3.zone))
+    service.tick(time);time=time+4;service.tick(time);service.tick(time);service.tick(time)
+    assert(not service.view().active and service.view().last.success)
+    assert(service.atlas().success)
+    -- Nonzero payment: the selected estimate is the ceiling even when
+    -- the overall character configuration permits a larger expenditure.
+    current=hp;service.command('preview','paid');service.tick(time)
+    assert(service.view().preview.results.fastest.gil==500)
+    service.command('begin','fastest');for i=1,4 do service.tick(time) end
+    assert(service.view().active.capGil==500)
+    time=time+1.1;service.tick(time);assert(service.incoming(hpraw)==true)
+    time=time+1.1;service.tick(time);service.reply(0x05C,string.rep('r',36))
+    time=time+1.1;service.tick(time)
+    time=time+1.1;service.tick(time);service.reply(0x05C,string.rep('r',36))
+    balance=499 -- live funds changed after selection, before payment
+    time=time+1.3;service.tick(time)
+    assert(not service.view().active and sent[#sent].fields['_unknown1']==16384,'Payment denied after balance change')
+    balance=9000
+    service.command('preview','paid');service.tick(time);service.command('begin','fastest')
+    for i=1,4 do service.tick(time) end
+    time=time+1.1;service.tick(time);assert(service.incoming(hpraw)==true)
+    time=time+1.1;service.tick(time);service.reply(0x05C,string.rep('r',36))
+    time=time+1.1;service.tick(time)
+    time=time+1.1;service.tick(time);service.reply(0x05C,string.rep('r',36))
+    time=time+1.3;service.tick(time)
+    assert(sent[#sent].fields['_unknown1']==40 and sent[#sent].fields['Automated Message']==false)
+    balance=8500;current=hp40;assert(service.zone_changed(hp40.zone))
+    service.tick(time);time=time+4;service.tick(time);service.tick(time);service.tick(time)
+    assert(service.view().last.success and service.view().last.gil==500)
+    balance=9000
+    -- Cancellation before the confirm must only close the owned menu.
+    current=hp;service.command('preview','destination');service.tick(time);service.command('begin','fastest')
+    for i=1,4 do service.tick(time) end
+    time=time+1.1;service.tick(time);assert(service.incoming(hpraw)==true)
+    service.command('cancel')
+    assert(sent[#sent].fields['_unknown1']==16384 and not service.view().active)
+    service.command('auto','off');assert(service.view().settings.auto==0)
+    assert(p.set('auto','on'));assert(p.snapshot().settings.auto==1)
+    id='B';assert(p.snapshot().settings.auto==0)
+    id='A';assert(p.snapshot().settings.auto==1)
+    os.remove(tmp..'-A.tsv');os.remove(tmp..'-B.tsv')
     -- The opt-in probe must capture menu evidence even when the shipped
     -- catalog is missing (as with the old updater allowlist).
     local log=prefix..'-probe.tsv'

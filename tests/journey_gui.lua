@@ -57,7 +57,7 @@ local function click(s)
     assert(gui.mouse(1,t.x+3,t.y+4,0,false));assert(gui.mouse(2,t.x+3,t.y+4,0,false))
 end
 local function tick()now=now+1;gui.tick()end
-gui.open();click('Journey');check('Destination: Church');check('ETA remaining');check('Estimated trip duration')
+gui.open();click('Navigation');check('Destination: Church');check('ETA remaining');check('Estimated trip duration')
 assert(check('> Port').y<check('Forest').y and check('Forest').y<check('  Church city').y)
 check('ETA uses predicted')
 click('Show route map')
@@ -79,11 +79,11 @@ assert(image.shown and not localImage.shown and loads==3,'Previously uploaded at
 click('Current zone');atlas.mode='local';atlas.path='cache/local.bmp';atlas.slot=2;atlas.generation=3;tick();assert(localImage.shown and loads==3)
 click('Entire journey');atlas.mode='atlas';atlas.path='cache/route.bmp';atlas.slot=1;atlas.generation=2;tick();assert(image.shown and loads==3)
 click('Marks');assert(not image.shown and not marker.shown and not gui.mapRequest())
-click('Journey');assert(image.shown and loads==3)
+click('Navigation');assert(image.shown and loads==3)
 click('Hide route map');assert(not image.shown)
 click('Show route map');assert(image.shown)
 click('Settings');check('Game map images: Off');click('Enable game maps');check('Game map images: On')
-click('Journey');assert(gui.mapRequest()=='game-atlas')
+click('Navigation');assert(gui.mapRequest()=='game-atlas')
 atlas.mode='game-atlas';atlas.gameCount=1;atlas.generation=5
 atlas.boxes[1]={game=true,mapId=0,x=20,y=20,w=100,h=100}
 tick();check('Game maps: 1/3');assert(image.shown and marker.shown)
@@ -110,7 +110,7 @@ floor=1;tick();assert(gui.mapRequest()=='ffxidb:1' and not image.shown and not a
 atlas.asset=nil;atlas.mode='ffxidb:1';atlas.fallback='No compatible FFXIDB map image.';atlas.width=512;atlas.height=278;atlas.generation=7;tick()
 assert(image.shown and not asset.shown);check('No compatible FFXIDB')
 click('Settings');click('Disable game maps');check('Game map images: Off')
-click('Journey');assert(gui.mapRequest()=='local')
+click('Navigation');assert(gui.mapRequest()=='local')
 atlas.mode='local';atlas.fallback=nil;atlas.generation=8;tick();image=assert(rects.PlayerNav_gui_route_map);marker=assert(rects.PlayerNav_gui_route_marker);asset=assert(rects.PlayerNav_gui_ffxidb_asset);assert(image.shown and not asset.shown)
 local detailedWidth=rects.PlayerNav_gui_cell_1.w
 local textureLoads=loads
@@ -120,7 +120,7 @@ assert(find('Detailed view') and not find('Planned route') and not find('Speed '
 assert(image.shown and loads==textureLoads,'Compact layout must preserve texture')
 assert(rects.PlayerNav_gui_cell_1.w>detailedWidth,'Compact layout should be wider')
 click('Settings');click('Low impact');check('Background preload: Low impact');assert(preload=='low')
-click('Journey');check('Detailed view');assert(image.shown and loads==textureLoads)
+click('Navigation');check('Detailed view');assert(image.shown and loads==textureLoads)
 -- Seven areas used to be squeezed into nine text rows, leaving giant
 -- blank gutters. Assert a landscape atlas uses the full panel width.
 atlas.mode='atlas';atlas.width=840;atlas.height=504;atlas.generation=9
@@ -140,7 +140,7 @@ check('Stopped | 21% complete')
 busy=false;view.active=false;view.preview=true;view.previewReady=true;tick()
 check('Cancel preview');check('Begin journey');click('Begin journey');assert(busy and view.active)
 gui.destroy();assert(next(rects)==nil)
-gui=factory(api,function()return now end,path);gui.open();click('Journey')
+gui=factory(api,function()return now end,path);gui.open();click('Navigation')
 check('Detailed view');check('ETA:');assert(not find('Down v'))
 click('Detailed view');check('Compact view')
 gui.destroy();assert(next(rects)==nil);os.remove(path);os.remove(path..'.compact')

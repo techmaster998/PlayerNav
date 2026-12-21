@@ -11,7 +11,10 @@ return function(api,clock,path)
     local press,nextTick,signature=nil,0,nil
     local modal,notice=nil,nil
     local friendsOpen,friendPage,friendSelected=false,1,nil
-    local transportPage,transportSelected,transportChoice,transportFilter=1,nil,nil,nil
+    local transportPage,transportChoice,transportFilter=1,nil,nil
+    local searchOpen,searchKind,transportPlan,tripOptions,searchWalk=false,'all',nil,false,false
+    local sideGroups,sideDock,sideWidth,mainWidth={},false,0,80
+    local sideCols=40
     local mapOpen,mapMode,mapFocus=false,'atlas',false
     local compact=false
     local compactPath=path..'.compact'
@@ -34,6 +37,7 @@ return function(api,clock,path)
     local texturePool,activeTexture={},nil
     local mapRequestMode,assetVisible,assetFailed,lastMapLayout=nil,false,false,nil
     local mapCompanionMode
+    local transportMapMode,transportOverview=nil,true
     local drawMap
     local textureAvailable=rectangles and prim.set_texture
     local mapVisible=false
@@ -88,14 +92,17 @@ return function(api,clock,path)
         -- A single grid controls text placement, rectangle bounds and mouse
         -- hit testing. Never read text extents (which can be stale just after
         -- changing the font, particularly before the next rendered frame).
-        local wide=compact and expanded and tab=='Journey' and not modal
+        local wide=compact and expanded and tab=='Navigation' and not modal
         cols=wide and 60 or 46
         local n=requestedSize
+        local wantSide=searchOpen and tab=='Navigation' and expanded and not modal
+        sideDock=wantSide and sw>=(cols+sideCols)*10*.73+28 and sh>=340
         while true do
             pad=math.max(3,math.floor(n/5))
             gridWidth=math.ceil(cols*n*.73)+pad*2+8
             rowHeight=math.ceil(n*1.4)+pad*2
-            if n<=8 or (gridWidth<=sw-8 and rowHeight*(wide and 7 or 4)<=sh-8) then break end
+            sideWidth=sideDock and math.ceil(sideCols*n*.73)+pad*2+8 or 0
+            if n<=8 or (gridWidth+sideWidth+(sideDock and 4 or 0)<=sw-8 and rowHeight*(sideDock and 10 or wide and 7 or 4)<=sh-8) then break end
             n=n-1
         end
         fontSize=n
@@ -240,11 +247,11 @@ return function(api,clock,path)
             if p.x~=px or p.y~=py then prim.set_position(p.id,px,py);p.x,p.y=px,py end
             if p.w~=w or p.h~=h then prim.set_size(p.id,w,h);p.w,p.h=w,h end
         end
-        local ratio=math.min((width-4)/map.width,(mapBounds.h-2)/map.height)
+        local ratio=math.min((mainWidth-4)/map.width,(mapBounds.h-2)/map.height)
         local mw,mh=math.max(4,math.floor(map.width*ratio)),math.max(4,math.floor(map.height*ratio))
-        local mx=x+math.floor((width-mw)/2)
+        local mx=x+math.floor((mainWidth-mw)/2)
         local my=y+mapBounds.dy+math.floor((mapBounds.h-mh)/2)
-        placePrimitive(mapBackdrop,x,y+mapBounds.dy,width,mapBounds.h)
+        placePrimitive(mapBackdrop,x,y+mapBounds.dy,mainWidth,mapBounds.h)
         placePrimitive(mapTexture,mx,my,mw,mh)
         if map.asset then placePrimitive(mapAsset,mx,my,mw,mh) end
         local p=view.player
@@ -277,7 +284,7 @@ return function(api,clock,path)
     local function redraw()
         -- Compute the entire visible layout first, then update pooled objects
         -- in place. No show/hide/measure cycle every time a status changes.
-        local fixed=expanded and (modal and 1 or tab=='Journey' and rowsAvailable>=5 and 3 or 2) or 1
+        local fixed=expanded and (modal and 1 or tab=='Navigation' and rowsAvailable>=5 and 3 or 2) or 1
         local visible={}
         if #groups>fixed and #groups>rowsAvailable then
             for i=1,fixed do visible[#visible+1]=groups[i] end
@@ -313,10 +320,18 @@ return function(api,clock,path)
         if mapRows and countMap==mapRows and firstMap then
             mapBounds={dy=(firstMap-1)*rowHeight,h=mapRows*rowHeight}
         end
-        width=expanded and gridWidth or math.ceil(visible[1][1].units*fontSize*.73)+pad*2+8
-        height=#visible*rowHeight
+        mainWidth=expanded and gridWidth or math.ceil(visible[1][1].units*fontSize*.73)+pad*2+8
+        local dock=sideDock and #sideGroups>0
+        width=mainWidth+(dock and sideWidth+4 or 0)
+        height=math.max(#visible,dock and #sideGroups or 0)*rowHeight
+        local layout={}
+        for row,group in ipairs(visible) do layout[#layout+1]={row=row,group=group,w=mainWidth,x=0} end
+        if dock then
+            for row,group in ipairs(sideGroups) do layout[#layout+1]={row=row,group=group,w=sideWidth,x=mainWidth+4} end
+        end
         local used=0
-        for row,group in ipairs(visible) do
+        for _,entry in ipairs(layout) do
+            local row,group=entry.row,entry.group
             local total=0
             for _,spec in ipairs(group) do total=total+spec.units end
             local units,dx=0,0
@@ -324,15 +339,15 @@ return function(api,clock,path)
                 used=used+1
                 local r=allocate(used)
                 units=units+spec.units
-                local right=math.floor(width*units/total)
+                local right=math.floor(entry.w*units/total)
                 local w=right-dx
                 local h=rowHeight
                 local dy=(row-1)*rowHeight
                 -- A pressed control cannot become a different control during
                 -- asynchronous status updates or a viewport change.
                 if press and press.row==r and
-                    (r.id~=spec.id or r.dx~=dx or r.dy~=dy or r.w~=w or r.h~=h) then press.invalid=true end
-                r.id,r.action,r.dx,r.dy=spec.id,spec.action,dx,dy
+                    (r.id~=spec.id or r.dx~=dx+entry.x or r.dy~=dy or r.w~=w or r.h~=h) then press.invalid=true end
+                r.id,r.action,r.dx,r.dy=spec.id,spec.action,dx+entry.x,dy
                 -- Reserve transparent space for the map texture. It may
                 -- overlap row cells that were allocated on an earlier tab.
                 local blank=spec.maprow and mapBounds~=nil
@@ -381,7 +396,7 @@ return function(api,clock,path)
     local function preview(arg)
         return function()
             api.command('route',arg)
-            tab='Journey';mapOpen=true;mapMode='atlas';mapFocus=true;scrollOffset=1;historyOpen=false
+            tab='Navigation';mapOpen=true;mapMode='atlas';mapFocus=true;scrollOffset=1;historyOpen=false
         end
     end
     local function button(label,n,id,action,enabled,style)
@@ -549,7 +564,7 @@ return function(api,clock,path)
                     button(' Visit mark ',22,'visit:'..selected,run('visit',chosen.name),not state.busy,'good'))
                 if api.transport then
                     line('[ Preview with transportation ]',state.busy and 'muted' or 'action',not state.busy and 'transport-mark' or nil,
-                        not state.busy and function() api.command('transport','preview',chosen.name);tab='Travel';scrollOffset=1 end or nil)
+                        not state.busy and function() api.command('transport','preview',chosen.name);tab='Navigation';scrollOffset=1 end or nil)
                 end
                 cells(button(' Rename ',22,'rename:'..selected,function()startEdit('rename',chosen)end,not state.busy),
                     button(' Delete ',22,'delete:'..selected,function()startEdit('delete',chosen)end,not state.busy,'stop'))
@@ -567,8 +582,157 @@ return function(api,clock,path)
         end
         if state.busy then line('Navigation active. Stop before changes.','muted') end
     end
+    local function duration(sec)
+        if not sec then return '?' end
+        sec=math.max(0,math.floor(sec+.5))
+        if sec>=3600 then return ('%dh %02dm'):format(math.floor(sec/3600),math.floor(sec/60)%60) end
+        return ('%dm %02ds'):format(math.floor(sec/60),sec%60)
+    end
+    local function transportSearchView(state,t)
+        local rows={}
+        local function row(...) rows[#rows+1]={...} end
+        local function text(label,style,id,action) row(item(label,sideCols,style or 'normal',id,action)) end
+        row(item('Find destination',30,'title'),button(' Close ',10,'search-close',function()searchOpen=false;scrollOffset=1 end,true))
+        local q=t.filter or ''
+        if transportFilter~=q then transportFilter=q;transportPage=1 end
+        row(button(' Search... ',25,'transport-search',api.transportSearch,not state.busy and api.transportSearch~=nil),
+            button(' Clear ',15,'transport-clear',function()api.command('transport','filter','')end,not state.busy))
+        row(item(q~='' and ('Query: '..q) or 'All destinations',24,'muted'),button(searchWalk and ' Walking only ' or ' All travel ',16,'search-walk-mode',function()searchWalk=not searchWalk end,true,searchWalk and 'selected' or 'action'))
+        local categories={{'all','All'},{'zone','Zones'},{'mark','Marks'},{'hp','HP'},{'sg','SG'}}
+        local buttons={}
+        for _,c in ipairs(categories) do
+            local kind=c[1]
+            buttons[#buttons+1]=item(c[2],8,searchKind==kind and 'selected' or 'action','search-kind:'..kind,
+                function()searchKind=kind;transportPage=1 end)
+        end
+        rows[#rows+1]=buttons
+        local list=api.transport.search(q,searchKind)
+        local capacity=math.max(1,math.min(8,rowsAvailable-8))
+        local pages=math.max(1,math.ceil(#list/capacity));transportPage=math.min(transportPage,pages)
+        text(('%d results | Select to preview'):format(#list),'title')
+        local names={zone='Zone',mark='Mark',hp='HP',sg='SG'}
+        for n=(transportPage-1)*capacity+1,math.min(#list,transportPage*capacity) do
+            local p=list[n];local prefix=names[p.kind] or p.kind
+            if p.unlock then prefix=prefix..' '..p.unlock end
+            local label=p.name:gsub(' %- Home Point',' HP'):gsub(' %- Survival Guide',' SG')
+            text(prefix..' | '..label,state.busy and 'muted' or 'action',
+                not state.busy and 'destination:'..p.id or nil,not state.busy and function()
+                    transportChoice=nil;searchOpen=false;scrollOffset=1;mapOpen=true;transportOverview=true
+                    if searchWalk and (p.kind=='mark' or p.kind=='zone') then
+                        api.command('route',p.kind=='mark' and p.name or tostring(p.zone))
+                    else api.command('transport',searchWalk and 'preview-walk' or 'preview',p.query) end
+                end or nil)
+        end
+        if #list==0 then text('No matching destinations.','muted') end
+        row(button(' < Previous ',13,'search-prev',function()transportPage=transportPage-1 end,transportPage>1),
+            item(('%d / %d'):format(transportPage,pages),12,'muted'),
+            button(' Next > ',13,'search-next',function()transportPage=transportPage+1 end,transportPage<pages))
+        text('U unlocked | L locked | ? unknown','muted')
+        text('//pn transport filter <name>','muted')
+        return rows
+    end
+    local function transportOptions(state,t)
+        local cfg=t.settings
+        if not cfg then return end
+        local enabled=cfg.auto==1
+        cells(button(enabled and ' Auto payment: ON ' or ' Auto payment: OFF ',27,'transport-auto',function()
+                api.command('transport','auto',enabled and 'off' or 'on')
+            end,not state.busy,enabled and 'good' or 'action'),
+            button(tripOptions and ' Hide options ' or ' Trip options ',19,'trip-options',function()tripOptions=not tripOptions end,true))
+        if tripOptions then
+            line(('Trip limits: %dg | %d tabs'):format(cfg.gil,cfg.tabs))
+            cells(button(' Gil -500 ',11,'transport-gil-minus',function()api.command('transport','gil',tostring(math.max(0,cfg.gil-500)))end,not state.busy),
+                  button(' Gil +500 ',11,'transport-gil-plus',function()api.command('transport','gil',tostring(math.min(10000000,cfg.gil+500)))end,not state.busy),
+                  button(' Tabs -10 ',11,'transport-tabs-minus',function()api.command('transport','tabs',tostring(math.max(0,cfg.tabs-10)))end,not state.busy),
+                  button(' Tabs +10 ',11,'transport-tabs-plus',function()api.command('transport','tabs',tostring(math.min(10000000,cfg.tabs+10)))end,not state.busy))
+            cells(button(' Fastest ',15,'transport-fastest',function()api.command('transport','mode','fastest')end,not state.busy,cfg.mode=='fastest' and 'selected' or 'action'),
+                  button(' Cheapest ',15,'transport-cheapest',function()api.command('transport','mode','cheapest')end,not state.busy,cfg.mode=='cheapest' and 'selected' or 'action'),
+                  button(' Balanced ',15,'transport-balanced',function()api.command('transport','mode','balanced')end,not state.busy,cfg.mode=='balanced' and 'selected' or 'action'))
+            line(enabled and 'Applies to the entire selected trip.' or 'Manual confirmation required.','muted')
+        end
+    end
+    local function transportationView(state,t)
+        if t.planning then
+            line('Planning transportation routes...','title')
+            line('[ Cancel planning ]','stop','transport-cancel',function()api.command('transport','cancel')end)
+            return
+        end
+        local plan=t.preview
+        local a=t.active
+        local graph=plan and plan.graph or a.graph
+        local dest=plan and plan.dest or a.dest
+        line('Destination: '..(dest.name or api.zoneName(dest.zone)),'title')
+        local route=a and a.plan
+        if plan then
+            if transportPlan~=plan then transportPlan=plan;transportChoice=plan.mode end
+            for _,mode in ipairs({'fastest','cheapest','balanced'}) do
+                local r=plan.results[mode];local v=mode
+                line(r.error and (mode..': unavailable') or ('%s | ~%s | %dg / %dt'):format(mode,duration(r.time),r.gil,r.tabs),
+                    r.error and 'muted' or transportChoice==mode and 'selected' or 'action',
+                    not r.error and 'transport-choice:'..mode or nil,not r.error and function()transportChoice=v;if api.transport.select then api.transport.select(v) end end or nil)
+            end
+            route=plan.results[transportChoice]
+            cells(button(' Begin journey ',27,'transport-begin',function()api.command('transport','begin',transportChoice)end,route and not route.error and not state.busy,'good'),
+                  button(' Cancel ',19,'transport-cancel',function()api.command('transport','cancel')end,true))
+            line(t.settings.auto==1 and 'Automatic payment authorized at Begin.' or 'Manual payment at each teleport.','muted')
+        else
+            local count=math.max(1,#a.legs)
+            local percent=math.floor(math.min(1,(a.index-1)/count)*100)
+            local remaining=math.max(0,(a.remaining or route.time))
+            line(('ETA ~%s | %d%% legs complete'):format(duration(remaining),percent),'good')
+            line(('Est. spent %dg / %dt | planned %dg / %dt'):format(a.spentGil,a.spentTabs,route.gil,route.tabs))
+            cells(button(' Stop navigation ',30,'transport-stop',run('stop'),true,'stop'),
+                button(compact and ' Detailed view ' or ' Compact view ',16,'compact-mode',function()changeCompact(not compact);scrollOffset=1 end,true))
+            if a.wait then
+                local w=a.wait
+                line((w.auto and ('Auto: '..w.auto.stage:gsub('_',' ')) or 'Use game menu')..' > '..api.zoneName(w.leg.target.zone),'good')
+            elseif a.verify then line('Checking destination mesh...','muted')
+            elseif a.walking then line('Walking to '..(a.legs[a.index].target.name or api.zoneName(a.legs[a.index].target.zone)),'good') end
+        end
+        if api.transportMap and api.transport.atlas and route and route.edges then
+            local live=a and a.walking
+            if live then
+                cells(item(' Entire journey ',23,transportOverview and 'selected' or 'action','transport-overview',function()transportOverview=true;scrollOffset=1 end),
+                    item(' Walking segment ',23,not transportOverview and 'selected' or 'action','transport-segment',function()transportOverview=false;mapOpen=true;mapFocus=true;scrollOffset=1 end))
+            end
+            if not live or transportOverview then
+                local view=api.transport.atlas()
+                if view then
+                    transportMapMode=api.ffxidbEnabled and api.ffxidbEnabled() and 'game-atlas' or 'atlas'
+                    mapOpen=true
+                    local atlas=api.transportMap(transportMapMode)
+                    line('Whole route | dashed = planned endpoints','muted')
+                    if atlas and atlas.id==view.id and atlas.path then
+                        local realPoint
+                        if api.ffxidbPosition and view.player and view.legs[view.index] then
+                            realPoint=api.ffxidbPosition(view.legs[view.index].zone,view.player)
+                        end
+                        mapData={atlas=atlas,view=view,realPoint=realPoint}
+                        mapRows=math.max(1,math.min(math.max(1,rowsAvailable-#groups-1),
+                            math.ceil(((gridWidth-4)*atlas.height/atlas.width+2)/rowHeight)))
+                        for i=1,mapRows do line(' ','normal');groups[#groups][1].maprow=true end
+                        if atlas.revision~=view.mapRevision then line('Updating route map...','muted') end
+                    elseif atlas and atlas.failed then line('Route overview unavailable.','muted')
+                    else line('Preparing journey overview...','muted') end
+                end
+            end
+        end
+        if route and route.edges and (not compact or not api.transportMap) then
+            line('Journey itinerary','title')
+            local prevZone
+            for _,e in ipairs(route.edges) do
+                local aNode,bNode=graph.nodes[e.from],graph.nodes[e.to]
+                if not prevZone then line('Start: '..api.zoneName(aNode.zone));prevZone=aNode.zone end
+                if e.kind=='hp' or e.kind=='sg' then
+                    line(('%s > %s | %dg/%dt'):format(e.kind:upper(),api.zoneName(bNode.zone),e.gil or 0,e.tabs or 0),'good')
+                elseif bNode.zone~=prevZone then line('Walk > '..api.zoneName(bNode.zone)) end
+                prevZone=bNode.zone
+            end
+        end
+        if t.status and not compact then line(t.status,'muted') end
+    end
     local function build(state,marks)
-        groups={};mapData=nil;mapRows=nil;mapRequestMode=nil;mapCompanionMode=nil
+        groups={};sideGroups={};mapData=nil;mapRows=nil;mapRequestMode=nil;mapCompanionMode=nil;transportMapMode=nil
         if hidden then return end
         if not expanded then
             line(state.busy and ' [PN *] ' or ' [PN] ','title','title')
@@ -580,105 +744,56 @@ return function(api,clock,path)
             button(' + ',4,'size-up',function()changeSize(requestedSize+2)end,requestedSize<maxSize))
         if modal then return modalView() end
         local tabs={}
-        for _,name in ipairs(api.mounts and {'Marks','Travel','Journey','Mounts','Settings'} or {'Marks','Travel','Journey','Settings'}) do
+        for _,name in ipairs(api.mounts and {'Marks','Navigation','Mounts','Settings'} or {'Marks','Navigation','Settings'}) do
             local value=name
-            tabs[#tabs+1]=item(api.mounts and name or ' '..name..' ',api.mounts and 9 or 10,tab==name and 'selected' or 'action','tab:'..name,
-                function()tab=value;scrollOffset=1;if value=='Journey' and mapOpen then mapFocus=true end end)
+            tabs[#tabs+1]=item(api.mounts and name or ' '..name..' ',name=='Navigation' and 16 or 10,tab==name and 'selected' or 'action','tab:'..name,
+                function()tab=value;scrollOffset=1;if value=='Navigation' and mapOpen then mapFocus=true end end)
         end
         groups[#groups+1]=tabs
         if tab=='Marks' then
             if friendsOpen and api.friends then friendView(state) else markView(state,marks) end
-        elseif tab=='Travel' then
-            line('Current area','title')
-            line(api.zoneName(state.zone)..' | Zone '..tostring(state.zone or '?'))
-            line(state.cache or 'No mesh selected.','muted')
-            line('Walking travel','title')
-            line('//pn route <zone ID or name>','muted')
-            line('//pn travel <zone ID or name>','muted')
-            line('Choose saved destinations in Marks.','muted')
-            if api.transport then
-                local t=api.transport.view()
-                local cfg=t.settings
-                if cfg then
-                    line('Transportation','title')
-                    cells(button(' Fastest ',15,'transport-fastest',function()api.command('transport','mode','fastest')end,not state.busy,cfg.mode=='fastest' and 'selected' or 'action'),
-                          button(' Cheapest ',15,'transport-cheapest',function()api.command('transport','mode','cheapest')end,not state.busy,cfg.mode=='cheapest' and 'selected' or 'action'),
-                          button(' Balanced ',15,'transport-balanced',function()api.command('transport','mode','balanced')end,not state.busy,cfg.mode=='balanced' and 'selected' or 'action'))
-                    line(('Trip caps: %dg | %d tabs'):format(cfg.gil,cfg.tabs))
-                    cells(button(' Gil -500 ',11,'transport-gil-minus',function()api.command('transport','gil',tostring(math.max(0,cfg.gil-500)))end,not state.busy),
-                          button(' Gil +500 ',11,'transport-gil-plus',function()api.command('transport','gil',tostring(math.min(10000000,cfg.gil+500)))end,not state.busy),
-                          button(' Tabs -10 ',11,'transport-tabs-minus',function()api.command('transport','tabs',tostring(math.max(0,cfg.tabs-10)))end,not state.busy),
-                          button(' Tabs +10 ',11,'transport-tabs-plus',function()api.command('transport','tabs',tostring(math.min(10000000,cfg.tabs+10)))end,not state.busy))
-                    if t.planning then
-                        line('Comparing routes...','good')
-                        line('[ Cancel planning ]','stop','transport-cancel',function()api.command('transport','cancel')end)
-                    elseif t.preview or t.active then
-                        local plan=t.preview
-                        local selectedRoute=t.active and t.active.plan or nil
-                        local graph=plan and plan.graph or t.active.graph
-                        if plan then
-                            transportChoice=transportChoice or plan.mode
-                            for _,mode in ipairs({'fastest','cheapest','balanced'}) do
-                                local r=plan.results[mode];local v=mode
-                                line(r.error and (mode..': unavailable') or ('%s | ~%dm %02ds | %dg / %dt'):format(mode,math.floor(r.time/60),math.floor(r.time%60),r.gil,r.tabs),
-                                    transportChoice==mode and 'selected' or (r.error and 'muted' or 'action'),
-                                    not r.error and 'transport-choice:'..mode or nil,not r.error and function()transportChoice=v end or nil)
-                            end
-                            selectedRoute=plan.results[transportChoice]
-                            cells(button(' Begin selected route ',27,'transport-begin',function()api.command('transport','begin',transportChoice)end,selectedRoute and not selectedRoute.error and not state.busy,'good'),
-                                  button(' Cancel ',18,'transport-cancel',function()api.command('transport','cancel')end,true))
-                        else
-                            line(('Active: %s | leg %d/%d'):format(selectedRoute.mode,t.active.index,#t.active.legs),'good')
-                            line('[ Stop transportation ]','stop','transport-stop',run('stop'))
-                        end
-                        if selectedRoute and selectedRoute.edges then
-                            line('Planned route','title')
-                            local prevZone
-                            for _,e in ipairs(selectedRoute.edges) do
-                                local a,b=graph.nodes[e.from],graph.nodes[e.to]
-                                if not prevZone then line(api.zoneName(a.zone),'normal');prevZone=a.zone end
-                                if e.kind=='hp' or e.kind=='sg' then
-                                    line(('%s warp: %s'):format(e.kind:upper(),api.zoneName(b.zone)),'good')
-                                elseif b.zone~=prevZone then line('Walk > '..api.zoneName(b.zone)) end
-                                prevZone=b.zone
-                            end
-                            line('Warps require selection in the game menu.','muted')
-                        end
-                    else
-                        local list=t.list or {}
-                        if transportFilter~=t.filter then transportFilter=t.filter;transportPage=1;transportSelected=nil end
-                        line(('%d locations | %s'):format(#list,t.filter~='' and t.filter or 'All'),'title')
-                        cells(button(' Search... ',22,'transport-search',api.transportSearch,not state.busy and api.transportSearch~=nil),
-                              button(' Clear search ',22,'transport-clear',function()api.command('transport','filter','')end,not state.busy))
-                        local pages=math.max(1,math.ceil(#list/6));transportPage=math.min(transportPage,pages)
-                        for i=(transportPage-1)*6+1,math.min(#list,transportPage*6) do
-                            local p=list[i];local status=t.unlocks[p.id] or '?'
-                            line(status..' '..p.id..' '..p.name,p.id==transportSelected and 'selected' or 'action','transport-location:'..p.id,
-                                function()transportSelected=p.id end)
-                        end
-                        cells(button(' < Previous ',14,'transport-prev',function()transportPage=transportPage-1 end,transportPage>1),
-                              item((' %d / %d '):format(transportPage,pages),15,'muted'),
-                              button(' Next > ',15,'transport-next',function()transportPage=transportPage+1 end,transportPage<pages))
-                        if transportSelected then
-                            cells(button(' Preview travel ',22,'transport-preview',function()transportChoice=nil;api.command('transport','preview',transportSelected)end,not state.busy),
-                                  button(' Walk to unlock ',22,'transport-walk',function()api.command('transport','goto',transportSelected)end,not state.busy))
-                        end
-                        line('U unlocked | L locked | ? not observed','muted')
-                    end
-                    if t.status then line(t.status,'muted') end
-                else line(t.status or 'Transportation unavailable.','muted') end
-            end
-            line('[ Status in chat ]','action','status',run('status'))
-        elseif tab=='Journey' then
+        elseif tab=='Navigation' then
             local view=api.journey and api.journey()
+            local t=api.transport and api.transport.view()
+            if not state.busy and not (t and (t.preview or t.active or t.planning)) and not (view and view.previewReady) then
+                line('Current area: '..api.zoneName(state.zone),'title')
+            end
+            if t and t.settings and api.transport.search then
+                if searchOpen then
+                    local rows=transportSearchView(state,t)
+                    if sideDock then sideGroups=rows else
+                        for _,r in ipairs(rows) do groups[#groups+1]=r end
+                        return
+                    end
+                end
+                if not state.busy and not t.preview then
+                    line(searchOpen and '[ Hide destination search ]' or '[ Find destination > ]','action','search-toggle',
+                        function()searchOpen=not searchOpen;scrollOffset=1 end)
+                end
+                if t.planning or t.preview or t.active then
+                    transportationView(state,t)
+                    if not (t.active and t.active.walking and view and view.active and (not api.transportMap or not transportOverview)) then return end
+                    line('Live walking segment','title')
+                elseif not (view and (view.active or view.previewReady)) and not state.busy then
+                    transportOptions(state,t)
+                    if t.last and t.last.success then
+                        line(('Arrived: %s | %s'):format(t.last.dest.name or api.zoneName(t.last.dest.zone),duration(t.last.elapsed)),'good')
+                        line(('Estimated spend: %dg / %dt'):format(t.last.gil,t.last.tabs),'muted')
+                    end
+                end
+            end
+            local transportWalking=t and t.active and t.active.walking
             local toggleView=button(compact and ' Detailed view ' or ' Compact view ',15,'compact-mode',
                 function()changeCompact(not compact);scrollOffset=1 end,true)
-            if view and view.previewReady and not state.busy then
+            if transportWalking then
+                -- Parent journey already owns the Stop button and total ETA.
+            elseif view and view.previewReady and not state.busy then
                 cells(button(' Begin journey ',15,'preview-begin',run('begin'),true,'good'),
                       button(' Cancel preview ',16,'preview-cancel',run('cancel'),true),toggleView)
             else
                 cells(button(' Stop navigation ',30,'stop',run('stop'),state.busy,'stop'),toggleView)
             end
+            if t and t.last and t.last.success and not state.busy and not (view and view.previewReady) then return end
             if not compact then
             line(state.busy and 'Navigation active' or 'Idle','title')
             line(state.status or (view and (view.preview and 'Route preview (no movement)' or 'Last journey') or 'No journey running.'))
@@ -880,7 +995,7 @@ return function(api,clock,path)
     end
     local function refresh(force)
         if hidden then
-            if signature~='hidden' then groups={};mapData=nil;mapBounds=nil;redraw();signature='hidden' end
+            if signature~='hidden' then groups={};sideGroups={};mapData=nil;mapBounds=nil;redraw();signature='hidden' end
             return
         end
         local state=api.state()
@@ -900,12 +1015,15 @@ return function(api,clock,path)
                 sig[#sig+1]=spec.label;sig[#sig+1]=spec.style;sig[#sig+1]=spec.id or ''
             end
         end
-        sig[#sig+1]=sw;sig[#sig+1]=sh
+        for _,group in ipairs(sideGroups) do
+            for _,spec in ipairs(group) do sig[#sig+1]=spec.label;sig[#sig+1]=spec.style;sig[#sig+1]=spec.id or '' end
+        end
+        sig[#sig+1]=tostring(sideDock);sig[#sig+1]=sw;sig[#sig+1]=sh
         sig=table.concat(sig,'\n')
         if force or sig~=signature then signature=sig;redraw() else drawMap() end
     end
     local function open()
-        hidden=false;expanded=true;press=nil;scrollOffset=1;if tab=='Journey' and mapOpen then mapFocus=true end;refresh(true)
+        hidden=false;expanded=true;press=nil;scrollOffset=1;if tab=='Navigation' and mapOpen then mapFocus=true end;refresh(true)
     end
     local function hide()
         cancelEdit();hidden=true;expanded=false;press=nil;refresh(true)
@@ -935,7 +1053,7 @@ return function(api,clock,path)
             return true
         end
         if kind==10 and not hidden and expanded and not blocked and scrollCount>0 and
-            mx>=x and mx<x+width and my>=y and my<y+height then
+            mx>=x and mx<x+mainWidth and my>=y and my<y+height then
             if delta and delta>0 then scrollOffset=math.max(1,scrollOffset-2)
             elseif delta and delta<0 and scrollLast<scrollCount then scrollOffset=math.min(scrollCount,scrollOffset+2) end
             refresh(true);return true
@@ -964,12 +1082,15 @@ return function(api,clock,path)
         if not modal or modal.kind=='delete' then return false end
         commitEdit(name);refresh(true);return true
     end
+    function M.search()
+        tab='Navigation';searchOpen=true;transportPage=1;open()
+    end
     function M.compact(value)
-        if value=='status' then return 'Compact Journey: '..(compact and 'On' or 'Off') end
+        if value=='status' then return 'Compact Navigation: '..(compact and 'On' or 'Off') end
         if value and value~='on' and value~='off' then return 'Use //pn gui compact [on|off|status].' end
         local saved=changeCompact(value=='on' or not value and not compact)
-        tab='Journey';open()
-        return 'Compact Journey: '..(compact and 'On' or 'Off')..(saved and '' or ' (session only; could not save).')
+        tab='Navigation';open()
+        return 'Compact Navigation: '..(compact and 'On' or 'Off')..(saved and '' or ' (session only; could not save).')
     end
     function M.size(value)
         if value then
@@ -991,11 +1112,17 @@ return function(api,clock,path)
     function M.cancelEditor()
         if modal then cancelEdit();refresh(true) end
     end
+    function M.transportMapRequest()
+        if not hidden and expanded and tab=='Navigation' and not modal then return transportMapMode end
+    end
+    function M.transportMapReady()
+        if M.transportMapRequest() then refresh(false) end
+    end
     function M.mapRequest()
-        if not hidden and expanded and tab=='Journey' and mapOpen and textureAvailable then return mapRequestMode,mapCompanionMode end
+        if not hidden and expanded and tab=='Navigation' and mapOpen and textureAvailable then return mapRequestMode,mapCompanionMode end
     end
     local function mapReady(mode)
-        if hidden or not expanded or tab~='Journey' or not mapOpen or not textureAvailable then return end
+        if hidden or not expanded or tab~='Navigation' or not mapOpen or not textureAvailable then return end
         if mode==mapRequestMode then
             refresh(false)
         elseif mode==mapCompanionMode then

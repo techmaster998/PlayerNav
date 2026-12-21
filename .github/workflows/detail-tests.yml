@@ -62,6 +62,8 @@ jobs:
         run: |
           lua5.1 tests/transport.lua && luajit tests/transport.lua
           lua5.1 tests/transport_retail.lua && luajit tests/transport_retail.lua
+          lua5.1 tests/transport_automation.lua && luajit tests/transport_automation.lua
+          lua5.1 tests/navigation_gui.lua && luajit tests/navigation_gui.lua
           lua5.1 tests/transport_solver.lua && luajit tests/transport_solver.lua
           luajit tools/performance/transport-benchmark.lua
       - name: Report synthetic timings without machine-specific pass thresholds

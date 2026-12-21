@@ -105,7 +105,7 @@ function M.open(root,live,zone)
         return pixels
     end
     return function(leg,current,pause,player)
-        local tile=leg.map
+        local tile=leg.map or (leg.estimate and leg.points and #leg.points>1 and {points=leg.points})
         -- A zone-only trip ends at the arrival point. Project that one
         -- marker without inventing a route or requiring a cached corridor.
         if leg.source=='arrival' and not tile then

@@ -1,4 +1,4 @@
-# 0.9.0-test.7 transportation development checkpoint
+# 0.9.0-test.8 transportation release candidate
 
 Experimental only. Feature-Testing; no Main merge. Existing marks, friends,
 mounts, walking routes, previews and their caches retain the existing command
@@ -200,3 +200,84 @@ changes in this checkpoint. The 17 reported unattached graph locations
 need their actual per-location audit rows before any geometry correction;
 do not guess or force-attach them. Automated payment and full multimodal
 map visualization remain deferred pending live validation.
+
+
+## 0.9.0-test.8: integrated Navigation + automatic transportation
+
+The separate Travel and Journey tabs are replaced by Navigation. Search is
+docked on the side when there is room, scoped by All / Zones / Marks / HP /
+SG, and has an explicit walking-only option. Native chat owns typing; use
+the Search button or `//pn transport filter Jugner`. Use
+`//pn gui search` to open the search panel. A named zone or numeric zone ID
+resolves to the least-cost attached arrival appropriate to the selected
+mode, not a guessed zone center. Select a specific mark or facility if you
+need an exact destination. Existing IDs and commands remain supported.
+If a zone/facility has no usable transportation graph, the existing
+walking-only zone/mark preview remains usable.
+
+The new whole-journey map uses dashed endpoint estimates across all areas;
+it does not invent precise mesh corridors. Imported game tiles are used
+where a single-map projection is valid. Select Walking segment for the live
+follower's ordinary exact route and current-zone map. Compact view, image
+caching, walking route history, marks, friends, mount and settings remain.
+Multimodal travel has a separate cached overview worker, never performing
+mesh pathfinding for these display-only estimates.
+
+Automatic transportation is OFF on existing or new profiles until explicitly
+authorized. The setting persists per character. Enable it using the
+Navigation toggle or `//pn transport auto on`, set the whole-journey
+gil/tab caps, preview, and explicitly Begin the chosen route. The selected
+route estimate itself is the maximum authorized spend, even if configured
+caps are higher. The controller checks the destination mesh fingerprint,
+actual nearby NPC, character, fresh unlocks, relevant currency stock and
+price rules before taking each menu action. For HP the menu's discount flag
+must also agree with the character key item. Actions are separated by
+fixed one-second pauses (1.25 seconds before confirmation), bounded
+response deadlines and actual menu responses. No automatic retry after a
+timeout, interruption, rejected event or confirmation. Stop cancels an
+owned unconfirmed menu; it cannot reverse an already-submitted teleport.
+
+Protocol and license: the exact retail HP cross-zone selection/confirmation
+sequence was observed on Northern San d'Oria -> Mhaura and Mhaura ->
+Port San d'Oria. Same-zone HP and SG menu sequences were additionally
+checked against AkadenTK/SuperWarp (BSD-3-Clause; attribution retained):
+https://github.com/AkadenTK/superwarp/blob/master/map/homepoints.lua
+https://github.com/AkadenTK/superwarp/blob/master/map/survivalguides.lua
+and Windower/Lua packet field definitions. Only the 82 same-zone destination
+records whose coordinates match the shipped registry have landing metadata.
+Same-zone paid or missing-metadata moves deliberately use manual selection
+until the retail fare/landing evidence is sufficient. The protocol provides
+menu parameters rather than a separately authenticated numeric quote;
+estimated prices are verified against known rules and fresh funds, not
+represented as server-guaranteed quotes. Observed gil above the expected
+amount stops the trip; tab amounts are conservatively accounted for by
+the selected fare. Any unsupported menu stays manual. No fabricated incoming
+packets, guessed coordinates, or purchase retries.
+
+With Journey logging on, a `diagnostics/transport-journey-*.tsv` file now
+records the full multimodal timeline alongside existing detailed walking
+leg logs. The separate opt-in transport probe retains raw menu evidence.
+
+**Release candidate validation (Feature-Testing only):**
+1. Update and confirm test.8. No Manager, mesh, or transport graph rebuild.
+2. Verify ordinary walking preview and map switching: search a saved
+   mark with Walking only, Begin, and Stop. Verify search at small UI size.
+3. Search Jugner Forest by name or ID 104; compare Fastest, Balanced and
+   Cheapest; confirm full route overview, costs and correct zone sequence.
+4. Test with automatic payment OFF first. Verify manual HP routing works.
+5. Before the paid test, enable the probe (`//pn transport probe on`), set
+   a low gil limit, enable automatic payment, and preview a known
+   inexpensive HP trip. Begin and stay near the intended departure NPC.
+   Verify menu actions occur once, price is within the previewed amount,
+   arrival is verified, and walking resumes. Stop if anything unexpected.
+6. Verify free same-zone city HP, then SG gil and tabs if available.
+   Do not leave the first automatic tests unattended. Repeat cancellation
+   before confirmation and a zero-budget preview. Turn off automatic
+   payment after the test if desired.
+7. Turn off probe and send the new transport-journey and transport-probe
+   logs. Live automatic execution still requires validation.
+
+The 17 rejected transport locations (12 HP, five SG) remain excluded, as
+their audit reports no exact floor. No forced attachment, no mesh changes,
+and no Main merge. Full walking corridors for all future multimodal
+segments and live exact native quote decoding are not claimed by this build.

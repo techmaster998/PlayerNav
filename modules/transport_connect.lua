@@ -40,9 +40,18 @@ return function(graph,nav,load,zoneFile,start,goal,pause,speed)
         end
         pause()
     end
-    if start.zone==goal.zone then
+    if start.zone==goal.zone and not goal.zoneOnly then
         local d=connect(a,start,goal)
         if d then graph.adj.origin[#graph.adj.origin+1]={from='origin',to='goal',kind='walk',cost=d} end
+    end
+    if goal.zoneOnly then
+        for _,n in ipairs(graph.zones[goal.zone] or {}) do
+            if graph.nodes[n.id] and (n.location or n.kind=='entry') then
+                graph.adj[n.id][#graph.adj[n.id]+1]={from=n.id,to='goal',kind='walk',cost=0}
+            end
+            pause()
+        end
+        return graph
     end
     local b=start.zone==goal.zone and a or load(goal.zone,pause)
     if not b then return nil,'Destination mesh unavailable.' end

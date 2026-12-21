@@ -538,7 +538,15 @@ Acceptance: repeat Jugner -> Batallia mounted, verify full-resolution
 Current zone and Entire journey maps, and check the latest diagnostics
 for any remaining stop or long load. Main is unchanged.
 
-## Experimental transportation (0.9.0-test.7)
+## Transportation release candidate (0.9.0-test.8)
 See [TRANSPORTATION.md](TRANSPORTATION.md) for the separate Manager graph,
-character unlock detection, three route alternatives, budgets, assisted warp
-handoffs and the offline simulator. Existing walking behavior is unchanged.
+character unlock detection, three route alternatives, budgets, assisted and
+opt-in automatic warps, and the offline simulator. Navigation replaces the
+separate Travel and Journey tabs. Find destination opens a docked search
+panel (full-panel fallback on small windows). The search accepts zone IDs or
+names, saved marks, Home Points and Survival Guides. Select Walking only to
+preview with walking instead. On a multimodal route the dashed overview
+shows graph endpoints; the Walking segment displays the real local route.
+Manual payment is the default; automatic payment is explicitly enabled with
+`//pn transport auto on` or the Navigation button before previewing. Existing
+walking behavior and commands are preserved.

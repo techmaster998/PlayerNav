@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.9.0-test.7'
+_addon.version = '0.9.0-test.8'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -61,7 +61,7 @@ local function finish(t)
     end
     stopmove(); journeyView.finish(t or 'Task ended'); S=nil; if t then say(t) end; journey.finish(t or 'Task ended')
     if previewState.pending and t and t:find('preview only',1,true) then
-        say('Preview ready. Use Journey > Begin journey or //pn begin.')
+        say('Preview ready. Use Navigation > Begin journey or //pn begin.')
     else
         previewState.pending=nil;journeyView.cancel_preview()
     end
@@ -2039,8 +2039,16 @@ end
 -- walking follower. Existing mark and walking commands stay unchanged.
 do
     local factory=assert(loadfile(windower.addon_path..'modules/transport_service.lua'))()
+    local packetOK,packets=pcall(require,'packets')
+    local zones={}
+    for id,r in pairs(res.zones or {}) do
+        if type(id)=='number' and type(r)=='table' and type(r.en)=='string' and id>0 then
+            zones[#zones+1]={id=id,name=r.en}
+        end
+    end
+    table.sort(zones,function(a,b)return a.name:lower()<b.name:lower() or a.name:lower()==b.name:lower() and a.id<b.id end)
     previewState.transport=factory({
-        root=windower.addon_path,clock=clock,zone=zone,position=position,nav=nav,
+        root=windower.addon_path,clock=clock,zone=zone,position=position,nav=nav,logging=journey.enabled,
         ensure=ensure_diagnostics,say=say,file=cache.file,
         raw=function() return windower.ffxi.get_mob_by_target('me') end,
         identity=function()
@@ -2072,7 +2080,34 @@ do
             end
             return found
         end,
-        mark=destinations.get,idle=function() return S==nil end,
+        mark=destinations.get,marks=destinations.list,zones=function()return zones end,
+        send_packet=packetOK and type(packets)=='table' and packets.new and packets.inject and function(id,fields)
+            local packet=packets.new('outgoing',id,fields)
+            if not packet then return false end
+            return packets.inject(packet)~=false
+        end or nil,
+        approach=function(a)
+            local p=windower.ffxi.get_player()
+            if not p then return false,'Character unavailable.' end
+            if previewState.mounts.riding(p) then
+                if not a.dismount then
+                    a.dismount=clock()+8
+                    windower.send_command('input /dismount')
+                elseif clock()>a.dismount then return false,'Could not dismount for transportation.' end
+                return nil
+            end
+            if p.status~=0 then
+                if a.dismount and clock()<=a.dismount then return nil end
+                return false,'Wait for normal standing status before transportation.'
+            end
+            local chat=windower.chat
+            if chat and type(chat.is_open)=='function' then
+                local ok,open=pcall(chat.is_open)
+                if ok and open==true then return false,'Close chat before automatic transportation.' end
+            end
+            return true
+        end,
+        idle=function() return S==nil end,
         set_task=function(phase,name) S={phase=phase,name=name,zone=zone()} end,
         clear_task=function()
             if S and (S.phase=='transport_plan' or S.phase=='transport_wait') then stopmove();S=nil end
@@ -2091,14 +2126,19 @@ do
             return S~=nil
         end,
     })
-    windower.register_event('incoming chunk',function(id,data)
+    windower.register_event('incoming chunk',function(id,data,modified,injected,blocked)
+        if injected or blocked then return end
         if id==0x034 then
-            local ok,err=pcall(previewState.transport.incoming,data)
-            if not ok then journey.event('TRANSPORT_MENU_ERROR',tostring(err)) end
-        elseif id==0x05C then pcall(previewState.transport.reply,id,data) end
+            local ok,result=pcall(previewState.transport.incoming,data)
+            if not ok then journey.event('TRANSPORT_MENU_ERROR',tostring(result));previewState.transport.stop()
+            elseif result==true then return true end
+        elseif id==0x05C then pcall(previewState.transport.reply,id,data)
+        elseif id==0x032 or id==0x052 then pcall(previewState.transport.interrupt) end
     end)
-    windower.register_event('outgoing chunk',function(id,data)
-        if id==0x05B or id==0x05C then pcall(previewState.transport.outgoing,id,data) end
+    windower.register_event('outgoing chunk',function(id,data,modified,injected,blocked)
+        if not blocked and (id==0x01A or id==0x05B or id==0x05C) then
+            pcall(previewState.transport.outgoing,id,data,injected)
+        end
     end)
 end
 local function waypoint(cmd,option)
@@ -2171,7 +2211,8 @@ local function command(cmd,name,y,alt,extra,...)
         elseif name=='size' or name=='scale' then return say(gui.size(y))
         elseif name=='reset' then return say(gui.reset())
         elseif name=='compact' then return say(gui.compact(y))
-        else say('Use //pn gui [show|hide|toggle|size 10-32|size reset|compact on/off|reset].') end
+        elseif name=='search' then return gui.search()
+        else say('Use //pn gui [show|hide|toggle|size 10-32|size reset|compact on/off|search|reset].') end
         return
     end
     if cmd=='editname' then
@@ -2204,9 +2245,13 @@ local function command(cmd,name,y,alt,extra,...)
         local action=(name or 'status'):lower()
         if action=='cancel' and S then return finish('Stopped.') end
         if S and action~='status' and action~='search' and action~='filter' and action~='probe' then return say('Stop navigation first.') end
+        if action=='preview' or action=='preview-walk' or action=='goto' then
+            previewState.pending=nil;journeyView.cancel_preview()
+        end
         return previewState.transport.command(action,table.concat({y,alt,extra,...},' '))
     end
     if not S and previewState.transport.busy() and cmd~='stop' and cmd~='status' and cmd~='pos' then return say('Transportation journey active. Use //pn stop first.') end
+    if not S and (cmd=='route' or cmd=='travel' or cmd=='visit' or cmd=='goto' or cmd=='return') then previewState.transport.clearIdle() end
     if cmd=='log' then return say(journey.command(name)) end
     if cmd=='preload' then
         local previous=cache.mode()
@@ -2468,6 +2513,21 @@ local journeyPreview=assert(loadfile(windower.addon_path..'modules/journey_previ
         -- hook also enables cooperative chunked reads for large files.
         return file and nav.load(file,pause,nil,stage or function()pause()end)
     end,clock,render_journey_map(),zoneName,journey.event)
+do
+    local adapter={}
+    function adapter.snapshot() return previewState.transport.atlas() end
+    function adapter.identity() local v=adapter.snapshot();if v then return v.id,v.mapRevision end end
+    function adapter.preview_request() end
+    function adapter.preview_valid() return false end
+    local clearWalking=previewState.clearMapCards
+    local render=render_journey_map()
+    local clearTransport=previewState.clearMapCards
+    previewState.clearMapCards=function()clearWalking();clearTransport()end
+    previewState.transportAtlas=assert(loadfile(windower.addon_path..'modules/journey_preview.lua'))()(
+        adapter,nav,journeyMap,function()end,clock,function(v,mode,name,pause,slot)
+            return render(v,mode,name,pause,slot+20)
+        end,zoneName,journey.event)
+end
 local function guiFailed(err)
     if gui then pcall(gui.destroy);gui=nil end
     say('PlayerNav GUI unavailable: '..tostring(err))
@@ -2488,7 +2548,9 @@ do
             version=_addon.version,command=command,marks=destinations.list,getMark=destinations.get,
             edit=edit_destination,zoneName=zoneName,
             friends=previewState.friends,transport=previewState.transport,
-            transportSearch=function() pcall(windower.send_command,'type "//pn transport filter "') end,
+            transportSearch=function()
+                if chatOpen()==false then pcall(windower.send_command,'type "//pn transport filter "') end
+            end,
             captureMark=function()
                 local m,z=position(),zone()
                 if m and z and z>0 then return {zone=z,x=m.x,y=m.y,z=m.z,mapid=locations.map(m)} end
@@ -2500,7 +2562,13 @@ do
                 if chatOpen()~=false then return end
                 pcall(windower.send_command,'type "//pn editname "')
             end,journey=function() return journeyView.snapshot(S,position()) end,
-            journeyMap=journeyPreview.get,history=previewState.history.list,
+            journeyMap=journeyPreview.get,transportMap=function(mode)
+                local map=previewState.transportAtlas.get(mode)
+                if map then
+                    local copy={};for k,v in pairs(map) do copy[k]=v end
+                    copy.slot=(map.slot or 1)+20;return copy
+                end
+            end,history=previewState.history.list,
             mapTiming=function(detail)journey.event('MAP_TEXTURE_TIMING',detail)end,
             ffxidbEnabled=ffxidbPreference.enabled,mounts=previewState.mounts.settings,preload=cache.mode,
             ffxidbPosition=function(z,p)
@@ -2542,7 +2610,7 @@ windower.register_event('prerender',function()
     end
     -- Make optional previews only when requested. Give movement and live
     -- planning priority; drop an unloaded mesh before a live replan starts.
-    if previewState.cacheReset then journeyPreview.clear();previewState.clearMapCards();previewState.cacheReset=nil end
+    if previewState.cacheReset then journeyPreview.clear();previewState.transportAtlas.clear();previewState.clearMapCards();previewState.cacheReset=nil end
     local mode,companion
     if gui then
         local ok,a,b=pcall(gui.mapRequest)
@@ -2551,10 +2619,15 @@ windower.register_event('prerender',function()
     local allow=not S or (S.phase=='pnav' and not S.task)
     local preloadMode=cache.mode()
     local background=preloadMode=='balanced' and .001 or preloadMode=='low' and .0005 or false
-    local ok,completed,worked=pcall(journeyPreview.tick,mode,allow,clock(),companion,not S,background)
-    if not ok then journeyPreview.clear();journey.event('MAP_PREVIEW_FAILED',tostring(completed))
+    local transportMode
+    if gui then local ok,v=pcall(gui.transportMapRequest);if ok then transportMode=v end end
+    local worker=transportMode and previewState.transportAtlas or journeyPreview
+    local workerCompanion,workerBackground=companion,background
+    if transportMode then workerCompanion=nil;workerBackground=false end
+    local ok,completed,worked=pcall(worker.tick,transportMode or mode,allow,clock(),workerCompanion,not S,workerBackground)
+    if not ok then worker.clear();journey.event('MAP_PREVIEW_FAILED',tostring(completed))
     elseif completed and gui then
-        local success,err=pcall(gui.mapReady,completed)
+        local success,err=pcall(transportMode and gui.transportMapReady or gui.mapReady,completed)
         if not success then guiFailed(err) end
     end
     previewState.mapWorked=ok and worked

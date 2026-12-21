@@ -149,15 +149,19 @@ function M.alternatives(graph,source,goal,profile,pause)
     return results
 end
 -- Compress walking graph links into live walking tasks around warp handoffs.
-function M.legs(plan,graph)
+function M.legs(plan,graph,profile)
     local result={}
+    local seconds=0
     for _,e in ipairs(plan.edges) do
         if e.kind=='hp' or e.kind=='sg' then
-            result[#result+1]={kind='walk',target=graph.nodes[e.from]}
-            result[#result+1]={kind=e.kind,source=graph.nodes[e.from],target=graph.nodes[e.to],gil=e.gil,tabs=e.tabs}
+            result[#result+1]={kind='walk',target=graph.nodes[e.from],seconds=seconds}
+            result[#result+1]={kind=e.kind,source=graph.nodes[e.from],target=graph.nodes[e.to],gil=e.gil,tabs=e.tabs,seconds=e.seconds or 0}
+            seconds=0
+        else
+            seconds=seconds+(e.seconds or (e.kind=='walk' and e.cost/(profile and profile.speed and profile.speed(graph.nodes[e.from].zone) or 4.5) or e.cost or 0))
         end
     end
-    if #plan.edges>0 then result[#result+1]={kind='walk',target=graph.nodes[plan.edges[#plan.edges].to]} end
+    if #plan.edges>0 then result[#result+1]={kind='walk',target=graph.nodes[plan.edges[#plan.edges].to],seconds=seconds} end
     return result
 end
 return M

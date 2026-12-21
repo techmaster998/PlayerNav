@@ -133,7 +133,9 @@ function M.observe(reg,packet,npc,z)
             states[p.id]=unlocked and 'U' or 'L'
         end
     end
-    return {kind=kind,source=source,states=states,menu=packet.menu,
+    local discount
+    if kind=='hp' then discount=M.bit(packet.params,241) end
+    return {kind=kind,source=source,states=states,menu=packet.menu,discount=discount,
         gil=uint(packet.params,kind=='hp' and 21 or 9,4),
         tabs=kind=='sg' and uint(packet.params,7,2) or nil,free=packet.menu==8501}
 end

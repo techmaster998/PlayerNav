@@ -1,19 +1,24 @@
--- Experimental multimodal journey coordinator. It never sends an NPC packet
--- or spends currency: the retail menu remains the authority. Walking and
--- arrival resumption use the existing live PlayerNav follower.
+-- Multimodal journey coordinator. Automatic menu actions require explicit
+-- per-character opt-in and fresh verification of identity, unlocks and funds.
+-- Walking and arrival use the existing live PlayerNav follower.
 return function(api)
     local dir=api.root..'modules/'
     local registryLib=assert(loadfile(dir..'transport_registry.lua'))()
     local profileLib=assert(loadfile(dir..'transport_profile.lua'))()
     local graphLib=assert(loadfile(dir..'transport_network.lua'))()
     local planner=assert(loadfile(dir..'transport_planner.lua'))()
+    local automatic=assert(loadfile(dir..'transport_automation.lua'))()
+    local sameZone=assert(loadfile(dir..'transport_samezone.lua'))()
+    local atlasLib=assert(loadfile(dir..'transport_atlas.lua'))()
+    local lastJourney,atlasSerial=nil,0
     local connect=assert(loadfile(dir..'transport_connect.lua'))()
     local fingerprint=assert(loadfile(dir..'gate_routes.lua'))().fingerprint
     local registry,profile,preview,job,active,lastMessage=nil,nil,nil,nil,nil,nil
     local probe=assert(loadfile(dir..'transport_probe.lua'))()(api)
     local M={}
     local filter=""
-    local function tell(t) lastMessage=t;api.say(t) end
+    local log=assert(loadfile(dir..'transport_journey_log.lua'))()(api)
+    local function tell(t) lastMessage=t;api.say(t);log.event('STATUS',t) end
     local function init()
         if registry then return true end
         local r,why=registryLib.read(dir..'transport-locations.tsv')
@@ -56,26 +61,70 @@ return function(api)
         if not g then return nil,why end
         local p=snapshot();p.disableWarps=walkingOnly
         local results=planner.alternatives(g,'origin','goal',p,pause)
+        if dest.zoneOnly then
+            for _,r in pairs(results) do
+                if r.edges then
+                    local e=r.edges[#r.edges]
+                    if e and e.to=='goal' then
+                        local target=g.nodes[e.from]
+                        r.destination={name=dest.name,zone=target.zone,x=target.x,y=target.y,z=target.z}
+                        table.remove(r.edges)
+                    end
+                end
+            end
+        end
         return {graph=g,results=results,origin=origin,dest=dest,mode=p.settings.mode,profile=p,created=api.clock()}
     end
     local function goal(query)
-        local mark=api.mark(query)
-        if mark then return mark end
+        local mark
+        if not query:match('^zone:%d+$') and not registry.byId[query] then
+            mark=api.mark(query:gsub('^mark:',''))
+            if mark then return mark end
+            if query:match('^mark:') then return nil,'Saved mark not found.' end
+        end
+        local zoneID=tonumber(query:match('^zone:(%d+)$') or query)
+        local match
+        if api.zones then
+            for _,z in ipairs(api.zones()) do
+                if z.id==zoneID or z.name:lower()==query:lower() then
+                    if match then return nil,'Several zones match; choose a search result.' end
+                    match=z
+                end
+            end
+        end
+        if match then return {zone=match.id,name=match.name,zoneOnly=true} end
         local list=registry.search(query)
         if #list==1 then return list[1] end
-        return nil,#list==0 and 'No matching mark or transportation location.' or 'Several locations match; use the location ID.'
+        return nil,#list==0 and 'No matching zone, mark or transportation location.' or 'Several locations match; use the location ID.'
     end
     local function cancel(message,quiet)
         local walking=active and active.walking
+        if active and active.wait and active.wait.auto then
+            automatic.abort(active.wait.auto,api.send_packet,api.zone())
+        end
+        if active then
+            log.finish('STOP',active.spentGil,active.spentTabs,message or 'Stopped')
+            lastJourney={dest=active.dest,elapsed=api.clock()-active.started,success=false,gil=active.spentGil,tabs=active.spentTabs}
+        end
         job=nil;preview=nil;active=nil
         if walking and api.stop_walk then api.stop_walk() else api.clear_task() end
         if message and not quiet then tell(message) end
     end
     function M.stop() cancel(nil,true) end
+    function M.clearIdle()
+        if not active and not job then preview=nil;lastJourney=nil end
+    end
     function M.logout() M.stop();probe.stop();if profile then profile.reset_session() end end
-    function M.outgoing(id,data)
+    function M.outgoing(id,data,injected)
         probe.outgoing(id,data)
         local w=active and active.wait
+        if w and w.auto and not injected and (id==0x01A or id==0x05B or id==0x05C) then
+            -- The player or another client action took control. Do not
+            -- inject a competing close event into that interaction.
+            w.auto.owned=false
+            cancel('Automatic transportation interrupted by another interaction.')
+            return
+        end
         if not w or not w.menuVerified or not w.sameMenu then return end
         local action,index=registryLib.home_point_action(id,data,w.sameMenu)
         if action=='select' then
@@ -89,13 +138,26 @@ return function(api)
             w.menuVerified=false;w.sameMenu=nil;w.sameSelected=nil;w.sameRequested=nil;w.sameCompleted=nil;w.arrivedAt=nil
         end
     end
-    function M.reply(id,data) probe.reply(id,data) end
+    function M.reply(id,data)
+        probe.reply(id,data)
+        local w=active and active.wait
+        if w and w.auto and w.auto.owned and type(data)=='string' and #data>=36 then
+            automatic.reply(w.auto,api.clock())
+        end
+    end
+    function M.interrupt()
+        local w=active and active.wait
+        if w and w.auto and w.auto.stage~='committed' then
+            w.auto.owned=false
+            cancel('Transportation event interrupted. No automatic retry.')
+        end
+    end
     function M.busy() return active~=nil or job~=nil end
     -- Only called for the original menu-open packet. Live NPC and current
     -- zone identity are checked before any unlock state is updated.
     function M.incoming(data)
         local packet=registryLib.decode_packet(data)
-        if not packet then return end
+        if not packet then M.interrupt();return end
         local npc=api.npc(packet.index)
         local ready,why=init()
         local observed
@@ -106,10 +168,16 @@ return function(api)
         probe.menu(packet,npc,observed,why)
         if active and active.wait then
             local w=active.wait
+            if w.auto and (w.auto.stage~='opening' or w.auto.npc.id~=packet.id or w.auto.npc.index~=packet.index) then
+                w.auto.owned=false;cancel('Unexpected new transportation menu.');return
+            end
             w.menuVerified=false;w.arrivedAt=nil
             w.sameMenu=nil;w.sameSelected=nil;w.sameRequested=nil;w.sameCompleted=nil
         end
-        if not observed then return end
+        if not observed then
+            if active and active.wait and active.wait.auto then cancel('Unexpected transportation menu; no payment initiated.') end
+            return
+        end
         local ok=profile.observe(observed)
         if not ok then api.say('Transportation unlocks observed; could not save profile.') end
         if active and active.wait then
@@ -121,24 +189,39 @@ return function(api)
                 for _,c in ipairs(price or {}) do
                     if c.gil==w.leg.gil and c.tabs==w.leg.tabs and c.gil<=p.gil and c.tabs<=p.tabs and
                         active.spentGil+c.gil<=active.capGil and active.spentTabs+c.tabs<=active.capTabs then
-                        w.menuVerified=true;w.gilBefore=observed.gil
+                        w.menuVerified=true;w.gilBefore=observed.gil;w.observation=observed
                     end
                 end
                 if w.menuVerified then
                     if w.leg.kind=='hp' and w.leg.source.zone==w.leg.target.zone then w.sameMenu=packet end
-                    tell('Unlock and funds verified. Choose '..w.leg.target.location.name..' in the game menu; check fee before accepting.')
-                else tell('Transportation quote changed or exceeds budget. Do not accept; stop and preview again.') end
-            else w.menuVerified=false end
+                    if w.auto then
+                        if automatic.opened(w.auto,packet,api.clock()) then
+                            tell('Automatic transportation: verified menu, unlocks and estimated fare.')
+                            return true -- Only suppress OUR verified menu, never an unrelated menu.
+                        end
+                        cancel('Automatic transportation could not acquire the menu.')
+                    else
+                        tell('Unlock and funds verified. Choose '..w.leg.target.location.name..' in the game menu; check fee before accepting.')
+                    end
+                else
+                    tell('Transportation fare estimate changed or exceeds budget. Do not accept; stop and preview again.')
+                    if w.auto then cancel('Automatic transportation stopped before payment.') end
+                end
+            else
+                w.menuVerified=false
+                if w.auto then cancel('Transportation menu does not match the selected route.') end
+            end
         end
     end
-    local function plan(query,walkingOnly)
+    local function plan(query,walkingOnly,startImmediately)
         if not api.idle() or active or job then return tell('Stop the current journey first.') end
         local origin=where();if not origin then return tell('Wait for normal movement.') end
         if query=='' then return tell('Use //pn transport preview <mark or location ID>.') end
         local dest,why=goal(query);if not dest then return tell(why) end
-        dest={zone=dest.zone,x=dest.x,y=dest.y,z=dest.z,name=dest.name,id=dest.id}
-        preview=nil
-        job={origin=origin,dest=dest,deadline=api.clock()+180,walkingOnly=walkingOnly}
+        dest={zone=dest.zone,x=dest.x,y=dest.y,z=dest.z,name=dest.name,id=dest.id,zoneOnly=dest.zoneOnly}
+        if dest.zoneOnly and dest.zone==origin.zone then return tell('Already in '..dest.name..'; choose a specific destination.') end
+        preview=nil;lastJourney=nil
+        job={origin=origin,dest=dest,deadline=api.clock()+180,walkingOnly=walkingOnly,startImmediately=startImmediately}
         local j=job
         j.task=coroutine.create(function()
             return prepare(origin,dest,function() if api.clock()>=j.slice then coroutine.yield() end end,j.walkingOnly)
@@ -154,9 +237,13 @@ return function(api)
         if not within(where(),preview.origin,.75,.45) then preview=nil;return tell('Origin changed; preview again.') end
         local p=snapshot()
         if result.gil>math.min(p.gil,p.settings.gil) or result.tabs>math.min(p.tabs,p.settings.tabs) then return tell('Budget or balance changed; preview again.') end
-        active={legs=planner.legs(result,preview.graph),graph=preview.graph,plan=result,index=1,
-            capGil=p.settings.gil,capTabs=p.settings.tabs,spentGil=0,spentTabs=0,started=api.clock(),dest=preview.dest}
+        active={legs=planner.legs(result,preview.graph,p),graph=preview.graph,plan=result,index=1,
+            capGil=math.min(p.settings.gil,result.gil),capTabs=math.min(p.settings.tabs,result.tabs),spentGil=0,spentTabs=0,legStarted=api.clock(),
+            auto=p.settings.auto==1,identity=api.identity(),started=api.clock(),dest=result.destination or preview.dest}
+        if not result.atlas then atlasSerial=atlasSerial+1;result.atlas=atlasLib.build(result,preview.graph,-atlasSerial) end
+        active.atlas=result.atlas
         preview=nil
+        log.begin(active)
         tell(('Beginning %s route | estimated %dg / %d tabs.'):format(mode,result.gil,result.tabs))
     end
     local function arrived(success)
@@ -165,7 +252,7 @@ return function(api)
         if not success then cancel('Transportation journey stopped; preview again from your position.');return end
         local leg=active.legs[active.index]
         if not within(where(),leg.target,2,1.5) then cancel('Walking finished outside the planned endpoint.');return end
-        active.index=active.index+1
+        active.index=active.index+1;active.legStarted=api.clock()
     end
     function M.finished(message)
         if active and active.walking then
@@ -177,7 +264,7 @@ return function(api)
         probe.arrival(z)
         if active and active.wait then
             local w=active.wait
-            if z~=w.leg.target.zone or not w.menuVerified then
+            if z~=w.leg.target.zone or not w.menuVerified or (w.auto and w.auto.stage~='committed') then
                 cancel('Unexpected or unverified warp; transportation stopped.');return true
             end
             w.zoneAt=api.clock();return true
@@ -214,6 +301,17 @@ return function(api)
         end
         active.verifiedTarget=nil
         active.wait=w;api.set_task('transport_wait','Waiting for '..source.kind:upper()..' selection')
+        if active.auto and active.identity and api.send_packet and api.approach then
+            local same=leg.kind=='hp' and source.zone==target.zone
+            local landing=sameZone[target.index]
+            if not same or (leg.gil==0 and landing and landing.zone==target.zone and
+                math.abs(landing.x-target.x)<.01 and math.abs(landing.y-target.y)<.01 and math.abs(landing.z-target.z)<.01) then
+                w.auto=automatic.start(npc,now);w.auto.same=same and landing or nil
+                tell(('Automatic %s to %s | authorized %dg / %d tabs.'):format(source.kind:upper(),target.name,leg.gil,leg.tabs))
+                return
+            end
+            tell('Automatic same-zone fare/landing not sufficiently verified; use the manual menu.')
+        elseif active.auto then tell('Automatic interaction unavailable on this client; use the manual menu.') end
         tell(('Dismount if mounted. Use %s, select %s. Estimated %dg / %d tabs; do not accept a higher fee. Navigation resumes after verified arrival.'):format(
             source.name,target.name,leg.gil,leg.tabs))
     end
@@ -228,12 +326,12 @@ return function(api)
                 job=nil;api.clear_task()
                 if not result then tell(why or 'No transportation route.');return true end
                 preview=result
-                if j.walkingOnly then return begin('cheapest') or true end
+                if j.startImmediately then return begin('cheapest') or true end
                 for _,mode in ipairs({'fastest','cheapest','balanced'}) do
                     local r=result.results[mode]
                     tell(r.error and (mode..': '..r.error) or ('%s: ~%ds | %dg / %d tabs'):format(mode,math.ceil(r.time),r.gil,r.tabs))
                 end
-                tell('Choose route in Travel or //pn transport begin fastest|cheapest|balanced.')
+                tell('Choose route in Navigation or //pn transport begin fastest|cheapest|balanced.')
             end
             return true
         end
@@ -255,6 +353,54 @@ return function(api)
         if active.wait then
             local w=active.wait;local z=api.zone()
             if now>w.deadline then cancel('Warp handoff timed out.');return true end
+            if w.auto and w.auto.stage~='committed' then
+                local function authorize()
+                    if not active or not w.menuVerified or api.identity()~=active.identity or api.zone()~=w.leg.source.zone then
+                        return nil,'Automatic transportation lost menu or character identity.'
+                    end
+                    local p=snapshot()
+                    local leg=w.leg;local obs=w.observation
+                    local npc=api.npc(w.auto.npc.index)
+                    local raw=where(true)
+                    local near=within(raw,leg.source,6,2.5)
+                    if w.auto.committed and leg.source.zone==leg.target.zone then
+                        near=near or within(raw,leg.target,8,2.5)
+                    end
+                    local sourceMatches=npc and npc.id==w.auto.npc.id and registryLib.matches(leg.source.location,npc,leg.source)
+                    -- After issuing a validated same-zone move the source NPC
+                    -- can leave rendering range. The owned event identity is
+                    -- still fixed and the landing is checked independently.
+                    if not near or (not sourceMatches and not w.auto.committed) or
+                        p.settings.auto~=1 or p.unlocks[leg.source.id]~='U' or p.unlocks[leg.target.id]~='U' then
+                        return nil,'Transportation identity, unlock or position changed.'
+                    end
+                    if not obs or (leg.kind=='hp' and obs.discount~=p.discount) or leg.gil>math.min(p.gil,obs.gil) or leg.tabs>(obs.tabs or 0) or
+                        active.spentGil+leg.gil>active.capGil or active.spentTabs+leg.tabs>active.capTabs then
+                        return nil,'Transportation exceeds the authorized balance or route budget.'
+                    end
+                    for _,c in ipairs(planner.price(leg.source.location,leg.target.location,p.discount,obs.free) or {}) do
+                        if c.gil==leg.gil and c.tabs==leg.tabs then return true end
+                    end
+                    return nil,'Transportation fare estimate changed.'
+                end
+                local function approach(a)
+                    if api.identity()~=active.identity or api.zone()~=w.leg.source.zone or not within(where(true),w.leg.source,6,2.5) then
+                        return false,'Automatic transportation approach changed.'
+                    end
+                    local n=api.npc(a.npc.index)
+                    if not n or n.id~=a.npc.id or not registryLib.matches(w.leg.source.location,n,w.leg.source) or
+                        not within(where(true),{zone=w.leg.source.zone,x=n.x,y=n.y,z=n.z},6,2) then
+                        return false,'Transport NPC no longer matches.'
+                    end
+                    return api.approach(a)
+                end
+                local before=w.auto.stage
+                local ok,why=automatic.tick(w.auto,w.leg,now,{send=api.send_packet,authorize=authorize,approach=approach,same=w.auto.same})
+                if before~=w.auto.stage then log.event('AUTO_STAGE',w.auto.stage) end
+                if not ok then return cancel(why) end
+                if w.auto.stage=='committed' and w.leg.source.zone==w.leg.target.zone then w.sameCompleted=true end
+                return true
+            end
             -- Same-zone movement alone cannot prove a teleport. Require
             -- the manually selected destination and observed native request
             -- and completion, in addition to a stable landing.
@@ -265,8 +411,9 @@ return function(api)
                     local balance=api.gil()
                     local actual=w.gilBefore and balance and math.max(0,w.gilBefore-balance)
                     if actual and actual>w.leg.gil then return cancel('Observed gil spend exceeded the selected estimate. Journey stopped; preview again.') end
-                    active.spentGil=active.spentGil+(actual or w.leg.gil);active.spentTabs=active.spentTabs+w.leg.tabs
-                    active.wait=nil;active.index=active.index+1;api.clear_task()
+                    active.spentGil=active.spentGil+math.max(actual or 0,w.leg.gil);active.spentTabs=active.spentTabs+w.leg.tabs
+                    active.wait=nil;active.index=active.index+1;active.legStarted=api.clock();api.clear_task()
+                    log.event('WARP_ARRIVAL',('zone=%d reserved_gil=%d reserved_tabs=%d observed_gil=%s'):format(z,w.leg.gil,w.leg.tabs,tostring(actual)))
                     tell('Warp arrival confirmed. Resuming live walking route.')
                 end
             elseif w.zoneAt and now-w.zoneAt>30 and where() then cancel('Warp arrived outside the expected landing.');return true
@@ -277,13 +424,17 @@ return function(api)
         if not api.idle() then return false end
         local leg=active.legs[active.index]
         if not leg then
+            log.finish('COMPLETE',active.spentGil,active.spentTabs,'Arrived')
+            lastJourney={dest=active.dest,elapsed=now-active.started,success=true,gil=active.spentGil,tabs=active.spentTabs,atlas=active.atlas}
             tell(('Transportation journey complete | estimated spend %dg / %d tabs.'):format(active.spentGil,active.spentTabs));active=nil;return true
         end
         if leg.kind=='walk' then
-            if within(where(),leg.target,.7,1) then active.index=active.index+1;return true end
+            if within(where(),leg.target,.7,1) then active.index=active.index+1;active.legStarted=api.clock();return true end
             active.walking=true
+            log.event('WALK',('leg=%d zone=%d'):format(active.index,leg.target.zone))
             if not api.walk(leg.target) then cancel('Unable to start walking leg.') end
         else
+            log.event('WARP',('leg=%d kind=%s from=%s to=%s gil=%d tabs=%d'):format(active.index,leg.kind,leg.source.id,leg.target.id,leg.gil,leg.tabs))
             approach_provider(leg,now)
         end
         return true
@@ -294,16 +445,17 @@ return function(api)
         if action=='cancel' then return cancel('Transportation preview cancelled.') end
         local ok,why=init();if not ok then return tell(why) end
         if action=='preview' then return plan(query)
+        elseif action=='preview-walk' then return plan(query,true)
         elseif action=='begin' then return begin(query:lower())
         elseif action=='filter' then filter=query;return
         elseif action=='search' then
-            local list=registry.search(query);local limit=math.min(#list,20)
-            for i=1,limit do local p=list[i];api.say(p.id..' | '..profile.state(p.id)..' | '..p.name) end
+            local list=M.search(query);local limit=math.min(#list,20)
+            for i=1,limit do local p=list[i];api.say(p.id..' | '..(p.unlock or p.kind)..' | '..p.name) end
             return tell(('%d matches (showing %d). U=unlocked, L=locked, ?=unknown.'):format(#list,limit))
         elseif action=='goto' then
             if not api.idle() or active then return tell('Stop navigation first.') end
-            return plan(query,true)
-        elseif action=='mode' or action=='gil' or action=='tabs' or action=='value' or action=='tabvalue' then
+            return plan(query,true,true)
+        elseif action=='mode' or action=='gil' or action=='tabs' or action=='value' or action=='tabvalue' or action=='auto' then
             if not api.idle() or active then return tell('Stop navigation first.') end
             local saved,err=profile.set(action,query:lower());if saved then preview=nil end
             return tell(saved and (action..' set to '..query..(err and (' ('..err..')') or '')) or err)
@@ -316,15 +468,74 @@ return function(api)
         local h,g=totals.hp,totals.sg
         tell(('%d unlocked, %d locked, %d unknown | %s | caps %dg / %d tabs'):format(h.U+g.U,h.L+g.L,h['?']+g['?'],p.settings.mode,p.settings.gil,p.settings.tabs))
         api.say(('Home Points: %d U / %d L / %d ? | Survival Guides: %d U / %d L / %d ?'):format(h.U,h.L,h['?'],g.U,g.L,g['?']))
+        api.say('Automatic payment: '..(p.settings.auto==1 and 'ON' or 'OFF')..' | //pn transport auto on/off')
         api.say('Open any Home Point and Survival Guide once to learn each network. //pn transport search, preview, goto, begin, mode, gil, tabs, value, tabvalue, probe, cancel.')
+    end
+    local function search_all(query,category)
+        local q=(query or ''):lower()
+        local list={}
+        local unlocked=profile.snapshot().unlocks
+        local function add(row)
+            if (category=='all' or category==nil or category==row.kind) and
+                (row.name:lower():find(q,1,true) or row.id:lower()==q or tostring(row.zone)==q) then
+                list[#list+1]=row
+            end
+        end
+        for _,m in ipairs(api.marks and api.marks() or {}) do
+            add({id='mark:'..m.name,name=m.name,kind='mark',zone=m.zone,query='mark:'..m.name})
+        end
+        for _,z in ipairs(api.zones and api.zones() or {}) do
+            add({id='zone:'..z.id,name=z.name,kind='zone',zone=z.id,query='zone:'..z.id})
+        end
+        for _,p in ipairs(registry.list) do
+            add({id=p.id,name=p.name,kind=p.kind,zone=p.zone,query=p.id,unlock=unlocked[p.id] or '?'})
+        end
+        table.sort(list,function(a,b)
+            local ae,be=a.name:lower()==q,b.name:lower()==q
+            if ae~=be then return ae end
+            local rank={mark=1,zone=2,hp=3,sg=4}
+            if rank[a.kind]~=rank[b.kind] then return rank[a.kind]<rank[b.kind] end
+            if a.name:lower()~=b.name:lower() then return a.name:lower()<b.name:lower() end
+            return a.id<b.id
+        end)
+        return list
+    end
+    function M.search(query,category)
+        if not init() then return {} end
+        return search_all(query,category)
+    end
+    function M.select(mode)
+        if preview and preview.results[mode] and not preview.results[mode].error then preview.choice=mode end
+    end
+    function M.atlas()
+        if preview then
+            local r=preview.results[preview.choice or preview.mode]
+            if r and not r.error and not r.atlas then
+                atlasSerial=atlasSerial+1;r.atlas=atlasLib.build(r,preview.graph,-atlasSerial)
+            end
+            return r and r.atlas
+        elseif active and active.atlas then
+            return atlasLib.update(active.atlas,active,api.zone(),where(true))
+        elseif lastJourney and lastJourney.atlas then
+            return atlasLib.update(lastJourney.atlas,nil,api.zone(),nil,lastJourney.success)
+        end
     end
     function M.view(query)
         if not registry then
             local ok=init();if not ok then return {status='Transportation catalog unavailable.'} end
         end
         local p=profile.snapshot()
+        if active then
+            local remaining=0
+            for i=active.index,#active.legs do
+                local seconds=active.legs[i].seconds or 0
+                if i==active.index then seconds=math.max(0,seconds-(api.clock()-active.legStarted)) end
+                remaining=remaining+seconds
+            end
+            active.remaining=remaining
+        end
         local list=registry.search(query or filter)
-        local v={settings=p.settings,list=list,unlocks=p.unlocks,preview=preview,active=active,planning=job~=nil,status=lastMessage,filter=filter}
+        local v={settings=p.settings,list=list,unlocks=p.unlocks,preview=preview,active=active,planning=job~=nil,status=lastMessage,filter=filter,last=lastJourney}
         return v
     end
     return M

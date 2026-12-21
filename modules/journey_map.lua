@@ -378,7 +378,7 @@ function M.atlas(view,mode,name,pause,provider,cardCache)
             for _,style in ipairs({{0,2},{leg.completed and 3 or 2,1}}) do
                 for j=2,#game.points do
                     local ax,ay=xy(game.points[j-1]);local bx,by=xy(game.points[j])
-                    C.line(ax,ay,bx,by,style[1],style[2])
+                    C.line(ax,ay,bx,by,leg.estimate and (style[1]==0 and 0 or 13) or style[1],style[2],leg.estimate)
                     if j%32==0 then pause() end
                 end
             end
@@ -414,7 +414,8 @@ function M.atlas(view,mode,name,pause,provider,cardCache)
         local status=leg.completed and 'COMPLETE' or leg.source=='arrival' and 'ARRIVAL' or
             current and leg.source=='mesh' and 'CURRENT LEG' or leg.source=='offline' and 'CACHED ROUTE' or leg.source=='preview' and 'MESH PREVIEW' or
             leg.previewFailed and (leg.origin and leg.goal and 'ESTIMATE ONLY' or 'PATH UNKNOWN') or 'AWAITING PATH'
-        if gameMode then status=game and (leg.completed and "MAP - COMPLETE" or current and "MAP - CURRENT" or "MAP - PLANNED") or ("MESH - "..status) end
+        if leg.estimate and not leg.completed and leg.source~='arrival' then status='ESTIMATE ONLY' end
+        if gameMode then status=game and (leg.completed and "MAP - COMPLETE" or leg.estimate and "MAP - ESTIMATE" or current and "MAP - CURRENT" or "MAP - PLANNED") or ("MESH - "..status) end
         label(C,x+7,y+cardH-footH+4,status,scale,leg.completed and 3 or current and 2 or 9,floor((cardW-14)/(scale*6)))
         return {pixels=C.bytes(),box=box,game=isGame}
     end

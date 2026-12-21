@@ -156,7 +156,7 @@ check('Stop navigation')
 local stableLoads=textureLoads;tick(5);assert(textureLoads==stableLoads and move)
 click('Hide route map');assert(not image.shown and move)
 -- Reset the synthetic stationary journey's stall timer before the original tests.
-click('Stop navigation');click('Marks');click('Visit mark');tick(12);click('Journey');assert(move)
+click('Stop navigation');click('Marks');click('Visit mark');tick(12);click('Navigation');assert(move)
 -- Scaling while a journey is active must leave movement intact.
 click(' +');assert(move and find('Minimize').fontSize==20)
 cmd('gui','size','22');assert(move and find('Minimize').fontSize==22)
@@ -177,7 +177,7 @@ cmd('gui','show');check('Navigation active');assert(move)
 click('Marks');check('Navigation active. Stop')
 click('Visit mark');assert(move)
 click('New mark');assert(not find('New mark at current position') and move)
-click('Journey');click('Stop navigation');assert(not move)
+click('Navigation');click('Stop navigation');assert(not move)
 check('Idle')
 -- Deliberately leave the corridor to verify an exact terminal log event.
 click('Marks');click('Visit mark');tick(12);assert(move)
@@ -250,7 +250,7 @@ click('Disable logging');check('Logging is disabled.')
 click('Enable logging');check('Logging is enabled.')
 -- Dragging the header moves but does not minimize it.
 -- Settings may fill the viewport; use a shorter tab to test unconstrained dragging.
-click('Travel')
+click('Marks')
 local header=assert(find('PlayerNav'))
 local hx,hy=header.x,header.y
 assert(emit('mouse',1,hx+3,hy+5,0,false))
@@ -262,7 +262,7 @@ click('PlayerNav');assert(find('Minimize'))
 click('Minimize');check('[PN]');assert(not find('PlayerNav'))
 click('[PN]');header=assert(find('PlayerNav'))
 assert(header.x==hx+50 and header.y==hy+40)
-click('Travel');check('Current area');check('Northern San')
+click('Navigation');check('Current area');check('Northern San')
 click('Settings');click('Hide panel');assert(not find('PlayerNav'))
 cmd('gui','show');check('Journey recording')
 -- The full panel must fit the UI viewport at large scale or a smaller
@@ -298,7 +298,7 @@ end
 -- A status refresh must not unnecessarily hide/show unchanged controls.
 tick(12);local prior=visibilityChanges;tick(24);assert(visibilityChanges==prior)
 -- Test clicks near the right edge of a button (outside its label).
-local tab=assert(find('Travel'))
+local tab=assert(find('Navigation'))
 local box
 for _,r in pairs(rects) do if r.shown and tab.x>=r.x and tab.x<r.x+r.w and tab.y>=r.y and tab.y<r.y+r.h then box=r;break end end
 assert(box)
