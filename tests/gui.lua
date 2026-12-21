@@ -41,6 +41,7 @@ local function check(s) assert(find(s),'Missing label '..s) end
 local m={x=-16,y=0,z=0}
 local move
 local clipboard,chatOpen,focused='',false,true
+local chatBuffer='previous message';local chatStatusError=false
 local nativeTypes,friendFile=0,nil
 local screenW,screenH=1024,768
 local trace={}
@@ -49,11 +50,12 @@ package.loaded.socket={gettime=function()return now end}
 _addon={}
 windower={addon_path='./',register_event=on,add_to_chat=function(_,s)chat[#chat+1]=s end,
     get_from_clipboard=function()return clipboard end,copy_to_clipboard=function(s)clipboard=s end,has_focus=function()return focused end,
-    chat={is_open=function()return chatOpen end},
+    chat={is_open=function()if chatStatusError then error('Unavailable') end;return chatOpen end,
+        get_input=function() return chatBuffer end},
     get_windower_settings=function()return {ui_x_res=screenW,ui_y_res=screenH} end,
     send_command=function(s)
         assert(s=='type "//pn editname "','Unexpected external command: '..s)
-        nativeTypes=nativeTypes+1;chatOpen=true
+        nativeTypes=nativeTypes+1;chatOpen=true;chatBuffer='//pn editname '
     end,
     ffxi={get_info=function()return {zone=231}end,get_player=function()return {status=0,name='Tester'}end,
     get_key_items=function()return {3072,3073}end,get_mob_by_target=function()return m end,run=function(x,y)move=x and {x,y} or nil end}}
@@ -216,6 +218,12 @@ cmd('unmark','Imported Camp')
 click('Delete');check('Delete saved mark?')
 assert(emit('keyboard',1,true,0,false));tick(10);assert(stored('Camp North'))
 click('Delete');click('Confirm delete');check('Saved destinations (9)');assert(not stored('Camp North'))
+-- A failed chat status read must offer manual entry without overwriting
+-- unknown chat state or capturing movement keys.
+chatStatusError=true;local priorTypes=nativeTypes
+click('New mark');check('New mark at current position')
+assert(nativeTypes==priorTypes and not emit('keyboard',30,true,0,false))
+click('Cancel');chatStatusError=false
 -- Ordinary chat and focus loss must not be captured.
 chatOpen=true;click('New mark');check('Close the game chat box')
 assert(not emit('keyboard',30,true,0,false))

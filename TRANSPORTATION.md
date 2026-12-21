@@ -1,4 +1,4 @@
-# 0.9.0-test.5 transportation development checkpoint
+# 0.9.0-test.6 transportation development checkpoint
 
 Experimental only. Feature-Testing; no Main merge. Existing marks, friends,
 mounts, walking routes, previews and their caches retain the existing command
@@ -144,3 +144,8 @@ second time if needed to install those assets. The current-commit shortcut
 now checks for missing required transportation files. No mesh, graph,
 profiles, marks or diagnostics are managed by this new allowlist. The opt-in
 probe also records unmatched menus if the registry cannot load.
+
+### 0.9.0-test.6 mark editor
+Use the documented chat-open boolean rather than treating nonempty chat
+buffer text as focus. Native prefill is suppressed if the chat status cannot
+be determined; manual editing remains available.

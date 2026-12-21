@@ -23,7 +23,7 @@ does not affect layout. Changes to a view redraw only the affected controls.
   position, Rename for the selected destination, or Delete and confirm
   to remove it. The session mark is shown separately when available.
   New mark captures your position when clicked. New mark and Rename open
-  native FFXI chat input with `//pn editname ` prefilled when supported.
+  native FFXI chat input with `//pn editname ` prefilled when the chat-open API confirms it is closed. Old buffer text does not block editing.
   Type the name and press Enter. If the input does not open, type
   `//pn editname Your Name` manually. Letters, digits, spaces, hyphens and
   underscores are accepted (up to 80 characters). Cancel closes the dialog;
@@ -538,7 +538,7 @@ Acceptance: repeat Jugner -> Batallia mounted, verify full-resolution
 Current zone and Entire journey maps, and check the latest diagnostics
 for any remaining stop or long load. Main is unchanged.
 
-## Experimental transportation (0.9.0-test.5)
+## Experimental transportation (0.9.0-test.6)
 See [TRANSPORTATION.md](TRANSPORTATION.md) for the separate Manager graph,
 character unlock detection, three route alternatives, budgets, assisted warp
 handoffs and the offline simulator. Existing walking behavior is unchanged.

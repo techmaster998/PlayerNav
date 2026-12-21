@@ -389,16 +389,8 @@ return function(api,clock,path)
     end
     local function inputAvailable()
         if windower.has_focus and not windower.has_focus() then return nil,'Focus FFXI before editing.' end
-        if windower.chat then
-            if windower.chat.is_open and windower.chat.is_open() then
-                return nil,'Close the game chat box before editing.'
-            end
-            if windower.chat.get_input then
-                local ok,text=pcall(windower.chat.get_input)
-                if ok and type(text)=='string' and text~='' then
-                    return nil,'Close the game chat box before editing.'
-                end
-            end
+        if api.chatOpen and api.chatOpen()==true then
+            return nil,'Close the game chat box before editing.'
         end
         return true
     end
@@ -957,13 +949,13 @@ return function(api,clock,path)
                 return true
             end
         end
-        if modal and not (windower.chat and windower.chat.is_open and windower.chat.is_open()) then cancelEdit();refresh(true) end
+        if modal and (not api.chatOpen or api.chatOpen()~=true) then cancelEdit();refresh(true) end
     end
     -- Native chat owns every keystroke, including movement keys and IME.
     -- Only the delete confirmation uses an overlay Escape shortcut; it
     -- never captures keys while native chat is open.
     local function keyboard(dik,pressed,flags,blocked)
-        if modal and modal.kind=='delete' and dik==1 and pressed and not blocked and inputAvailable() then
+        if modal and modal.kind=='delete' and dik==1 and pressed and not blocked and inputAvailable() and api.chatOpen and api.chatOpen()==false then
             cancelEdit();return true
         end
     end

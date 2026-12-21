@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.9.0-test.5'
+_addon.version = '0.9.0-test.6'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -2475,6 +2475,15 @@ end
 do
     local ok,result=pcall(function()
         local factory=assert(loadfile(windower.addon_path..'modules/gui.lua'))()
+        local function chatOpen()
+            -- The buffer can retain old text after the chat box closes.
+            -- Only an explicit boolean from is_open identifies its focus.
+            local chat=windower.chat
+            if chat and type(chat.is_open)=='function' then
+                local ok,open=pcall(chat.is_open)
+                if ok and type(open)=='boolean' then return open end
+            end
+        end
         return factory({
             version=_addon.version,command=command,marks=destinations.list,getMark=destinations.get,
             edit=edit_destination,zoneName=zoneName,
@@ -2484,13 +2493,11 @@ do
                 local m,z=position(),zone()
                 if m and z and z>0 then return {zone=z,x=m.x,y=m.y,z=m.z,mapid=locations.map(m)} end
             end,
+            chatOpen=chatOpen,
             nativeName=function()
-                -- Windower type opens the native chat input without submitting.
-                -- The visible dialog retains a manual command fallback.
-                if windower.chat and windower.chat.get_input then
-                    local ok,text=pcall(windower.chat.get_input)
-                    if ok and type(text)=='string' and text~='' then return end
-                end
+                -- Only prefill if the client confirms that chat is closed.
+                -- If its status is unavailable, keep the manual command shown.
+                if chatOpen()~=false then return end
                 pcall(windower.send_command,'type "//pn editname "')
             end,journey=function() return journeyView.snapshot(S,position()) end,
             journeyMap=journeyPreview.get,history=previewState.history.list,
