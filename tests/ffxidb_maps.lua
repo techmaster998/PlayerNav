@@ -78,6 +78,8 @@ assert(m.asset==path and m.assetSource=='override' and m.mapId==0 and m.pixelSiz
 files[path]=nil
 local stock=assert(provider(view,'ffxidb:0',function()end))
 assert(stock.asset==imported and stock.assetSource=='game')
+local arrival={id=2,mapRevision=1,index=1,player=p(100,100,0),legs={{zone=231,source='arrival',origin=p(90,90,0)}}}
+assert(provider(arrival,'ffxidb:0',function()end),'Arrival-only live map should show a marker')
 files[imported]=nil
 local missing,reason=provider(view,'ffxidb:0',function()end)
 assert(not missing and reason:find('Manager',1,true))

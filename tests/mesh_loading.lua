@@ -157,3 +157,19 @@ local balanced=c.warm(3)
 assert(balanced and balanced:find('deferred to arrival'))
 io.open=realOpen
 print('Preload preference, foreground budget, spike suspension and mandatory arrival verified')
+
+local decodes=0
+io.open=function()return {close=function()end}end
+local cold=dofile('modules/zone_mesh.lua')({load=function(path,pause,prepared,stage)
+    if prepared then return prepared end
+    if stage then stage('decode-cold') end
+    decodes=decodes+1
+    return {path=path}
+end},{zones={}},function()return t end)
+assert(cold.warm(2):find('avoid_moving_decode'))
+for i=1,20 do t=t+.1;cold.warm(2) end
+assert(decodes==0)
+cold.reset(2);assert(cold.get(2,cold.file(2),function()end))
+assert(decodes==1,'Arrival should resume the parked decoder once')
+io.open=realOpen
+print('Cold compressed next-zone decoder stays parked until stationary arrival')

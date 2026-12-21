@@ -104,8 +104,22 @@ function M.open(root,live,zone)
         images[key]={pixels=pixels,age=serial}
         return pixels
     end
-    return function(leg,current,pause)
+    return function(leg,current,pause,player)
         local tile=leg.map
+        -- A zone-only trip ends at the arrival point. Project that one
+        -- marker without inventing a route or requiring a cached corridor.
+        if leg.source=='arrival' and not tile then
+            if not projections then projections=M.read(root..'projections.tsv') end
+            local p=current and zone()==leg.zone and player or leg.origin
+            if not p then return end
+            local q
+            if current and zone()==leg.zone then q=live(leg.zone,p)
+            else q=M.offline(projections[leg.zone],p) end
+            if not q or not finite(q.x) or not finite(q.y) or q.x<0 or q.x>512 or q.y<0 or q.y>512 then return end
+            local pixels=image(leg.zone,q.map)
+            if pixels then return {id=q.map,points={q},pixels=pixels,size=192,focus=q} end
+            return
+        end
         if not tile or not tile.points then return end
         if not projections then projections=M.read(root..'projections.tsv') end
         local id,points
@@ -126,7 +140,14 @@ function M.open(root,live,zone)
         end
         if not id then return end
         local pixels=image(leg.zone,id)
-        if pixels then return {id=id,points=points,pixels=pixels,size=192} end
+        if pixels then
+            local focus
+            if player and current and zone()==leg.zone then
+                local q=live(leg.zone,player)
+                if q and q.map==id then focus=q end
+            end
+            return {id=id,points=points,pixels=pixels,size=192,focus=focus}
+        end
     end
 end
 return M

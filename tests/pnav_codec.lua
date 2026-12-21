@@ -75,6 +75,6 @@ while coroutine.status(worker)~='dead' do
     local ok,result=coroutine.resume(worker);assert(ok,result)
     if coroutine.status(worker)=='dead' then assert(result==payload)end
 end
-assert(stages[1]=='read' and stages[#stages]=='decode')
+assert(stages[1]=='read' and stages[#stages-1]=='decode' and stages[#stages]=='decode-cold')
 os.remove(path)
 print('Chunked staged mesh reads and size-change detection passed')

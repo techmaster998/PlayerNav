@@ -164,5 +164,24 @@ cmd('stop');m.x,m.y,m.z=2,2,0;messages={}
 normalDrift=true;calls=runCalls
 cmd('goto','6','2','0');tick()
 assert(not run and runCalls==calls and table.concat(messages,'\n'):find('Player moved during local planning',1,true))
+-- A tiny clearance miss at a unique corridor edge: immediately stop,
+-- settle and replan, take only the bounded entry, then resume the route.
+start()
+m.y=-.075;tick()
+assert(not run,'Outside the corridor must stop immediately')
+tick(.31)
+assert(contains('reason=boundary'),table.concat(messages,'\n'))
+resume_detour()
+assert(run and run[2]>0 and contains('ROUTE_DETOUR_READY'))
+m.y=.2;tick()
+assert(not run and contains('ROUTE_EDGE_REENTERED'))
+tick();assert(run)
+-- Reject a larger miss even though the ordinary manual start helper
+-- accepts a wider clearance gap; never apply it automatically.
+start();m.y=-.30;tick();tick(.31)
+assert(not run and not contains('reason=boundary'))
+-- Reject a height mismatch at the same boundary.
+start();m.y=-.075;m.z=3;tick();tick(.31)
+assert(not run and not contains('reason=boundary'))
 io.open=open;os.remove(path)
 print('Directed exclusions, stalled movement, repeated rollback, cancellation and wrong floors: OK')

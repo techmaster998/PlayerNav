@@ -4,6 +4,7 @@
 return function(view,nav,map,load,clock,render,name,notice)
     local M={}
     local deadline,result,preview,request
+    local idleFrame,parked=false,false
     local nextTick=0
     local entries,slots,jobs,serial,currentId={}, {},{},0,nil
     local function slot_for(mode)
@@ -19,10 +20,16 @@ return function(view,nav,map,load,clock,render,name,notice)
         local slot=slots[oldest];entries[oldest]=nil;slots[oldest]=nil;jobs[oldest]=nil
         slots[mode]=slot;return slot
     end
-    local function dropPreview() preview=nil;request=nil end
+    local function dropPreview() preview=nil;request=nil;parked=false end
     local function pause() if clock()>=deadline then coroutine.yield() end end
     local function nextLeg(req)
-        local mesh=load(req.zone,pause)
+        local mesh=load(req.zone,pause,function(stage)
+            if stage=='decode-cold' then
+                while not idleFrame do parked=true;coroutine.yield() end
+                parked=false
+            end
+            pause()
+        end)
         if not mesh then return end
         local start=nav.start(mesh,req.origin,pause)
         local goal=nav.goal(mesh,req.goal,pause)
@@ -62,7 +69,7 @@ return function(view,nav,map,load,clock,render,name,notice)
     function M.cancel() dropPreview();jobs={} end
     -- Only future mesh planning blocks the warm cache. Texture-only work
     -- is independent and can share alternate frames with mesh preloading.
-    function M.busy() return preview~=nil end
+    function M.busy() return preview~=nil and not parked end
     function M.clear() M.cancel();result=nil;entries={};slots={};currentId=nil end
     local function ready(mode)
         local e=entries[mode]
@@ -87,6 +94,7 @@ return function(view,nav,map,load,clock,render,name,notice)
         return jobs[mode]
     end
     function M.tick(mode,allow,now,companion,idle,background)
+        idleFrame=not not idle
         local wantFuture=mode=='atlas' or mode=='game-atlas' or type(background)=='number'
         local id=view.identity()
         if not id then M.clear();return end
@@ -111,7 +119,7 @@ return function(view,nav,map,load,clock,render,name,notice)
                 if req then request=req;preview=coroutine.create(function()return nextLeg(req)end) end
             end
         end
-        local task=job and job.task or (not renderMode and preview)
+        local task=job and job.task or (not renderMode and (not parked or idleFrame) and preview)
         if not task then return end
         local started=clock()
         deadline=started+(idle and .004 or (job and .0015 or type(background)=='number' and background or .0015))

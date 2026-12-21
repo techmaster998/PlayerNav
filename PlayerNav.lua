@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.10-test.7'
+_addon.version = '0.8.10-test.8'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -1492,6 +1492,7 @@ local function detour_mesh(j,m,hit,stalled,now)
     if j.readiness then return false end
     local plan=follower.detour(j,hit,stalled,m)
     if not plan and not stalled then plan=follower.rejoin(j,nav,j.mesh,m,hit) end
+    if not plan and not stalled then plan=follower.edge_rejoin(j,nav,j.mesh,m,hit) end
     if not plan then return false end
     stopmove()
     local origin={x=m.x,y=m.y,z=m.z}
@@ -1500,8 +1501,8 @@ local function detour_mesh(j,m,hit,stalled,now)
     j.route=nil;j.recentRoute=nil;j.lookahead=nil;j.safeRetry=nil;j.best=nil;j.off=nil;j.nearAt=nil;j.at=nil
     journeyView.count('detours')
     journey.event('ROUTE_DETOUR',('zone=%d from=%d to=%d attempt=%d reason=%s'):format(
-        j.zone,plan.from,plan.to,plan.attempt,plan.rejoin and 'neighbor' or stalled and 'stall' or 'rollback'))
-    say(plan.rejoin and ('PNAV entered an adjacent polygon. Rejoining route (%d/3).'):format(plan.attempt) or
+        j.zone,plan.from,plan.to,plan.attempt,plan.edge and 'boundary' or plan.rejoin and 'neighbor' or stalled and 'stall' or 'rollback'))
+    say(plan.edge and ('PNAV near mesh boundary. Attempting short verified re-entry (%d/2).'):format(plan.attempt) or plan.rejoin and ('PNAV entered an adjacent polygon. Rejoining route (%d/3).'):format(plan.attempt) or
         ('PNAV crossing blocked. Alternate route %d (local attempt %d/3).'):format(plan.attempt,plan.window))
     j.task=coroutine.create(function()
         local function pause()
@@ -1543,6 +1544,12 @@ local function detour_mesh(j,m,hit,stalled,now)
             local start=settle()
             if not start then return failed('position did not settle near crossing') end
             local at=nav.probe(j.mesh,start,pause)
+            if plan.edge and at.id==nil and at.nearest==nil then
+                at=nav.start(j.mesh,start,pause)
+                if not at.entry or at.entry.gap>.15 or at.delta>.45 then
+                    return failed('boundary re-entry no longer verified')
+                end
+            end
             if at.id~=plan.from and at.id~=plan.to then return failed('no matching floor at crossing') end
             if plan.rejoin and at.id~=plan.from then
                 plan.from,plan.to=plan.to,plan.from
@@ -1562,7 +1569,9 @@ local function detour_mesh(j,m,hit,stalled,now)
             local function aligned()
                 local p=snapshot()
                 return p and distance(p.x,p.y,start.x,start.y)<=.25 and
-                    math.abs(p.z-start.z)<=.20 and nav.inside(j.mesh,at.id,p)
+                    math.abs(p.z-start.z)<=.20 and
+                    (nav.inside(j.mesh,at.id,p) or (plan.edge and at.entry and
+                        distance(p.x,p.y,start.x,start.y)<=.10 and math.abs(p.z-start.z)<=.10))
             end
             if aligned() then
                 local total,prev=0,start
@@ -1579,6 +1588,11 @@ local function detour_mesh(j,m,hit,stalled,now)
                 if aligned() then
                     j.routeTimeout=math.max(j.routeTimeout or 120,clock()-j.start+math.ceil(total/4+60))
                     j.route=nextRoute
+                    if at.entry then
+                        at.entry.recovery=true
+                        at.entry.deadline=clock()+1
+                        j.entry=at.entry
+                    end
                     journeyView.plan(j.zone,nextRoute,total,start,j.trip and j.trip[1],map)
                     journey.event('ROUTE_DETOUR_ANCHOR',('zone=%d actual=%d planned_from=%d retry=%d'):format(
                         j.zone,at.id,plan.from,retry))
@@ -1709,11 +1723,12 @@ local function mesh_tick(now)
     if e then
         if nav.inside(mesh,e.poly,m) then
             j.entry=nil
+            if e.recovery then stopmove();j.best=nil;journey.event('ROUTE_EDGE_REENTERED','zone='..j.zone..' poly='..e.poly);return end
             -- Rejoin the actual surface on foot before asking to mount.
             if not j.mountState then stopmove();return end
         else
             local d=distance(m.x,m.y,e.x,e.y)
-            if (not j.readiness and now-j.start>1) or math.abs(m.z-e.origin.z)>.45 or d<.01 or
+            if (e.deadline and now>e.deadline) or (not e.deadline and not j.readiness and now-j.start>1) or math.abs(m.z-e.origin.z)>.45 or d<.01 or
                 distance(m.x,m.y,e.origin.x,e.origin.y)>(e.started and 1.1 or .12) then
                 return finish('PNAV: could not enter mesh. Stopped.')
             end
@@ -1775,7 +1790,8 @@ local function mesh_tick(now)
     end
     if not onCurrent then
         if not j.off then j.off=now end
-        if (not running and not onCurrent) or now-j.off>.25 then
+        stopmove()
+        if now-j.off>.25 then
             stopmove()
             local hit=nav.probe(mesh,m,function() end)
             if journey.enabled() then
@@ -2229,11 +2245,11 @@ local function render_journey_map()
     end
 end
 local journeyPreview=assert(loadfile(windower.addon_path..'modules/journey_preview.lua'))()(
-    journeyView,nav,journeyMap,function(z,pause)
+    journeyView,nav,journeyMap,function(z,pause,stage)
         local file=cache.file(z)
         -- Future-leg work never replaces the current-zone mesh. The stage
         -- hook also enables cooperative chunked reads for large files.
-        return file and nav.load(file,pause,nil,function()pause()end)
+        return file and nav.load(file,pause,nil,stage or function()pause()end)
     end,clock,render_journey_map(),zoneName,journey.event)
 local function guiFailed(err)
     if gui then pcall(gui.destroy);gui=nil end

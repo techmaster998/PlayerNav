@@ -432,3 +432,30 @@ This is a testing-branch candidate, not a stable release. The automated
 suite uses synthetic/mocked Windower fixtures; real zone transitions,
 mounted travel, GUI responsiveness and navigation recovery require a
 supervised in-game acceptance run.
+
+### Release candidate follow-up (0.8.10-test.8)
+
+- Stop steering immediately on a missing corridor sample. After a brief
+  debounce, recover only a unique same-height boundary miss of at most
+  0.15 yalms that is connected to the next few reciprocal corridor polygons.
+  Settle, revalidate and replan before a short bounded entry; at most two
+  attempts per leg. Larger gaps and wrong floors still stop. Diagnostics
+  include `reason=boundary` and `ROUTE_EDGE_REENTERED`.
+- Park cold compressed mesh decoding before it begins in optional preload
+  and future-route workers during active navigation. Cached/uncompressed
+  preloads still work; the parked next-zone loader resumes on arrival.
+  Stationary planning can take longer, and Lua GC/native calls remain
+  non-preemptible. No new mesh format or data conversion is required.
+- Arrival-only destination cards use a verified single-map offline
+  projection or live map lookup and display the actual marker without
+  inventing a route. Unknown floors/assets retain the schematic fallback.
+- Hover over the Current zone image and scroll up/down for 1x–4x zoom.
+  Zoomed views use cached cropped imported atlas tiles (or mesh fallback
+  when no suitable imported tile exists), with marker clipping. The
+  viewport is fixed at render time; the next leg resets zoom. Entire
+  journey and ordinary GUI scrolling are unchanged. At 1x, the existing
+  live full-resolution/FFXIDB override image is retained.
+
+Targeted in-game checks: Jugner -> Batallia, arrival maps, local zoom,
+cached route and cold preload profiling. Main remains at its existing
+release until supervised acceptance passes.

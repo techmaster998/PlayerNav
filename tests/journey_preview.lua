@@ -120,3 +120,17 @@ view.plan(1,{p(10)},10,p(0),itinerary[1],{pixels='corrected'})
 assert(not itinerary[2].cached and itinerary.finalCached==finalRoute)
 assert(view.preview_request().origin.x==101)
 print('Changed arrival invalidates only its affected cached route')
+
+-- A future-leg planner must not decompress a cold zone while navigating.
+start()
+local decoded=0
+local parked=previewFactory(view,nav,map,function(z,pause,stage)
+    stage('decode-cold');decoded=decoded+1;return {zone=z}
+end,clock,function(s,mode,name,pause)
+    return {id=s.id,revision=s.mapRevision,mode=mode,path='atlas.bmp'}
+end,function(z)return 'zone '..z end)
+for i=1,100 do now=now+.03;parked.tick('atlas',true,now,nil,false,.001) end
+assert(decoded==0 and not parked.busy())
+for i=1,100 do now=now+.03;parked.tick('atlas',true,now,nil,true,.001) end
+assert(decoded>=1,'Stopped preview should resume parked decoder')
+print('Future route cold decoding is deferred while moving')

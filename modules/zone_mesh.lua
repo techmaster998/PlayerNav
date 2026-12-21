@@ -117,14 +117,23 @@ return function(nav,res,clock)
             if file then
                 w.task=coroutine.create(function()
                     local function pause()if clock()>=deadline then coroutine.yield() end end
-                    local function stage(name)w.stage=name;pause() end
+                    local function stage(name)
+                        w.stage=name
+                        if name=='decode-cold' then
+                            -- Cold Lua decompression can trigger a long GC
+                            -- pause even with frequent cooperative yields.
+                            -- Resume this exact worker on stationary arrival.
+                            w.cold=true;coroutine.yield();w.cold=nil
+                        end
+                        pause()
+                    end
                     local mesh=nav.load(file,pause,nil,stage)
                     if mesh and nav.route_hash then stage('fingerprint');nav.route_hash(mesh,pause) end
                     return mesh
                 end)
             end
         end
-        if not warm.task or warm.deferred then return end
+        if not warm.task or warm.deferred or warm.cold then return end
         local started=clock()
         if started<warm.next then return end
         local budget=math.min(slice or policy.slice,policy.slice)
@@ -148,6 +157,9 @@ return function(nav,res,clock)
                 return ('Zone %d preloaded. mode=%s slow_slices=%d max_slow_slice_ms=%.1f steps=%d work_seconds=%.3f'):format(
                     z,mode,warm.spikes,1000*warm.maxSlice,warm.steps,warm.work)
             end
+        elseif warm.cold then
+            warm.deferred=true
+            return ('Zone %d preload deferred to arrival. mode=%s stage=decode-cold reason=avoid_moving_decode'):format(z,mode)
         elseif duration>=policy.critical or warm.strikes>=policy.strikes then
             warm.deferred=true
             return ('Zone %d preload deferred to arrival. mode=%s stage=%s->%s slow_slices=%d max_slow_slice_ms=%.1f steps=%d work_seconds=%.3f'):format(

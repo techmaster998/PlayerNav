@@ -1,7 +1,7 @@
 -- Original schematic tiles and journey atlas. Every zone has its own local
 -- coordinate system: the atlas connects cards in travel order, not geography.
 -- Tile pixels are compact strings, so completed legs retain no mesh objects.
-local M={layoutVersion=2}
+local M={layoutVersion=3}
 local W,H=224,128
 local floor,ceil,min,max=math.floor,math.ceil,math.min,math.max
 local rgb={
@@ -91,12 +91,13 @@ local function canvas(w,h,pause,game)
         for y=0,h-1 do out[y+1]=flush(y);if y%8==0 then pause() end end
         return table.concat(out)
     end
-    function C.blit(tile,x,y,ww,hh,recolor)
+    function C.blit(tile,x,y,ww,hh,recolor,crop)
+        crop=crop or {x=0,y=0,w=1,h=1}
         local offsets={}
-        for dx=0,ww-1 do offsets[dx+1]=floor(dx*tile.width/ww)+1 end
+        for dx=0,ww-1 do offsets[dx+1]=min(tile.width-1,floor((crop.x+dx*crop.w/ww)*tile.width))+1 end
         local prev,data=-1
         for dy=0,hh-1 do
-            local src=floor(dy*tile.height/hh)*tile.width
+            local src=min(tile.height-1,floor((crop.y+dy*crop.h/hh)*tile.height))*tile.width
             if src~=prev then
                 local parts={}
                 for dx=1,ww do
@@ -109,17 +110,18 @@ local function canvas(w,h,pause,game)
             if dy%8==0 then pause() end
         end
     end
-    function C.blitGame(tile,x,y,size)
+    function C.blitGame(tile,x,y,size,crop)
         -- Imported atlas tiles already contain 192x192 BGR scanlines.
         -- Keep their native resolution and copy rows, not individual pixels.
-        if size==tile.size and game then
+        if size==tile.size and game and not crop then
             return C.copy(tile.pixels,x,y,size,size)
         end
         local offsets={}
-        for dx=0,size-1 do offsets[dx+1]=floor(dx*tile.size/size)*3+1 end
+        crop=crop or {x=0,y=0,w=1,h=1}
+        for dx=0,size-1 do offsets[dx+1]=min(tile.size-1,floor((crop.x+dx*crop.w/size)*tile.size))*3+1 end
         local prev,data=-1
         for dy=0,size-1 do
-            local src=floor(dy*tile.size/size)*tile.size*3
+            local src=min(tile.size-1,floor((crop.y+dy*crop.h/size)*tile.size))*tile.size*3
             if src~=prev then
                 local parts={}
                 for dx=1,size do local i=src+offsets[dx];parts[dx]=tile.pixels:sub(i,i+2) end
@@ -292,8 +294,17 @@ function M.atlas(view,mode,name,pause,provider,cardCache)
     local legs=view.legs
     local n=#legs
     if n==0 then return end
-    local localMode=mode=='local' or mode=='game-local'
-    local gameMode=(mode=='game-atlas' or mode=='game-local') and provider
+    local base,level=mode:match('^([%a%-]+)@([234])$')
+    local zoom=tonumber(level) or 1
+    base=base or mode
+    local localMode=base=='local' or base=='game-local'
+    local gameMode=(base=='game-atlas' or base=='game-local') and provider
+    if not localMode then zoom=1 end
+    local function cropAt(u,v)
+        if zoom==1 then return end
+        local span=1/zoom
+        return {x=max(0,min(1-span,(u or .5)-span/2)),y=max(0,min(1-span,(v or .5)-span/2)),w=span,h=span}
+    end
     local count=localMode and 1 or n
     -- Prefer a landscape grid so maps fill the wider Journey panel. Keep
     -- every leg visible and preserve the serpentine links between rows.
@@ -356,7 +367,7 @@ function M.atlas(view,mode,name,pause,provider,cardCache)
         local contentW,contentH=cardW-8,cardH-titleH-footH-4
         C.rect(x+2,y+2,cardW-4,titleH,current and 14 or leg.completed and 10 or 6)
         label(C,x+7,y+5,('%02d %s'):format(i,short(name(leg.zone))),scale,8,floor((cardW-14)/(scale*6)))
-        local game=gameMode and provider(leg,current,pause)
+        local game=gameMode and provider(leg,current,pause,i==view.index and view.player or nil)
         if not game and tile and tile.lazy then
             local route={}
             for j=#tile.points,2,-1 do
@@ -372,18 +383,25 @@ function M.atlas(view,mode,name,pause,provider,cardCache)
         if game then
             local size=min(contentW,contentH)
             local tx=contentX+floor((contentW-size)/2);local ty=contentY+floor((contentH-size)/2)
-            C.blitGame(game,tx,ty,size)
-            local function xy(q)return tx+q.x*(size-1)/512,ty+q.y*(size-1)/512 end
+            local focus=game.focus or game.points[1]
+            local crop=cropAt(focus and focus.x/512,focus and focus.y/512)
+            -- Composite the route into a native square before cropping;
+            -- this clips route strokes and endpoints to the map viewport.
+            local layer=crop and canvas(size,size,pause,true) or C
+            local lx,ly=crop and 0 or tx,crop and 0 or ty
+            layer.blitGame(game,lx,ly,size)
+            local function xy(q)return lx+q.x*(size-1)/512,ly+q.y*(size-1)/512 end
             for _,style in ipairs({{0,2},{leg.completed and 3 or 2,1}}) do
                 for j=2,#game.points do
                     local ax,ay=xy(game.points[j-1]);local bx,by=xy(game.points[j])
-                    C.line(ax,ay,bx,by,style[1],style[2])
+                    layer.line(ax,ay,bx,by,style[1],style[2])
                     if j%32==0 then pause() end
                 end
             end
             local ax,ay=xy(game.points[1]);local bx,by=xy(game.points[#game.points])
-            C.dot(ax,ay,4,0);C.dot(ax,ay,2,3);C.dot(bx,by,4,0);C.dot(bx,by,2,4)
-            box={x=tx,y=ty,w=size,h=size,game=true,mapId=game.id}
+            layer.dot(ax,ay,4,0);layer.dot(ax,ay,2,3);layer.dot(bx,by,4,0);layer.dot(bx,by,2,4)
+            if crop then C.blitGame({pixels=layer.bytes(),size=size},tx,ty,size,crop) end
+            box={x=tx,y=ty,w=size,h=size,game=true,mapId=game.id,crop=crop}
             isGame=true
         elseif tile and tile.pixels then
             local ratio=min(contentW/tile.width,contentH/tile.height)
@@ -391,8 +409,11 @@ function M.atlas(view,mode,name,pause,provider,cardCache)
             local tx=contentX+floor((contentW-tw)/2);local ty=contentY+floor((contentH-th)/2)
             local colors=leg.completed and {[2]=11,[3]=11,[4]=11,[14]=10} or
                 not current and {[2]=12,[3]=11,[4]=13,[14]=6} or nil
-            C.blit(tile,tx,ty,tw,th,colors)
-            box={x=tx,y=ty,w=tw,h=th,minX=tile.minX,maxX=tile.maxX,minY=tile.minY,maxY=tile.maxY}
+            local focus=(i==view.index and view.player) or leg.origin
+            local u,v=M.project(tile,focus)
+            local crop=cropAt(u,v)
+            C.blit(tile,tx,ty,tw,th,colors,crop)
+            box={x=tx,y=ty,w=tw,h=th,minX=tile.minX,maxX=tile.maxX,minY=tile.minY,maxY=tile.maxY,crop=crop}
         else
             local cx,cy=contentX+contentW/2,contentY+contentH/2
             if leg.source=='arrival' then

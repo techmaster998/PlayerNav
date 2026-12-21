@@ -266,14 +266,17 @@ function M.open(w,dir,ensure,zone)
     return function(view,mode,pause,slot)
         local mapId=tonumber(mode:match('^ffxidb:(%d+)$'))
         local leg=view.legs[view.index]
-        if not mapId or not leg or not leg.map or not leg.map.points or zone()~=leg.zone then
+        if not mapId or not leg or zone()~=leg.zone then
             return nil,'Local route not available on this map.'
         end
         local asset,_,source=M.find(w.windower_path,leg.zone,mapId,w.addon_path)
         if not asset then return nil,'Map image missing; import Game maps in Manager.' end
-        local png,projection=M.overlay(leg.map.points,leg.zone,mapId,w.ffxi.get_map_data,zone,pause,leg.map.liveAtlas)
+        local tile=leg.map
+        local points=tile and tile.points or leg.source=='arrival' and {view.player or leg.origin}
+        if not points then return nil,'Local route not available on this map.' end
+        local png,projection=M.overlay(points,leg.zone,mapId,w.ffxi.get_map_data,zone,pause,tile and tile.liveAtlas)
         if not png or zone()~=leg.zone then return nil,'No route on this map floor.' end
-        if projection then leg.map.liveAtlas=projection end
+        if projection and tile then tile.liveAtlas=projection end
         if not ensure(dir) then return nil,'Cannot create PlayerNav cache.' end
         generation=generation+1
         local path=dir..('ffxidb-route-%d.png'):format(slot or (generation-1)%4+1)

@@ -123,3 +123,30 @@ assert(not gameAtlas.projectOffline(records,{{x=0,y=0,z=0},{x=300,y=0,z=0}},no))
 assert(not gameAtlas.projectOffline(records,{{x=0,y=0,z=0},{x=0,y=0}},no))
 assert(not gameAtlas.projectOffline({[0]={map=0,scale=5,x=-256,y=-256,count=2}},routePoints,no))
 print('Single-map affine projection equivalence and safety passed')
+
+-- Arrival-only final zone: real provider with a single-map catalog and
+-- imported tile; never fabricate route points or a multi-floor mapping.
+local open=io.open
+local rows='PMAPATLAS1\n3\t0\t5\t-256\t-256\t1\n4\t0\t5\t-256\t-256\t2\n'
+io.open=function(path,mode)
+    if path=='maps/projections.tsv' then
+        local line=0;local lines={'PMAPATLAS1','3\t0\t5\t-256\t-256\t1','4\t0\t5\t-256\t-256\t2'}
+        return {read=function()line=line+1;return lines[line]end,lines=function()return function()line=line+1;return lines[line]end end,close=function()end}
+    elseif path=='maps/3_0.bgr' then return {read=function()return 'PNAT1'..tile.pixels end,close=function()end} end
+end
+local prov=gameAtlas.open('maps/',function() error('Future zone must not use live map API') end,function()return 2 end)
+local arrival={zone=3,source='arrival',origin={x=20,y=40,z=0}}
+local single=assert(prov(arrival,false,no))
+assert(#single.points==1 and single.points[1].x==276)
+assert(not prov({zone=4,source='arrival',origin=arrival.origin},false,no))
+local av={id=8,mapRevision=2,index=1,legs={{zone=2,source='mesh',map=m},arrival}}
+local am=map.atlas(av,'game-atlas',name,no,prov)
+assert(am.gameCount==1 and am.boxes[2].game)
+io.open=open
+-- Zoomed rendering must actually crop a tile and its projected marker
+-- bounds; distinct mode keys preserve the unzoomed cached image.
+local zm,zb=map.atlas(view,'local@3',name,no)
+assert(zm.boxes[2].crop and zm.boxes[2].crop.w==1/3 and #zb==54+zm.width*zm.height*3)
+local gm=map.atlas(view,'game-local@2',name,no,function()return tile end)
+assert(gm.gameCount==1 and gm.boxes[2].game and gm.boxes[2].crop.w==.5)
+print('Destination arrival map projection and mesh/game zoom crop passed')

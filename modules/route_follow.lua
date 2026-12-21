@@ -137,6 +137,25 @@ function M.detour(j,hit,stalled,m)
     if m and (window==0 or not j.detourAnchor) then j.detourAnchor={x=m.x,y=m.y} end
     return {from=from,to=to,target=route[1],attempt=j.detours,window=j.detourWindow}
 end
+-- Recover only a tiny clearance-erosion miss next to the verified corridor.
+-- Require a unique start boundary and reciprocal local topology. A miss
+-- on another floor, a disconnected island or a large gap remains fatal.
+function M.edge_rejoin(j,nav,g,m,hit)
+    if (j.edgeRejoins or 0)>=2 or not hit or hit.nearest~=nil or
+       not nav.start or not nav.reciprocal then return end
+    local at=nav.start(g,m,function()end)
+    if not at.entry or at.entry.gap>.15 or not at.delta or at.delta>.45 then return end
+    local route=j.route
+    local n=#route
+    local adjacent
+    for i=n,math.max(1,n-3),-1 do
+        if i<n and not nav.reciprocal(g,route[i+1].poly,route[i].poly) then break end
+        if at.id==route[i].poly or nav.reciprocal(g,route[i].poly,at.id) then adjacent=true;break end
+    end
+    if not adjacent then return end
+    j.edgeRejoins=(j.edgeRejoins or 0)+1
+    return {from=at.id,to=at.id,target=route[1],attempt=j.edgeRejoins,edge=true}
+end
 -- A same-floor unexpected polygon directly adjacent to the current route
 -- can safely become a new A* start. Do not blacklist an edge just because
 -- the game steered onto its neighbor. Bound independent rejoin attempts.

@@ -361,6 +361,7 @@ function M.read(path,pause,stage)
     local old=cache[path]
     if old and old.encoded==s then old.age=serial;return old.raw end
     cache[path]=nil
+    if stage then stage("decode-cold") end
     local raw=M.decode(s,pause)
     local bytes=#s+#raw
     if bytes<=LIMIT then

@@ -12,6 +12,7 @@ return function(api,clock,path)
     local press,nextTick,signature=nil,0,nil
     local modal,notice,captured=nil,nil,{}
     local mapOpen,mapMode,mapFocus=false,'atlas',false
+    local mapZoom,zoomLeg=1,nil
     local compact=false
     local compactPath=path..'.compact'
     do
@@ -262,6 +263,9 @@ return function(api,clock,path)
             u=(p.x-box.minX)/(box.maxX-box.minX)
             v=(box.maxY-p.y)/(box.maxY-box.minY)
             bx,by,bw,bh=box.x,box.y,box.w,box.h
+        end
+        if u and v and box and box.crop then
+            u,v=(u-box.crop.x)/box.crop.w,(v-box.crop.y)/box.crop.h
         end
         if u and v and map.revision==view.mapRevision and u>=0 and u<=1 and v>=0 and v<=1 then
             local d=math.max(4,math.min(8,math.floor(mw/65)))
@@ -607,8 +611,11 @@ return function(api,clock,path)
                         function()mapOpen=not mapOpen;mapFocus=mapOpen;scrollOffset=mapOpen and toggleOffset or 1 end) end
                     if mapOpen then
                         cells(item(' Entire journey ',23,mapMode=='atlas' and 'selected' or 'action','atlas-mode',function()mapMode='atlas';mapFocus=true;scrollOffset=toggleOffset end),
-                            item(' Current zone ',23,mapMode=='local' and 'selected' or 'action','local-mode',function()mapMode='local';mapFocus=true;scrollOffset=toggleOffset end))
+                            item(mapMode=='local' and mapZoom>1 and (' Current zone '..mapZoom..'x ') or ' Current zone ',23,mapMode=='local' and 'selected' or 'action','local-mode',function()mapMode='local';mapFocus=true;scrollOffset=toggleOffset end))
                         local realPoint
+                        local leg=view.legs[view.index]
+                        local key=tostring(view.id)..':'..tostring(view.index)..':'..tostring(leg and leg.zone)
+                        if zoomLeg~=key then zoomLeg=key;mapZoom=1 end
                         mapRequestMode=mapMode
                         local enabled=api.ffxidbEnabled and api.ffxidbEnabled()
                         if enabled and mapMode=='atlas' then mapRequestMode='game-atlas' end
@@ -616,6 +623,9 @@ return function(api,clock,path)
                         if enabled and view.player and api.ffxidbPosition and view.legs[view.index] and (mapMode=='atlas' or not assetFailed) then
                             realPoint=api.ffxidbPosition(view.legs[view.index].zone,view.player)
                             if mapMode=='local' and realPoint then mapRequestMode='ffxidb:'..realPoint.map end
+                        end
+                        if mapMode=='local' and mapZoom>1 then
+                            mapRequestMode=(enabled and 'game-local' or 'local')..'@'..mapZoom
                         end
                         if mapMode=='atlas' then
                             mapCompanionMode=enabled and (view.historyReview and 'game-local' or realPoint and not assetFailed and ('ffxidb:'..realPoint.map)) or 'local'
@@ -628,7 +638,7 @@ return function(api,clock,path)
                             local legend=mapMode=='atlas' and 'White: you | Cyan: current | Green: done' or 'Cyan: route | White: you | Gold: goal'
                             if atlas.asset then line((atlas.assetSource=='game' and 'Imported game map' or 'FFXIDB override')..' | Map '..atlas.mapId,'title')
                             elseif atlas.mode=='game-atlas' then line(('Game maps: %d/%d | mesh fallback'):format(atlas.gameCount or 0,#view.legs),'title')
-                            elseif atlas.mode=='game-local' then line((atlas.gameCount or 0)>0 and 'Saved zone map' or 'Game map unavailable; mesh view.','muted')
+                            elseif atlas.mode:match('^game%-local') then line((atlas.gameCount or 0)>0 and (view.historyReview and 'Saved zone map' or 'Imported zone map') or 'Game map unavailable; mesh view.','muted')
                             elseif atlas.fallback then line(atlas.fallback..' Mesh view.','muted')
                             elseif mapMode=='local' and enabled then line(assetFailed and 'FFXIDB texture failed; mesh view.' or 'No live map coordinates; mesh view.','muted') end
                             line(legend,'muted')
@@ -795,6 +805,13 @@ return function(api,clock,path)
             if blocked or press.invalid then press=nil;return end
             if math.abs(mx-press.mx)+math.abs(my-press.my)>4 then press.moved=true end
             if press.moved then position(mx-press.dx,my-press.dy) end
+            return true
+        end
+        if kind==10 and not hidden and expanded and not blocked and tab=='Journey' and
+            mapMode=='local' and mapVisible and mapTexture and mapTexture.x and
+            mx>=mapTexture.x and mx<mapTexture.x+mapTexture.w and my>=mapTexture.y and my<mapTexture.y+mapTexture.h then
+            local new=math.max(1,math.min(4,mapZoom+(delta and delta>0 and 1 or delta and delta<0 and -1 or 0)))
+            if new~=mapZoom then mapZoom=new;mapFocus=true;refresh(true) end
             return true
         end
         if kind==10 and not hidden and expanded and not blocked and scrollCount>0 and

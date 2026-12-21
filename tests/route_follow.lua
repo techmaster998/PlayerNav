@@ -235,3 +235,21 @@ if arg[1] then
     print(('Actual Jugner detour: %d crossings, %.1f yalms; first crossing %d -> %d (original %.1f yalms)'):format(
         #alternative-1,length(alternative),3659,alternative[#alternative-1].poly,length(route)))
 end
+
+if arg[1] then
+    local nav=dofile('modules/pnav.lua')
+    local mesh=assert(nav.load(arg[1],function()end))
+    local m={x=368.5984,y=417.3170,z=-.8818}
+    local hit=nav.probe(mesh,m,function()end)
+    assert(hit.id==nil and hit.nearest==nil)
+    local goal={x=584.034,y=558.296,z=-5.697,poly=1112}
+    local route=assert(nav.plan(mesh,3407,1112,goal,function()end))
+    -- Use incident's exact current and next polygons, independent of A*
+    -- tie-breaking, with the incident's actual ultimate goal.
+    local job={route={goal,{x=367.855,y=414.985,z=-.885,poly=3414},
+        {x=367.855,y=414.985,z=-.885,poly=3407}}}
+    local plan=assert(follow.edge_rejoin(job,nav,mesh,m,hit))
+    assert(plan.from==3493)
+    assert(nav.plan(mesh,plan.from,goal.poly,goal,function()end))
+    print('Real Jugner release-test boundary, verified entry and downstream route passed')
+end
