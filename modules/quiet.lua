@@ -10,7 +10,7 @@ local function debug_sample(t)
     local lower=t:lower()
     if lower:find('>>',1,true) or lower:find(' tells ',1,true)
         or lower:find(' says',1,true) or lower:find(' shouts',1,true)
-        or lower:find(' yells',1,true) or lower:find('aa~',1,true)
+        or lower:find(' yells',1,true) or lower:find('aa~',1,true) or lower:find('pn~',1,true)
         or lower:match('^%s*[%w%-]+%s*[:>]') then return nil end
     return t:sub(1,240)
 end

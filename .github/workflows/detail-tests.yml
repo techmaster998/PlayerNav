@@ -54,7 +54,7 @@ jobs:
           lua5.1 tests/mounts.lua && luajit tests/mounts.lua
       - name: Frame attribution and additional offline regressions
         run: |
-          for test in frame_probe jugner updater destinations name_editor waypoints; do
+          for test in frame_probe jugner updater destinations name_editor waypoints mark_code friends; do
             lua5.1 "tests/$test.lua"
             luajit "tests/$test.lua"
           done

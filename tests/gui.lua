@@ -41,17 +41,21 @@ local function check(s) assert(find(s),'Missing label '..s) end
 local m={x=-16,y=0,z=0}
 local move
 local clipboard,chatOpen,focused='',false,true
+local nativeTypes,friendFile=0,nil
 local screenW,screenH=1024,768
 local trace={}
 package.loaded.resources={mounts={[0]={en='Chocobo'},[1]={en='Raptor'}},zones={[231]={en='Northern San d\'Oria'},[230]={en='Southern San d\'Oria'}}}
 package.loaded.socket={gettime=function()return now end}
 _addon={}
 windower={addon_path='./',register_event=on,add_to_chat=function(_,s)chat[#chat+1]=s end,
-    get_from_clipboard=function()return clipboard end,has_focus=function()return focused end,
+    get_from_clipboard=function()return clipboard end,copy_to_clipboard=function(s)clipboard=s end,has_focus=function()return focused end,
     chat={is_open=function()return chatOpen end},
     get_windower_settings=function()return {ui_x_res=screenW,ui_y_res=screenH} end,
-    send_command=function()error('GUI must not send external commands')end,
-    ffxi={get_info=function()return {zone=231}end,get_player=function()return {status=0}end,
+    send_command=function(s)
+        assert(s=='type "//pn editname "','Unexpected external command: '..s)
+        nativeTypes=nativeTypes+1;chatOpen=true
+    end,
+    ffxi={get_info=function()return {zone=231}end,get_player=function()return {status=0,name='Tester'}end,
     get_key_items=function()return {3072,3073}end,get_mob_by_target=function()return m end,run=function(x,y)move=x and {x,y} or nil end}}
 windower.prim={
     create=function(id) assert(not rects[id]);rects[id]={} end,
@@ -91,6 +95,18 @@ if generated then
     local fixture=assert(open(actual,'wb'));fixture:write(bytes);fixture:close()
 end
 io.open=function(path,mode)
+    if path=='./data/friends.tsv' then
+        if mode=='r' and friendFile then
+            local first=true
+            return {read=function()return 'PNFR1'end,lines=function()
+                local iter=friendFile:gmatch('[^\n]+');iter();return iter
+            end,close=function()return true end}
+        elseif mode=='w' or mode=='a' then
+            if mode=='w' then friendFile='' end
+            return {write=function(_,v)friendFile=friendFile..v;return true end,close=function()return true end}
+        end
+        return nil,'missing',2
+    end
     if path=='./data/destinations.tsv' and mode=='r' then
         return {lines=function()
             local i=0;return function()i=i+1;return saved[i]end
@@ -167,45 +183,54 @@ m.x=0;m.y=0;tick(10);assert(not move)
 assert(table.concat(trace,'\n'):find('ROUTE_EXIT',1,true))
 assert(table.concat(trace,'\n'):find('xyz=0.0000,0.0000,0.0000',1,true))
 m.x=-16
--- Use the actual GUI keyboard callback and the existing destination journal.
-local function pressKey(dik)
-    assert(emit('keyboard',dik,true,0,false))
-    assert(emit('keyboard',dik,false,0,false))
-end
-local function paste(text)
-    clipboard=text
-    assert(emit('keyboard',29,true,0,false));pressKey(47)
-    assert(emit('keyboard',29,false,0,false))
-end
+-- Native chat owns typing: the overlay must not capture press or release.
 local function stored(name)
     return dofile('modules/destinations.lua').open('./data/destinations.tsv').get(name)
 end
+local function submit(...)
+    cmd('editname',...);chatOpen=false;tick(10)
+end
 assert(not emit('keyboard',30,true,0,false),'Idle GUI captured typing')
-click('New mark');check('New mark at current position')
-assert(emit('keyboard',42,true,0,false));pressKey(46);assert(emit('keyboard',42,false,0,false))
-for _,k in ipairs({30,50,25,57,2}) do pressKey(k) end
-check('Camp 1');pressKey(28)
+click('New mark');check('New mark at current position');assert(chatOpen and nativeTypes==1)
+for _,k in ipairs({17,30,31,32,28}) do
+    assert(not emit('keyboard',k,true,0,false))
+    assert(not emit('keyboard',k,false,0,false))
+end
+m.x=-15
+submit('Camp','1')
 check('Saved destinations (10)');check('Selected: Camp 1')
 local original=assert(stored('Camp 1'))
 assert(original.zone==231 and original.x==-16 and original.y==0)
-click('New mark');paste('Camp 1');pressKey(28);check('Name already exists')
+m.x=-16
+click('New mark');submit('Camp','1');check('Name already exists')
 assert(#saved==10)
 click('Cancel')
-click('Rename');check('Rename saved mark')
-paste('Camp North');click('Save')
+click('Rename');check('Rename saved mark');submit('Camp','North')
 check('Selected: Camp North')
 assert(not stored('Camp 1') and stored('Camp North').x==original.x)
+click('Copy location code')
+local code=clipboard
+assert(#code==20)
+cmd('import',code,'Imported','Camp');assert(stored('Imported Camp').x==original.x)
+cmd('unmark','Imported Camp')
 click('Delete');check('Delete saved mark?')
-pressKey(1);assert(stored('Camp North'))
+assert(emit('keyboard',1,true,0,false));tick(10);assert(stored('Camp North'))
 click('Delete');click('Confirm delete');check('Saved destinations (9)');assert(not stored('Camp North'))
 -- Ordinary chat and focus loss must not be captured.
 chatOpen=true;click('New mark');check('Close the game chat box')
 assert(not emit('keyboard',30,true,0,false))
-chatOpen=false;click('New mark');focused=false
+chatOpen=false;click('New mark');focused=false;tick(10)
 assert(not emit('keyboard',30,true,0,false))
-focused=true;assert(not find('New mark at current position'))
-click('New mark');assert(not emit('mouse',1,1000,740,0,false))
+focused=true;chatOpen=false;assert(not find('New mark at current position'))
+click('New mark');chatOpen=false;assert(not emit('mouse',1,1000,740,0,false))
 assert(not emit('keyboard',30,true,0,false))
+-- The new friend list is reachable without widening the dashboard.
+click('Friends >');check('Location sharing: Off')
+click('Add friend');submit('Example');check('Example')
+click('Enable sharing');check('Location sharing: On')
+click('Disable sharing');check('Location sharing: Off')
+click('Example');click('Remove');check('No friends saved')
+click('< Marks')
 click('Mounts');check('Automatic mounts: On');check('Preferred: Chocobo');check('Raptor')
 click('Raptor');check('Preferred: Raptor');assert(mountFile=='on\nRaptor\n')
 click('Random');check('Preferred: Random');click('Disable');check('Automatic mounts: Off')

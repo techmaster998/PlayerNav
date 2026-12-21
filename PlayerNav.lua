@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.10-test.9'
+_addon.version = '0.9.0-test.1'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -1171,6 +1171,7 @@ local function startsearch(follow,free)
     say('Local movement starts in two seconds. //pn stop cancels. Search is bounded and experimental.')
 end
 windower.register_event('chat message',function(message,sender,mode)
+    if previewState.friends then previewState.friends.receive(message,sender,mode) end
     if not S or S.phase~='query' or mode~=3 or not sender or sender:lower()~=S.name:lower() then return end
     local n,z=(message or ''):match('^[Aa][Aa]~[Rr]%s+(%d+)%s+z(%d+)%s')
     if n==S.nonce then route(tonumber(z)) end
@@ -1186,6 +1187,50 @@ local function position()
     local m=windower.ffxi.get_mob_by_target('me')
     local p=windower.ffxi.get_player()
     if previewState.mounts.mobile(p) and m and type(m.x)=='number' and type(m.y)=='number' and type(m.z)=='number' then return m end
+end
+-- The peer protocol never asks AutoAttack to run commands. Import only a
+-- literal friend list from an existing local configuration, on first run.
+do
+    local codec=assert(loadfile(windower.addon_path..'modules/mark_code.lua'))()
+    previewState.markCode=codec
+    local function selfName()
+        local info,p=windower.ffxi.get_info(),windower.ffxi.get_player()
+        if info and info.logged_in~=false and p then return p.name end
+    end
+    local function validZone(z) return type(z)=='number' and res.zones and res.zones[z]~=nil end
+    local function uniqueSave(name,p)
+        local candidate=name
+        for i=2,1000 do
+            if not destinations.get(candidate) then
+                local ok,why=destinations.save(candidate,p)
+                return ok,ok and candidate or why
+            end
+            candidate=name..' '..i
+        end
+        return nil,'Too many marks with that name.'
+    end
+    previewState.saveUnique=uniqueSave
+    previewState.validZone=validZone
+    previewState.friends=assert(loadfile(windower.addon_path..'modules/friends.lua'))().open({
+        path=windower.addon_path..'data/friends.tsv',
+        sources={
+            windower.addon_path..'../AutoAttack/aa_config.lua',
+            windower.addon_path..'../AutoAttack/data/aa_config.lua',
+            windower.addon_path..'../AutoAttack/modules/aa_config.lua',
+        },
+        codec=codec,clock=clock,selfName=selfName,validZone=validZone,
+        position=function()
+            -- Combat is allowed; zoning, invalid/stale entities and logout are not.
+            local name,z=selfName(),zone()
+            if not name or not validZone(z) or clock()<(previewState.friendReadyAt or 0) then return end
+            local m=windower.ffxi.get_mob_by_target('me')
+            if not m or type(m.name)~='string' or m.name:lower()~=name:lower() or m.valid_target==false then return end
+            return {zone=z,x=m.x,y=m.y,z=m.z,mapid=locations.map(m)}
+        end,
+        notice=function(message) windower.add_to_chat(207,'[PN] '..message) end,
+        send=function(name,message) windower.send_command('input /tell '..name..' '..message) end,
+        save=function(name,p) return uniqueSave(name..' snapshot',p) end,
+    })
 end
 local function describe(m)
     local z=m.zone or zone()
@@ -2042,8 +2087,9 @@ local function edit_destination(op,name,new)
     elseif op=='rename' then ok,why=destinations.rename(name,new)
     elseif op=='create' then
         local m,z=position(),zone()
+        if m and new and new.zone==z then m=new end
         if not m or not z or z==0 then why='Wait for normal movement and a valid position.'
-        else ok,why=destinations.save(name,{zone=z,x=m.x,y=m.y,z=m.z,mapid=locations.map(m)}) end
+        else ok,why=destinations.save(name,{zone=z,x=m.x,y=m.y,z=m.z,mapid=new and new.mapid or (not new and locations.map(m) or nil)}) end
     else why='Unknown mark operation.' end
     say(ok and ('Named destination '..(op=='create' and 'saved' or op=='rename' and 'renamed' or 'deleted')..'.') or why)
     return ok,why
@@ -2060,6 +2106,32 @@ local function command(cmd,name,y,alt,extra,...)
         elseif name=='compact' then return say(gui.compact(y))
         else say('Use //pn gui [show|hide|toggle|size 10-32|size reset|compact on/off|reset].') end
         return
+    end
+    if cmd=='editname' then
+        if not gui then return say('No active name dialog.') end
+        if not gui.submitName(table.concat({name,y,alt,extra,...},' ')) then
+            say('No active name dialog. Open New mark or Rename first.')
+        end
+        return
+    end
+    -- Turning sharing off must work even while navigating.
+    if cmd=='friends' then
+        local f=previewState.friends
+        local action=(name or 'list'):lower()
+        local ok,why
+        if action=='list' then
+            local list=f.list()
+            say(('Friends: %d | Location sharing: %s'):format(#list,f.enabled() and 'On' or 'Off'))
+            for _,n in ipairs(list) do say(n) end
+            return
+        elseif action=='share' then
+            ok,why=f.share(y and y:lower())
+            return say(ok and ('Friend location sharing: '..y:lower()) or why)
+        elseif action=='cancel' then f.cancel();return say('Friend request cancelled.')
+        elseif action=='add' then ok,why=f.add(y)
+        elseif action=='remove' then ok,why=f.remove(y)
+        else return say('Use //pn friends [list|add NAME|remove NAME|share on/off|cancel].') end
+        return say(ok and 'Friend list updated.' or why)
     end
     if cmd=='log' then return say(journey.command(name)) end
     if cmd=='preload' then
@@ -2121,6 +2193,39 @@ local function command(cmd,name,y,alt,extra,...)
         end
     end
     local namedQuery=table.concat({name,y,alt,extra,...},' ')
+    if cmd=='export' then
+        local dest=destinations.get(namedQuery)
+        if not dest then return say('Unknown mark. Use //pn export <mark name>.') end
+        local code,why=previewState.markCode.encode(dest)
+        if not code then return say(why) end
+        -- Never put a share token into the journey log.
+        windower.add_to_chat(207,'[PN] Location code: '..code)
+        if windower.copy_to_clipboard then
+            local ok=pcall(windower.copy_to_clipboard,code)
+            if ok then windower.add_to_chat(207,'[PN] Copied to clipboard.') end
+        end
+        return
+    elseif cmd=='import' then
+        if S then return say('Stop navigation before importing.') end
+        local p,why=previewState.markCode.decode(name)
+        if not p then return say(why) end
+        if not previewState.validZone(p.zone) then return say('Unknown zone in location code.') end
+        local label=table.concat({y,alt,extra,...},' ')
+        local ok
+        if label=='' then
+            local area=res.zones[p.zone]
+            label=(area.en or 'Zone '..p.zone):gsub('[^%w _%-]',''):sub(1,60)..' mark'
+            ok,why=previewState.saveUnique(label,p)
+        else
+            ok,why=destinations.save(label,p)
+            if ok then why=label end
+        end
+        return say(ok and ('Imported mark: '..why) or why)
+    elseif cmd=='friend' then
+        if S then return say('Stop navigation before requesting a location.') end
+        local ok,why=previewState.friends.request(name)
+        return say(ok and ('Requesting a one-time location from '..name..'...') or why)
+    end
     if cmd=='marks' then
         local saved=destinations.list()
         if #saved==0 then return say('No named destinations. Use //pn mark <name>.') end
@@ -2244,7 +2349,7 @@ local function command(cmd,name,y,alt,extra,...)
     elseif cmd=='status' then say(S and (S.name..': '..S.phase..' (zone '..tostring(S.zone or '?')..')') or ('Idle. Saved player: '..(last_player or 'none')))
         waypoint('status')
         if cache.status() then say(cache.status()) end
-    else say('//pn gui | begin | cancel | history | marks | mark <name> | visit <name> | npc [name] | snapshot | mesh | maps | mark | route [zone] | travel <zone> | learn | return [travel|aa] | retrace | goto X Y Z | find <name> | search [free|fresh|quiet|legacy] | follow <name> | farm [name] | handoff [name] | stop | status | pos | mount [on|off|random|chocobo|select] | ffxidb [on|off|status] | preload [balanced|low|off|status] | quiet [on|off|status|debug]') end
+    else say('//pn gui | begin | cancel | history | marks | mark <name> | export <name> | import CODE [name] | friends | friend NAME | visit <name> | npc [name] | snapshot | mesh | maps | mark | route [zone] | travel <zone> | learn | return [travel|aa] | retrace | goto X Y Z | find <name> | search [free|fresh|quiet|legacy] | follow <name> | farm [name] | handoff [name] | stop | status | pos | mount [on|off|random|chocobo|select] | ffxidb [on|off|status] | preload [balanced|low|off|status] | quiet [on|off|status|debug]') end
 end
 local function zoneName(id)
     local entry=id and res.zones and res.zones[id]
@@ -2298,7 +2403,21 @@ do
         local factory=assert(loadfile(windower.addon_path..'modules/gui.lua'))()
         return factory({
             version=_addon.version,command=command,marks=destinations.list,getMark=destinations.get,
-            edit=edit_destination,zoneName=zoneName,journey=function() return journeyView.snapshot(S,position()) end,
+            edit=edit_destination,zoneName=zoneName,
+            friends=previewState.friends,
+            captureMark=function()
+                local m,z=position(),zone()
+                if m and z and z>0 then return {zone=z,x=m.x,y=m.y,z=m.z,mapid=locations.map(m)} end
+            end,
+            nativeName=function()
+                -- Windower type opens the native chat input without submitting.
+                -- The visible dialog retains a manual command fallback.
+                if windower.chat and windower.chat.get_input then
+                    local ok,text=pcall(windower.chat.get_input)
+                    if ok and type(text)=='string' and text~='' then return end
+                end
+                pcall(windower.send_command,'type "//pn editname "')
+            end,journey=function() return journeyView.snapshot(S,position()) end,
             journeyMap=journeyPreview.get,history=previewState.history.list,
             mapTiming=function(detail)journey.event('MAP_TEXTURE_TIMING',detail)end,
             ffxidbEnabled=ffxidbPreference.enabled,mounts=previewState.mounts.settings,preload=cache.mode,
@@ -2363,6 +2482,7 @@ end)
 -- the phase which actually ran, including idle mesh work and zone settling.
 local function movement_tick()
     quiet.tick()
+    previewState.friends.tick()
     -- Sample only local waypoint tests at higher frequency. Preserve the
     -- existing 200 ms player search and Tomb planner cadence.
     local now=clock()
@@ -2601,6 +2721,7 @@ windower.register_event('prerender',function()
     journey.performance(started,math.max(0,clock()-started)+ui,mode)
 end)
 windower.register_event('zone change',function(newZone)
+    previewState.friendReadyAt=clock()+3
     previewState.pending=nil;journeyView.cancel_preview()
     journeyPreview.cancel()
     if gui then pcall(gui.cancelEditor) end
@@ -2621,12 +2742,15 @@ windower.register_event('zone change',function(newZone)
     elseif S.phase~='travel' and S.phase~='query' then finish('Zone changed; stopped.') end
 end)
 windower.register_event('logout',function()
+    previewState.friends.cancel()
+    previewState.friendReadyAt=clock()+3
     journeyPreview.clear()
     if gui then pcall(gui.cancelEditor) end
     cache.reset();nav.clear_cache(); mark=nil; protection_end={}; finish('Logged out.')
     journey.close_profile()
 end)
 windower.register_event('unload',function()
+    previewState.friends.cancel()
     journeyPreview.clear()
     if gui then pcall(gui.destroy);gui=nil end
     stopmove();journey.finish('Addon unloaded');journey.close_profile()

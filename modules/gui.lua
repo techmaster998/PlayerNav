@@ -1,7 +1,6 @@
 -- PlayerNav overlay: fixed pixel rectangles, a pooled text renderer and independent input state.
 return function(api,clock,path)
     local texts=require('texts')
-    local Editor=assert(loadfile(windower.addon_path..'modules/name_editor.lua'))()
     local widgets,groups={},{}
     local prim=windower.prim
     local rectangles=prim and prim.create and prim.set_size and prim.set_color and prim.set_position and prim.set_visibility and prim.delete
@@ -10,7 +9,8 @@ return function(api,clock,path)
     local expanded,hidden=false,false
     local tab,page,selected='Marks',1,nil
     local press,nextTick,signature=nil,0,nil
-    local modal,notice,captured=nil,nil,{}
+    local modal,notice=nil,nil
+    local friendsOpen,friendPage,friendSelected=false,1,nil
     local mapOpen,mapMode,mapFocus=false,'atlas',false
     local compact=false
     local compactPath=path..'.compact'
@@ -388,8 +388,16 @@ return function(api,clock,path)
     end
     local function inputAvailable()
         if windower.has_focus and not windower.has_focus() then return nil,'Focus FFXI before editing.' end
-        if windower.chat and windower.chat.is_open and windower.chat.is_open() then
-            return nil,'Close the game chat box before editing.'
+        if windower.chat then
+            if windower.chat.is_open and windower.chat.is_open() then
+                return nil,'Close the game chat box before editing.'
+            end
+            if windower.chat.get_input then
+                local ok,text=pcall(windower.chat.get_input)
+                if ok and type(text)=='string' and text~='' then
+                    return nil,'Close the game chat box before editing.'
+                end
+            end
         end
         return true
     end
@@ -405,28 +413,39 @@ return function(api,clock,path)
         if not ok then notice=why;return end
         notice=nil;scrollOffset=1
         modal={kind=kind,mark=mark,zone=state.zone}
-        if kind~='delete' then modal.editor=Editor.new(kind=='rename' and mark.name or '') end
+        if kind=='create' then
+            modal.position=api.captureMark and api.captureMark()
+            if not modal.position then modal=nil;notice='Wait for a valid position.';return end
+        end
+        if kind~='delete' then api.nativeName() end
     end
     local function cancelEdit()
         modal=nil;notice=nil;scrollOffset=1
     end
-    local function commitEdit()
+    local function commitEdit(name)
         if not modal then return end
         local state=api.state()
         if state.busy or state.zone~=modal.zone then cancelEdit();notice='Edit cancelled because state changed.';return end
-        local ok,why=inputAvailable()
-        if not ok then cancelEdit();notice=why;return end
+        local ok,why
+        if windower.has_focus and not windower.has_focus() then
+            cancelEdit();notice='Focus FFXI before editing.';return
+        end
         if modal.mark and not sameMark(modal.mark,api.getMark(modal.mark.name)) then
             cancelEdit();notice='The mark changed. Select it again.';return
         end
-        local name=modal.editor and modal.editor.value():match('^%s*(.-)%s*$')
-        if modal.kind=='create' then ok,why=api.edit('create',name)
+        if modal.kind~='delete' then
+            name=type(name)=='string' and name:match('^%s*(.-)%s*$') or ''
+            if name=='' then modal.error='Enter a name in game chat.';return end
+        end
+        if modal.kind=='create' then ok,why=api.edit('create',name,modal.position)
         elseif modal.kind=='rename' then ok,why=api.edit('rename',modal.mark.name,name)
+        elseif modal.kind=='friend' then ok,why=api.friends.add(name)
         else ok,why=api.edit('delete',modal.mark.name) end
         if not ok then modal.error=why or 'Could not change mark.';return end
         local kind=modal.kind
         cancelEdit()
         if kind=='delete' then selected=nil;notice='Mark deleted.'
+        elseif kind=='friend' then friendSelected=name:lower();notice='Friend added.'
         else
             selected=name:lower()
             notice=kind=='create' and 'Mark saved.' or 'Mark renamed.'
@@ -448,17 +467,59 @@ return function(api,clock,path)
             cells(button(' Confirm delete ',22,'confirm-delete',commitEdit,true,'stop'),
                 button(' Cancel ',22,'cancel-edit',cancelEdit,true))
         else
-            line(modal.kind=='create' and 'New mark at current position' or 'Rename saved mark','title')
+            line(modal.kind=='create' and 'New mark at current position' or
+                modal.kind=='friend' and 'Add a friend' or 'Rename saved mark','title')
             if modal.kind=='rename' then line('Current name','muted');displayName(modal.mark.name) end
-            local text,all=modal.editor.view(cols-2)
-            line(all and 'Name selected (type to replace)' or 'Name (type here)','muted')
-            line(' '..text,all and 'selected' or 'action')
-            line('Letters, numbers, spaces, - and _','muted')
-            line('Enter: save  Esc: cancel  Ctrl+A: select all','muted')
-            cells(button(' Save ',22,'save-edit',commitEdit,true,'good'),
+            if modal.kind=='create' then line('Position saved at click.','muted') end
+            line('Type the name in FFXI chat and press Enter.')
+            line('If the chat box did not open, type:','muted')
+            line('//pn editname Your Name','action')
+            line(modal.kind=='friend' and 'Use the character name.' or 'Letters, numbers, spaces, - and _','muted')
+            cells(button(' Open chat input ',22,'open-name-chat',api.nativeName,true),
                 button(' Cancel ',22,'cancel-edit',cancelEdit,true))
         end
         if modal.error then line(modal.error,'stop') end
+    end
+    local function friendView(state)
+        local f=api.friends
+        local list=f.list()
+        local total=math.max(1,math.ceil(#list/perPage))
+        friendPage=math.max(1,math.min(friendPage,total))
+        local chosen
+        cells(button(' < Marks ',22,'back-marks',function()friendsOpen=false;notice=nil;scrollOffset=1 end,true),
+            button(' Add friend ',22,'add-friend',function()startEdit('friend')end,not state.busy,'good'))
+        line(('Friends (%d)'):format(#list),'title')
+        line('Location sharing: '..(f.enabled() and 'On' or 'Off'),f.enabled() and 'good' or 'muted')
+        cells(button(' Enable sharing ',22,'share-on',function()api.command('friends','share','on')end,not f.enabled()),
+            button(' Disable sharing ',22,'share-off',function()api.command('friends','share','off')end,f.enabled(),'stop'))
+        line('Only listed friends can request your location.','muted')
+        if notice then line(notice,'muted') end
+        if f.pending() then
+            line('Waiting for '..f.pending()..'...','selected')
+            line('[ Cancel request ]','action','cancel-friend',function()api.command('friends','cancel')end)
+        end
+        for _,n in ipairs(list) do if n:lower()==friendSelected then chosen=n;break end end
+        for i=(friendPage-1)*perPage+1,math.min(friendPage*perPage,#list) do
+            local n=list[i];local key=n:lower()
+            line((key==friendSelected and '> ' or '  ')..n,key==friendSelected and 'selected' or 'normal',
+                'friend:'..key,function()friendSelected=key end)
+        end
+        if #list==0 then line('No friends saved. Add a character name.','muted') end
+        if total>1 then
+            cells(button(' < Previous ',14,'friend-prev',function()friendPage=friendPage-1 end,friendPage>1),
+                item((' %d / %d '):format(friendPage,total),13,'muted'),
+                button(' Next > ',15,'friend-next',function()friendPage=friendPage+1 end,friendPage<total))
+        end
+        if chosen then
+            line('Selected: '..chosen,'title')
+            cells(button(' Request location ',26,'friend-request',run('friend',chosen),not state.busy and not f.pending(),'good'),
+                button(' Remove ',18,'friend-remove',function()
+                    local ok,why=f.remove(chosen);notice=ok and 'Friend removed.' or why
+                    if ok then friendSelected=nil end
+                end,not state.busy,'stop'))
+        end
+        line('A reply saves a mark, not a live follow.','muted')
+        line('No reply does not prove offline status.','muted')
     end
     local function markView(state,marks)
         local total=math.max(1,math.ceil(#marks/perPage))
@@ -467,8 +528,13 @@ return function(api,clock,path)
         for _,m in ipairs(marks) do if m.name:lower()==selected then chosen=m;break end end
         if not chosen then selected=nil end
         line(('Saved destinations (%d)'):format(#marks),'title')
-        line('[ New mark ]',state.busy and 'muted' or 'good',not state.busy and 'new-mark' or nil,
-            not state.busy and function()startEdit('create')end or nil)
+        if api.friends then
+            cells(button(' New mark ',22,'new-mark',function()startEdit('create')end,not state.busy,'good'),
+                button(' Friends > ',22,'friends-view',function()friendsOpen=true;notice=nil;scrollOffset=1 end,true))
+        else
+            line('[ New mark ]',state.busy and 'muted' or 'good',not state.busy and 'new-mark' or nil,
+                not state.busy and function()startEdit('create')end or nil)
+        end
         if notice then line(notice,'muted') end
         if #marks==0 then
             line('No saved marks.','muted')
@@ -490,6 +556,8 @@ return function(api,clock,path)
                     button(' Visit mark ',22,'visit:'..selected,run('visit',chosen.name),not state.busy,'good'))
                 cells(button(' Rename ',22,'rename:'..selected,function()startEdit('rename',chosen)end,not state.busy),
                     button(' Delete ',22,'delete:'..selected,function()startEdit('delete',chosen)end,not state.busy,'stop'))
+                line('[ Copy location code ]',state.busy and 'muted' or 'action',not state.busy and 'export:'..selected or nil,
+                    not state.busy and run('export',chosen.name) or nil)
             else
                 line('Select a mark to preview or visit.','muted')
             end
@@ -521,7 +589,8 @@ return function(api,clock,path)
                 function()tab=value;scrollOffset=1;if value=='Journey' and mapOpen then mapFocus=true end end)
         end
         groups[#groups+1]=tabs
-        if tab=='Marks' then markView(state,marks)
+        if tab=='Marks' then
+            if friendsOpen and api.friends then friendView(state) else markView(state,marks) end
         elseif tab=='Travel' then
             line('Current area','title')
             line(api.zoneName(state.zone)..' | Zone '..tostring(state.zone or '?'))
@@ -748,9 +817,8 @@ return function(api,clock,path)
         local state=api.state()
         if mapAsset and mapAsset.path and api.ffxidbEnabled and not api.ffxidbEnabled() then resetMapTextures() end
         if modal then
-            local ok,why=inputAvailable()
-            if state.busy or state.zone~=modal.zone or not ok then
-                cancelEdit();notice=why or 'Edit cancelled because state changed.'
+            if state.busy or state.zone~=modal.zone or (windower.has_focus and not windower.has_focus()) then
+                cancelEdit();notice='Edit cancelled because state changed.'
             end
         end
         local marks=expanded and tab=='Marks' and api.marks() or {}
@@ -812,37 +880,21 @@ return function(api,clock,path)
                 return true
             end
         end
-        if modal then cancelEdit();refresh(true) end
+        if modal and not (windower.chat and windower.chat.is_open and windower.chat.is_open()) then cancelEdit();refresh(true) end
     end
+    -- Native chat owns every keystroke, including movement keys and IME.
+    -- Only the delete confirmation uses an overlay Escape shortcut; it
+    -- never captures keys while native chat is open.
     local function keyboard(dik,pressed,flags,blocked)
-        if not pressed then
-            local was=captured[dik];captured[dik]=nil
-            if modal and modal.editor then modal.editor.key(dik,false) end
-            return was or nil
+        if modal and modal.kind=='delete' and dik==1 and pressed and not blocked and inputAvailable() then
+            cancelEdit();return true
         end
-        if blocked then return end
-        if not modal or not expanded or hidden then captured[dik]=nil;return end
-        local state=api.state()
-        local ok,why=inputAvailable()
-        if not ok or state.busy or state.zone~=modal.zone then
-            cancelEdit();notice=why or 'Edit cancelled because state changed.';refresh(true);return
-        end
-        -- Leave operating system shortcuts alone. An explicit Alt/Win press
-        -- cancels the dialog and releases the keyboard.
-        if dik==56 or dik==184 or dik==219 or dik==220 then cancelEdit();refresh(true);return end
-        if modal.kind=='delete' then
-            if dik==1 then captured[dik]=true;cancelEdit();refresh(true);return true end
-            return
-        end
-        captured[dik]=true
-        local action,err=modal.editor.key(dik,true,windower.get_from_clipboard)
-        if action=='cancel' then cancelEdit()
-        elseif action=='submit' then commitEdit()
-        elseif modal then modal.error=err end
-        refresh(true)
-        return true
     end
     local M={mouse=mouse,keyboard=keyboard,toggle=toggle,open=open,hide=hide}
+    function M.submitName(name)
+        if not modal or modal.kind=='delete' then return false end
+        commitEdit(name);refresh(true);return true
+    end
     function M.compact(value)
         if value=='status' then return 'Compact Journey: '..(compact and 'On' or 'Off') end
         if value and value~='on' and value~='off' then return 'Use //pn gui compact [on|off|status].' end
@@ -905,7 +957,7 @@ return function(api,clock,path)
         if probe then probe.gui=(clock()-started)*1000 end
     end
     function M.destroy()
-        cancelEdit();press=nil;hidden=true;captured={}
+        cancelEdit();press=nil;hidden=true
         for _,r in ipairs(widgets) do
             if r.prim then pcall(prim.delete,r.prim) end
             if r.t then pcall(r.t.destroy,r.t) end

@@ -22,11 +22,16 @@ does not affect layout. Changes to a view redraw only the affected controls.
   preview its route or visit it. Choose New mark to save your current
   position, Rename for the selected destination, or Delete and confirm
   to remove it. The session mark is shown separately when available.
-  The existing chat commands continue to work. The name editor accepts
-  letters, digits, spaces, hyphens and underscores (up to 80 characters).
-  Enter or Save commits; Escape or Cancel discards. Ctrl+A selects all,
-  Ctrl+V pastes a valid name. Keyboard input is captured only within the
-  explicit name dialog, while FFXI is focused and game chat is closed.
+  New mark captures your position when clicked. New mark and Rename open
+  native FFXI chat input with `//pn editname ` prefilled when supported.
+  Type the name and press Enter. If the input does not open, type
+  `//pn editname Your Name` manually. Letters, digits, spaces, hyphens and
+  underscores are accepted (up to 80 characters). Cancel closes the dialog;
+  Escape closes the game's chat input. No global keyboard block or game
+  movement key interception is used. The delete confirmation remains in
+  the overlay. Existing `//pn mark` and `//pn rename` commands work.
+  Select a mark and choose Copy location code to share it. Friends opens
+  the independent friend list and location request controls.
 - Travel: current zone, mesh status and the existing walking travel commands.
 - Journey: navigation status, planning stage, remaining route points when
   available, stop button and latest journey log path in chat.
@@ -42,6 +47,52 @@ A session mark lasts until logout, addon reload or replacement. Named marks
 created with `//pn mark <name>` persist in `data/destinations.tsv`. Check `//pn status`
 for zone, coordinates and map ID when available. Zoning clears the trail.
 Within a zone, `//pn return` can cross connected map boundaries.
+
+### Shareable marks (0.9.0)
+
+- `//pn export Fishing Spot` prints its location code and copies it to the
+  Windows clipboard when the Windower clipboard API is available.
+- `//pn import CODE` saves it under a unique zone-based name.
+- `//pn import CODE Fishing Spot` uses the supplied name. Existing marks
+  are not overwritten. Rename or delete via Marks if needed.
+- Codes are 20 case-insensitive Base32 characters (optional hyphens), with
+  a version, zone, signed XYZ to 0.01 yalm, optional map ID, and checksum.
+  Supported coordinate range per axis is -5242.88 to +5242.87 yalms.
+  A code is a location, not a secret/password or proof of identity.
+  No player name is encoded. Import does not require a mesh; previewing
+  or visiting still requires the normal local navigation data.
+
+### Friend location snapshots
+
+On first load only, if `data/friends.tsv` is missing, PlayerNav reads the
+literal `local party = { friends = { ... } }` table from an available local
+AutoAttack `aa_config.lua` (addon root, data, or modules). Only character
+names are read; it never evaluates the file, modifies AutoAttack, or
+requires it to run. With no matching configuration, it creates an empty
+list. An existing list, even intentionally empty, is never repopulated.
+
+In Marks > Friends, choose a character, then Request location. Both players
+must use compatible PlayerNav versions, have each other in their own friend
+lists, and the responding player must explicitly enable location sharing.
+Sharing defaults **off** per character and persists locally. The responder
+sends a single coordinate snapshot at request time via an ordinary in-game
+tell. No server, periodic broadcasting, or remote commands are involved.
+PlayerNav saves the reply as a new named mark (e.g. `Alice snapshot`, with
+numeric suffixes to avoid overwriting). Preview or visit that mark normally;
+it does not move when the friend moves. A reply is not authenticated beyond
+the game's tell sender and matching short-lived request ID. No reply after
+15 seconds means unavailable, not necessarily offline.
+
+Commands:
+- `//pn friends` — list character names and current sharing status.
+- `//pn friends add NAME` / `//pn friends remove NAME` — manage locally.
+- `//pn friends share on` / `//pn friends share off` — opt in/out.
+- `//pn friend NAME` — request a snapshot.
+- `//pn friends cancel` — discard the pending request.
+
+No native PlayOnline friend list API is assumed. The 0.8-era legacy
+AutoAttack-assisted `find`/farm commands are unchanged; new friend marks
+use only PlayerNav peers. The tells may be visible in chat.
 
 ### Native travel
 
