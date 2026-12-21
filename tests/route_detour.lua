@@ -27,7 +27,7 @@ assert(#assert(nav.plan(g,1,0,{x=2,y=2,z=0},function()end,{[0]={[1]=true}}))==2,
 assert(not nav.plan(g,0,1,goal,function()end,{[0]={[1]=true,[2]=true}}),'No path should not be fabricated')
 local events,now,messages,log={},0,{},{}
 local m={x=2,y=2,z=0}
-local run
+local run,runCalls=nil,0
 io.open=function(p,mode)
     if p=='./data/104.pnav' then return open(path,mode) end
     if p:find('^%./diagnostics/') and mode=='w' then
@@ -40,9 +40,9 @@ _addon={}
 windower={addon_path='./',register_event=function(k,f)events[k]=f end,
     add_to_chat=function(_,s)messages[#messages+1]=s end,
     ffxi={get_info=function()return {zone=104}end,get_player=function()return {status=0}end,
-    get_mob_by_target=function()return m end,run=function(x,y)run=x and {x,y} or nil end}}
+    get_mob_by_target=function()return m end,run=function(x,y)run=x and {x,y} or nil;if x then runCalls=runCalls+1 end end}}
 -- Inject a late server position update exactly after A* returns.
-local load,lateDrift=loadfile,false
+local load,lateDrift,normalDrift=loadfile,false,false
 loadfile=function(p,...)
     local f=assert(load(p,...))
     if p~='./modules/pnav.lua' then return f end
@@ -53,6 +53,8 @@ loadfile=function(p,...)
             local result=plan(g,a,b,target,pause,avoid)
             if lateDrift and avoid then
                 lateDrift=false;m.x=4.05
+            elseif normalDrift and not avoid then
+                normalDrift=false;m.x=3.1
             end
             return result
         end
@@ -146,5 +148,21 @@ cmd('stop');tick();assert(not run and not contains('ROUTE_DETOUR_READY'))
 -- Failure on a different floor does not attempt a detour.
 start();m.z=5;tick();tick(.31)
 assert(not run and not contains('ROUTE_DETOUR'))
+-- A goal on a shared boundary cannot be completed from outside its
+-- corridor, even if the reported XY distance is within arrival tolerance.
+cmd('stop');m.x,m.y,m.z=2,2,0;messages={}
+cmd('goto','3.9','2','0');tick();assert(run)
+local calls=runCalls
+m.x=4.1;tick()
+assert(runCalls==calls,'Off-corridor sample issued a new movement command')
+assert(not table.concat(messages,'\n'):find('PNAV arrived',1,true),'False arrival from neighboring polygon')
+tick(.31)
+assert(not run and not table.concat(messages,'\n'):find('PNAV arrived',1,true))
+-- A large final server position update during A* must not turn into
+-- movement from the stale origin.
+cmd('stop');m.x,m.y,m.z=2,2,0;messages={}
+normalDrift=true;calls=runCalls
+cmd('goto','6','2','0');tick()
+assert(not run and runCalls==calls and table.concat(messages,'\n'):find('Player moved during local planning',1,true))
 io.open=open;os.remove(path)
 print('Directed exclusions, stalled movement, repeated rollback, cancellation and wrong floors: OK')

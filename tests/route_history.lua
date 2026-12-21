@@ -20,6 +20,15 @@ assert(h.image(c,'game-atlas').path==path)
 assert(not h.load('../index'))
 assert(h.retain(1) and not h.load(b) and h.load(c))
 assert(h.clear() and not h.load(c) and not io.open(path,'rb'))
+-- A readable but structurally invalid archive must never reach the GUI.
+payload.index=3
+local bad=assert(h.save(payload));assert(not h.load(bad))
+payload.index=1
+local goodLeg=payload.legs[1]
+payload.legs[1]='bad'
+bad=assert(h.save(payload));assert(not h.load(bad))
+payload.legs[1]=goodLeg
+assert(h.clear())
 assert(h.retain(0) and not h.save(payload))
 h=History.open(dir,function()return true end)
 local list,keep=h.list();assert(#list==0 and keep==0)

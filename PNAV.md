@@ -409,3 +409,26 @@ stored, and `ROUTE_RESUME` (exact/suffix/adjacent or a fallback reason) when
 arriving. Successful reuse prints `PNAV cached` rather than `PNAV A*`.
 No Manager update/rebake/reindex is needed. Cache generation and cost-based
 routing are independent of the opt-in map image feature.
+
+### Release candidate stabilization (0.8.10-test.7)
+
+- Recheck the current zone and player position after cooperative route planning
+  completes, before publishing a movement command. If the origin moved beyond
+  the existing tolerance, stop and request a new plan.
+- A goal or zone exit must be reached on its verified corridor polygon. A
+  transient off-corridor sample cannot issue a new steering command or report
+  an arrival solely from XY proximity. The existing recovery/detour budget
+  and zone-line validation remain unchanged.
+- Give the post-zone movement confirmation its own bounded deadline once
+  local planning completes, instead of charging planning time to that check.
+- Preserve the ultimate destination in resumed-preview journey logs, include
+  the addon version, and exclude discontinuous position samples from walking
+  statistics. Finish an active frame capture on logout or addon unload.
+- Profile all render phases (including idle and zone settling), guard the
+  movement callback, and reject malformed saved preview indexes before GUI
+  review. Existing mesh, route-cache, preferences and mark formats are unchanged.
+
+This is a testing-branch candidate, not a stable release. The automated
+suite uses synthetic/mocked Windower fixtures; real zone transitions,
+mounted travel, GUI responsiveness and navigation recovery require a
+supervised in-game acceptance run.

@@ -44,6 +44,10 @@ end
 events['addon command']('log','profile')
 for i=1,40 do now=now+.033;for _,cb in ipairs(callbacks)do cb()end end
 events['addon command']('log','endprofile')
-assert(output:find('\tpartial\t',1,true) and output:find(_addon.version,1,true))
+assert(output:find('\tidle\t',1,true) and output:find(_addon.version,1,true))
+events['addon command']('log','profile')
+for i=1,10 do now=now+.033;for _,cb in ipairs(callbacks)do cb()end end
+events.logout()
+assert(package.loaded.PlayerNavFrameProbe==nil and last:find('gaps',1,true))
 io.open=original
 print('Frame attribution, cancellation, clock rollback, independent observer and all PlayerNav callbacks OK')

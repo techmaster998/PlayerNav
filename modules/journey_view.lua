@@ -129,7 +129,8 @@ return function(clock)
         trip.previous=nil
     end
     function M.sample(now,j,m,mounted)
-        if not trip or not trip.active or trip.preview or not m then return end
+        if not trip or not trip.active or trip.preview then return end
+        if not m then trip.previous=nil;return end
         local leg=trip.legs[trip.index]
         if not leg or j.zone~=leg.zone then return end
         local p=trip.previous

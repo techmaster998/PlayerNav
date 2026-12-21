@@ -1,7 +1,10 @@
 -- Confirm actual forward movement after a zone transition.
 local M={}
 function M.new(deadline) return {deadline=deadline} end
-function M.reset(s) s.x=nil; s.y=nil; s.next=nil end
+function M.reset(s,deadline)
+    s.x=nil; s.y=nil; s.next=nil
+    if deadline then s.deadline=deadline end
+end
 function M.step(s,m,dx,dy,now)
     if now>=s.deadline then return 'timeout' end
     if s.x and (m.x-s.x)*s.ux+(m.y-s.y)*s.uy>=.2 then return 'ready' end

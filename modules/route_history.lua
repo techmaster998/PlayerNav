@@ -152,7 +152,12 @@ function M.open(dir,ensure)
         if not found then return end
         local v=read(base(id)..'.pnh')
         if not v or type(v.legs)~='table' or #v.legs<1 or #v.legs>512 or type(v.destination)~='table' then return end
-        v.historyId=id;v.map=v.legs[v.index] and v.legs[v.index].map;return v
+        if type(v.index)~='number' or v.index%1~=0 or v.index<1 or v.index>#v.legs or
+           type(v.destination.zone)~='number' then return end
+        for i=1,#v.legs do
+            if type(v.legs[i])~='table' or type(v.legs[i].zone)~='number' then return end
+        end
+        v.historyId=id;v.map=v.legs[v.index].map;return v
     end
     local function imagePath(id,mode)
         if not valid(id) or not (mode=='atlas' or mode=='game-atlas' or mode=='local' or mode=='game-local') then return end

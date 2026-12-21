@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.8.10-test.6'
+_addon.version = '0.8.10-test.7'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -92,6 +92,9 @@ local function mob(name)
     if m and m.name and m.name:lower()==name:lower() and not m.is_npc and m.id and m.id<0x1000000 and m.valid_target and type(m.x)=='number' and type(m.y)=='number' then return m end
 end
 local function distance(x,y,a,b) return math.sqrt((x-a)^2+(y-b)^2) end
+local function origin_matches(m,p)
+    return m and p and distance(m.x,m.y,p.x,p.y)<=.75 and math.abs(m.z-p.z)<=.45
+end
 -- Explicit farming handoff; AutoAttack owns invitation, sync and combat.
 local function farm(name)
     name=name or last_player
@@ -1612,7 +1615,7 @@ local function mesh_tick(now)
         if j.readiness and now<j.readiness.deadline then stopmove(); readiness.reset(j.readiness); return end
         return finish('PNAV: normal movement state required.')
     end
-    if j.world and (distance(m.x,m.y,j.origin.x,j.origin.y)>.75 or math.abs(m.z-j.origin.z)>.45) then
+    if j.world and not origin_matches(m,j.origin) then
         return finish('Player moved during world planning. Retry from your current position.')
     end
     local track=j.tracking
@@ -1641,12 +1644,10 @@ local function mesh_tick(now)
     end
     if j.waiting then return end
     if j.task then
-        if j.planOrigin and not j.detourOrigin and (distance(m.x,m.y,j.planOrigin.x,j.planOrigin.y)>.75 or
-            math.abs(m.z-j.planOrigin.z)>.45) then
+        if j.planOrigin and not j.detourOrigin and not origin_matches(m,j.planOrigin) then
             return finish('Player moved during local planning. Retry from your current position.')
         end
-        if j.detourOrigin and (distance(m.x,m.y,j.detourOrigin.x,j.detourOrigin.y)>.75 or
-            math.abs(m.z-j.detourOrigin.z)>.45) then
+        if j.detourOrigin and not origin_matches(m,j.detourOrigin) then
             return finish('Player moved during local replanning. Retry from your current position.')
         end
         local limit=j.world and 300 or (j.stage=='planning' and 90 or 180)
@@ -1663,11 +1664,18 @@ local function mesh_tick(now)
         if not ok then return finish('PNAV: '..tostring(result)) end
         if coroutine.status(j.task)~='dead' then return end
         j.task=nil
-        if j.detourOrigin then
-            j.detourOrigin=nil
-            m=position()
-            if not m then return finish('PNAV: normal movement state required.') end
+        -- Planning, logging and map capture may yield. Never issue movement
+        -- from the old position sample after a coroutine completes.
+        if zone()~=j.zone then return finish('Zone changed; stopped.') end
+        m=position()
+        if not m then return finish('PNAV: normal movement state required.') end
+        if j.world and not origin_matches(m,j.origin) then
+            return finish('Player moved during world planning. Retry from your current position.')
         end
+        if j.planOrigin and not origin_matches(m,j.planOrigin) then
+            return finish('Player moved during local planning. Retry from your current position.')
+        end
+        if j.detourOrigin then j.detourOrigin=nil end
         if j.world then
             if not j.tripReady then return finish(result) end
             local trip=j.tripReady
@@ -1683,6 +1691,9 @@ local function mesh_tick(now)
         end
         if not j.route then return finish(result) end
         j.planOrigin=nil
+        -- Readiness is a movement check, not a planning timeout. A large
+        -- valid destination mesh can take longer than the initial settle.
+        if j.readiness then readiness.reset(j.readiness,clock()+60) end
     end
     if not j.mountState and not j.entry then
         stopmove()
@@ -1734,13 +1745,13 @@ local function mesh_tick(now)
     end
     v,d=follower.target(j,nav,mesh,m)
     sample_journey(now,j,m,v,d)
-    if n==1 and track and d<=1.65 and math.abs(m.z-v.z)<1.25 then
+    if n==1 and onCurrent and track and d<=1.65 and math.abs(m.z-v.z)<1.25 then
         stopmove();j.check=nil
         if not j.nearAt then j.nearAt=now end
         if now-j.nearAt>1.5 then return finish('At mesh edge. Target still out of reach.') end
         return
     end
-    if n==1 and j.trip and d<=.7 and math.abs(m.z-v.z)<1.25 then
+    if n==1 and onCurrent and j.trip and d<=.7 and math.abs(m.z-v.z)<1.25 then
         if distance(m.x,m.y,j.dest.x,j.dest.y)>1 or not exits.steer(j.trip[1],m) then
             return finish(j.trip[1].auto and 'Cannot reach the catalog exit safely on this mesh.' or 'Cannot reach the recorded exit safely.')
         end
@@ -1759,7 +1770,7 @@ local function mesh_tick(now)
         if nav.inside(mesh,v.poly,m) and (remaining<=.7 or d<=.60) and math.abs(m.z-target.z)<1.25 then
             return finish(('PNAV reached edge | %.2f yalms from requested goal.'):format(remaining))
         end
-    elseif n==1 and d<=.7 and math.abs(m.z-v.z)<1.25 then
+    elseif n==1 and onCurrent and d<=.7 and math.abs(m.z-v.z)<1.25 then
         return finish(('PNAV arrived | %.2f yalms | %.1fs'):format(d,now-j.start))
     end
     if not onCurrent then
@@ -1775,6 +1786,9 @@ local function mesh_tick(now)
             if detour_mesh(j,m,hit,false,now) then return end
             return finish('PNAV stopped: left route or wrong floor.')
         end
+        -- Tolerate a brief inconsistent server sample, but do not issue a
+        -- fresh steering command until the corridor is verified again.
+        return
     else j.off=nil end
     if verify_move(j,m,v.x-m.x,v.y-m.y,now) then return end
     if not j.best or d<j.best-.12 then j.best=d;j.at=now end
@@ -2014,12 +2028,17 @@ local function command(cmd,name,y,alt,extra,...)
         if not pending then return say('No ready preview. Use Preview route first.') end
         local m,z=position(),zone()
         if not m or z~=pending.zone then return say('Preview origin changed. Preview again from this zone.') end
-        if distance(m.x,m.y,pending.origin.x,pending.origin.y)>.75 or math.abs(m.z-pending.origin.z)>.45 then
+        if not origin_matches(m,pending.origin) then
             return say('You moved since preview. Preview again from your current position.')
         end
         if not journeyView.resume() then return say('Open a new preview before beginning.') end
         previewState.pending=nil
-        if pending.trip then return next_leg(pending.trip,m) end
+        if pending.trip then
+            local destination=pending.trip.dest or {zone=pending.trip[#pending.trip].to}
+            local err=journey.start(z,m,destination,'travel')
+            if err then say(err) end
+            return next_leg(pending.trip,m)
+        end
         begin_mesh(z,m,pending.dest,'return',nil,true);S.cachedPlan=pending.cached
         return
     elseif cmd=='cancel' then
@@ -2270,7 +2289,10 @@ windower.register_event('prerender',function()
     -- planning priority; drop an unloaded mesh before a live replan starts.
     if previewState.cacheReset then journeyPreview.clear();previewState.clearMapCards();previewState.cacheReset=nil end
     local mode,companion
-    if gui then mode,companion=gui.mapRequest() end
+    if gui then
+        local ok,a,b=pcall(gui.mapRequest)
+        if ok then mode,companion=a,b else guiFailed(a) end
+    end
     local allow=not S or (S.phase=='pnav' and not S.task)
     local preloadMode=cache.mode()
     local background=preloadMode=='balanced' and .001 or preloadMode=='low' and .0005 or false
@@ -2283,7 +2305,9 @@ windower.register_event('prerender',function()
     previewState.mapWorked=ok and worked
     previewState.uiSeconds=clock()-started
 end)
-windower.register_event('prerender',function()
+-- Keep one guarded movement callback and attribute its entire duration to
+-- the phase which actually ran, including idle mesh work and zone settling.
+local function movement_tick()
     quiet.tick()
     -- Sample only local waypoint tests at higher frequency. Preserve the
     -- existing 200 ms player search and Tomb planner cadence.
@@ -2307,7 +2331,6 @@ windower.register_event('prerender',function()
             trailClock=now
             record_step(position())
         end
-        local mode=S.task and 'planning' or 'following'
         local started=clock()
         local ok,err=pcall(mesh_tick,now)
         if ok and S and S.phase=='pnav' and not S.task and not S.readiness and S.trip and S.trip[1] and not journeyPreview.busy()
@@ -2316,8 +2339,6 @@ windower.register_event('prerender',function()
             local notice=cache.warm(S.trip[1].to,previewState.mapWorked and .001 or .002,clock()-started+(previewState.uiSeconds or 0))
             if notice then journey.event('MESH_WARM',notice) end
         end
-        journey.performance(now,clock()-started+(previewState.uiSeconds or 0),mode)
-        previewState.uiSeconds=nil
         if not ok then finish('PNAV stopped: '..tostring(err)) end
         return
     end
@@ -2515,6 +2536,15 @@ windower.register_event('prerender',function()
     if S.goal.direct and t then S.goal.x=t.x; S.goal.y=t.y end
     dx,dy=S.goal.x-m.x,S.goal.y-m.y
     windower.ffxi.run(dx,dy); running=true
+end
+windower.register_event('prerender',function()
+    local started=clock()
+    local mode=S and (S.phase=='pnav' and (S.task and 'planning' or 'following') or S.phase) or 'idle'
+    local ok,err=pcall(movement_tick)
+    local ui=previewState.uiSeconds or 0
+    previewState.uiSeconds=nil
+    if not ok then finish('PlayerNav stopped: '..tostring(err)) end
+    journey.performance(started,math.max(0,clock()-started)+ui,mode)
 end)
 windower.register_event('zone change',function(newZone)
     previewState.pending=nil;journeyView.cancel_preview()
@@ -2539,10 +2569,11 @@ end)
 windower.register_event('logout',function()
     journeyPreview.clear()
     if gui then pcall(gui.cancelEditor) end
-    cache.reset();nav.clear_cache(); mark=nil; protection_end={}; finish()
+    cache.reset();nav.clear_cache(); mark=nil; protection_end={}; finish('Logged out.')
+    journey.close_profile()
 end)
 windower.register_event('unload',function()
     journeyPreview.clear()
     if gui then pcall(gui.destroy);gui=nil end
-    stopmove();journey.finish('Addon unloaded')
+    stopmove();journey.finish('Addon unloaded');journey.close_profile()
 end)

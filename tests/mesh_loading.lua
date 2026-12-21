@@ -56,6 +56,17 @@ assert(log:find('preview only',1,true) and not log:find('timed out',1,true),log)
 assert(loads==1)
 cmd('status')
 assert(messages[#messages]:find('Loaded 104.pnav',1,true),messages[#messages])
+local traces={}
+io.open=function(p,mode)
+    if p:find('^%./diagnostics/') and mode=='w' then
+        return {write=function(_,v)traces[#traces+1]=v;return true end,flush=function()end,close=function()end}
+    end
+    if p=='./data/104.pnav' or p=='./data/105.pnav' then
+        return {read=function() return floor end,close=function()end}
+    end
+end
+cmd('begin');cmd('stop')
+assert(table.concat(traces):find('destination_zone=105',1,true),'Resumed journey must log final destination, not first exit')
 io.open,loadfile=open,load
 print('Slow loading, cancellable world preflight, local planning and cache reuse OK')
 

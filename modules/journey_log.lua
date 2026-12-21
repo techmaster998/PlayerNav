@@ -49,14 +49,15 @@ function M.open(dir,clock,legacy,ensure)
         local index=0
         local f=io.open(dir..'journey-index.txt','r')
         if f then index=tonumber(f:read('*l')) or 0;f:close() end
-        index=(math.floor(index)%8)+1
+        if index~=index or index<1 or index>8 or index%1~=0 then index=0 end
+        index=index%8+1
         path=dir..('journey-%d.tsv'):format(index)
         file=io.open(path,'w')
         if not file then started=nil;return 'Journey logging unavailable: cannot write '..path end
         last=path
         f=io.open(dir..'journey-index.txt','w')
         if f then f:write(index);f:close() end
-        write('START',('zone=%s mode=%s origin=%s destination_zone=%s destination=%s'):format(z,mode,xyz(m),tostring(dest and dest.zone or z),xyz(dest)))
+        write('START',('zone=%s mode=%s origin=%s destination_zone=%s destination=%s version=%s'):format(z,mode,xyz(m),tostring(dest and dest.zone or z),xyz(dest),_addon and _addon.version or 'unknown'))
     end
     local function summary(kind,m)
         if not m then return end
@@ -83,12 +84,16 @@ function M.open(dir,clock,legacy,ensure)
             if dt>0 and dt<=1 then
                 local dx,dy=m.x-previous.x,m.y-previous.y
                 local dist=math.sqrt(dx*dx+dy*dy)
-                speed=dist/dt
-                metrics.distance=metrics.distance+dist;metrics.seconds=metrics.seconds+dt
-                if speed<.1 then metrics.stationary=metrics.stationary+dt end
-                if leg then
-                    leg.distance=leg.distance+dist;leg.seconds=leg.seconds+dt
-                    if speed<.1 then leg.stationary=leg.stationary+dt end
+                -- Match dashboard filtering: do not count discontinuous
+                -- server position samples or warps as walking distance.
+                if dist<=20*dt+1 then
+                    speed=dist/dt
+                    metrics.distance=metrics.distance+dist;metrics.seconds=metrics.seconds+dt
+                    if speed<.1 then metrics.stationary=metrics.stationary+dt end
+                    if leg then
+                        leg.distance=leg.distance+dist;leg.seconds=leg.seconds+dt
+                        if speed<.1 then leg.stationary=leg.stationary+dt end
+                    end
                 end
             end
         end
@@ -136,6 +141,10 @@ function M.open(dir,clock,legacy,ensure)
         started=nil
     end
     function J.enabled() return enabled end
+    function J.close_profile()
+        if probe and probe.active then probe.command('stop') end
+        if package.loaded.PlayerNavFrameProbe==probe then package.loaded.PlayerNavFrameProbe=nil end
+    end
     function J.command(option)
         if option=='profile' or option=='endprofile' or option=='cancelprofile' then
             if not probe then return 'Frame profiler unavailable.' end

@@ -27,5 +27,14 @@ assert(created==2 and files['diagnostics/journey-index.txt']=='2')
 local F=dofile('modules/journey_log.lua').open('missing/',function()return clock end,'data/',function()return false,'denied'end)
 assert(F.start(1,{x=0,y=0,z=0},nil,'travel'):find('denied'))
 assert(F.command('last')=='Journey log: data/journey-6.tsv')
+-- Invalid rotation metadata must not prevent a new journey trace.
+files['diagnostics/journey-index.txt']='1e999'
+assert(not J.start(1,{x=0,y=0,z=0},nil,'travel'))
+clock=10;J.sample(clock,{zone=1,phase='pnav'},{x=0,y=0,z=0})
+clock=10.1;J.sample(clock,{zone=1,phase='pnav'},{x=100,y=0,z=0})
+clock=10.2;J.sample(clock,{zone=1,phase='pnav'},{x=100.5,y=0,z=0})
+J.finish('done')
+assert(files['diagnostics/journey-index.txt']=='1')
+assert(files['diagnostics/journey-1.tsv']:find('JOURNEY_METRICS\tsampled_distance=0.50',1,true))
 io.open=open
 print('Diagnostics folder rotation, legacy lookup, and creation error handling OK')
