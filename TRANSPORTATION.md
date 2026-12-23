@@ -391,7 +391,7 @@ Native Home Point and Survival Guide opening, menu navigation, and fare confirma
 
 All interaction is through ordinary game targeting and native key input. PlayerNav does not inject, construct, block, or rewrite transportation packets. Before each native action it checks login, focus, chat/menu state and player event status; the menu controller also verifies the exact provider entity, zone and event. Losing focus or the verified event aborts immediately and clears queued keys. Timeouts, unexpected actions, destination mismatches and revoked fare authorization fail closed. A stopped unexpected event may leave the game's visible menu open for manual closure; PlayerNav will not guess an escape/cancel packet or send an unverified key to clear it.
 
-Incoming menu replies are accepted by the automation controller only when their provider ID, entity index, zone and menu ID match the exact opening menu. A verified warp landing is still required before PlayerNav advances to the next route leg.
+Incoming menu replies are accepted by the automation controller only when their provider ID, entity index, zone and menu ID match the exact opening menu. A verified warp landing is still required before PlayerNav advances to the next route leg. Automatic menu navigation requires the provider's regional sorting; if PlayerNav cannot build a verified menu path, it stops before sending cursor input rather than falling back to manual or guessing positions.
 
 
 ## 0.9.0-test.12: automatic HP/SG route execution
