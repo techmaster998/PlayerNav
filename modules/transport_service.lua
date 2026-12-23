@@ -156,24 +156,11 @@ return function(api)
         if not w or type(original)~='string' then return end
         local line=original:gsub('[%c]',' '):gsub('%s+',' '):lower()
         local kind
-        local packetQuote=w.packetDriver and packetDriver.status(w.packetDriver)=='quote'
-        local fareLine=line:find('gil to teleport to home point #',1,true) or
-            line:find('there is no fee for teleporting to home point #',1,true)
-        -- Capture only fare-related dialogue while waiting for the packet
-        -- driver's quote. This distinguishes a missing text event from a
-        -- received quote that disagrees with the planned destination/fare.
-        if packetQuote and (line:find('home point',1,true) or line:find('gil',1,true) or line:find('fee',1,true)) then
-            log.event('HP_QUOTE_TEXT',line:sub(1,240))
-        end
         if line:find('before you lies a survival guide',1,true) then kind='intro'
         elseif line:find('adventurers may travel to the location of any previous books visited',1,true) then kind='explanation'
         elseif menus.hp_quote(original,w.leg.target.location,w.leg.gil) then kind='quote'
-        elseif (w.driver or packetQuote) and w.selected and w.leg.kind=='hp' and fareLine then
-            log.event(packetQuote and 'HP_QUOTE_MISMATCH' or 'MENU_FARE_MISMATCH',line:sub(1,240))
-            return cancel('Home Point fare text was received but did not match the planned destination or fare. Automatic travel stopped; close the visible game menu if needed.')
         end
         if kind then
-            if kind=='quote' and w.packetDriver then packetDriver.quote(w.packetDriver,api.clock()) end
             if kind=='intro' then w.introAt=api.clock() end
             if w.driver then menuDriver.text(w.driver,kind,api.clock());log.event('MENU_TEXT',kind) end
         end
@@ -240,7 +227,12 @@ return function(api)
         probe.reply(id,data)
         local w=active and active.wait
         if w and w.menuVerified and w.packetDriver and id==0x05C and registryLib.reply_matches(data,w.menu) then
-            if packetDriver.reply(w.packetDriver,api.clock()) then log.event('HP_PACKET','map reply') end
+            local reply=packetDriver.reply(w.packetDriver,api.clock())
+            if reply=='map' then log.event('HP_PACKET','map reply')
+            elseif reply=='warp' then
+                w.selected=true;w.committed=true
+                log.event('HP_PACKET','warp reply; destination committed')
+            end
             return
         end
         if w and w.menuVerified and w.driver and id==0x05C and registryLib.reply_matches(data,w.menu) then
@@ -483,10 +475,9 @@ return function(api)
                     packet=api.transport_packet,
                     payment=function()
                         local p=snapshot();local gil=api.gil()
-                        if not (active.nativepay and w.selected and w.packetDriver.quote==true and gil~=nil and
-                            gil>=w.leg.gil and w.leg.tabs==0 and active.spentGil+w.leg.gil<=active.capGil and
-                            active.spentTabs+w.leg.tabs<=active.capTabs and w.menuVerified and
-                            w.observation.states[w.leg.target.location.id]=='U') then return false end
+                        if not (active.nativepay and gil~=nil and gil>=w.leg.gil and w.leg.tabs==0 and
+                            active.spentGil+w.leg.gil<=active.capGil and active.spentTabs+w.leg.tabs<=active.capTabs and
+                            w.menuVerified and w.observation.states[w.leg.target.location.id]=='U') then return false end
                         for _,fare in ipairs(planner.price(w.leg.source.location,w.leg.target.location,p.discount,w.observation.free) or {}) do
                             if fare.gil==w.leg.gil and fare.tabs==w.leg.tabs then return true end
                         end
