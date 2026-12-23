@@ -2072,6 +2072,7 @@ do
         end,
         speed=function(z) return previewState.mounts.expected(z) and 8.1 or 4.5 end,
         npc=function(i) return windower.ffxi.get_mob_by_index and windower.ffxi.get_mob_by_index(i) end,
+        entities=function() return windower.ffxi.get_mob_array and windower.ffxi.get_mob_array() or {} end,
         find_npc=function(p,matches)
             local found
             for _,n in pairs(windower.ffxi.get_mob_array and windower.ffxi.get_mob_array() or {}) do
