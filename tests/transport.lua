@@ -4,6 +4,42 @@ local planner=assert(loadfile('modules/transport_planner.lua'))()
 local network=assert(loadfile('modules/transport_network.lua'))()
 local hash=assert(loadfile('modules/gate_routes.lua'))().fingerprint
 local noop=function()end
+
+-- Native provider targeting may take more than one Windower command cycle.
+-- Retry a bounded number of times, but Enter is allowed only for the exact
+-- live entity ID/index. A persistent mismatch must fail closed.
+do
+    local opener=assert(loadfile('modules/transport_automation.lua'))()
+    local provider={id=123,index=4,name='Home Point #3'}
+    local currentTarget=nil;local targetCalls,enterCalls=0,0
+    local a=opener.start(provider,0)
+    local function tick(t)
+        return opener.tick(a,t,{state=function()
+            return {safe=true,normal=true,npc=provider,target=currentTarget}
+        end,target=function()
+            targetCalls=targetCalls+1
+            if targetCalls==2 then currentTarget=provider end
+            return true
+        end,enter=function()enterCalls=enterCalls+1;return true end})
+    end
+    assert(tick(1));assert(a.stage=='target' and targetCalls==1 and enterCalls==0)
+    assert(tick(1.7));assert(targetCalls==2 and enterCalls==0)
+    assert(tick(2.4));assert(a.stage=='opened' and enterCalls==1)
+
+    currentTarget={id=999,index=9,name='Other NPC'}
+    targetCalls,enterCalls=0,0;a=opener.start(provider,0)
+    local ok,why
+    local function mismatch_tick(t)
+        return opener.tick(a,t,{state=function()
+            return {safe=true,normal=true,npc=provider,target=currentTarget}
+        end,target=function()targetCalls=targetCalls+1;return true end,
+        enter=function()enterCalls=enterCalls+1;return true end})
+    end
+    assert(mismatch_tick(1));assert(mismatch_tick(1.7));assert(mismatch_tick(2.4))
+    ok,why=mismatch_tick(3.1)
+    assert(not ok and why:find('expected Home Point #3',1,true) and
+        why:find('current Other NPC',1,true) and enterCalls==0 and targetCalls==3)
+end
 local reg=assert(registry.read('modules/transport-locations.tsv'))
 assert(#reg.list==219 and #reg.search("Survival Guide")==98 and #reg.search("Home Point")==121)
 assert(reg.byId['sg:3'].zone==243 and reg.byId['sg:0'].zone==231)
