@@ -392,3 +392,13 @@ Native Home Point and Survival Guide opening, menu navigation, and fare confirma
 All interaction is through ordinary game targeting and native key input. PlayerNav does not inject, construct, block, or rewrite transportation packets. Before each native action it checks login, focus, chat/menu state and player event status; the menu controller also verifies the exact provider entity, zone and event. Losing focus or the verified event aborts immediately and clears queued keys. Timeouts, unexpected actions, destination mismatches and revoked fare authorization fail closed. A stopped unexpected event may leave the game's visible menu open for manual closure; PlayerNav will not guess an escape/cancel packet or send an unverified key to clear it.
 
 Incoming menu replies are accepted by the automation controller only when their provider ID, entity index, zone and menu ID match the exact opening menu. A verified warp landing is still required before PlayerNav advances to the next route leg.
+
+
+## 0.9.0-test.12: automatic HP/SG route execution
+
+- Native Home Point / Survival Guide opening, regional menu navigation and bounded fare confirmation are enabled by default. PNUNLOCK1 character profiles preserve unlocks and route budgets while migrating automation defaults; PNUNLOCK2 stores explicit preferences.
+- Targeting, dismounting and menu input are issued only through ordinary Windower commands/native key input. No transportation packet is generated, injected, modified, blocked or replayed.
+- Native inputs require current login, game focus, closed chat, correct menu-open state and player event status. Each menu reply must match the exact provider entity ID/index, zone and menu ID.
+- Focus loss, unexpected event/provider, wrong selection, unexpected fare, invalid reply, revoked budget or timeout stops the journey and clears PlayerNav's active transport task. PlayerNav deliberately does not guess an Escape/cancel action to close an unexpected native event; close the visible game menu normally before retrying.
+- Automatic payment is restricted to the selected route's planned fare, configured gil/tab caps, current balances, and existing HP/SG retail evidence. Verified landing is still required before the next route leg starts.
+- CI: Lua 5.1/LuaJIT regression and syntax suite plus Windows updater recovery suite passed for the preceding implementation checkpoint. The version bump itself is documentation/metadata only; retail interaction still requires supervised in-game testing.
