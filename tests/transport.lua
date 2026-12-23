@@ -208,6 +208,7 @@ do
         service.outgoing(0x05B,option(2,point.index,1))
         service.outgoing(0x05B,option(2,point.index,0))
     end
+    local hpReply=string.rep('\0',16)..le(hpn.id,4)..string.rep('\0',4)..le(hp.zone,2)..le(8700,2)..le(hpn.index,2)..string.rep('\0',6)
     service.incoming(hpraw)
     service.command('preview','destination');assert(busy);service.tick(time)
     local view=service.view();assert(view.preview and view.preview.results.fastest.gil==0)
@@ -337,7 +338,7 @@ do
     -- It must acknowledge the chapter without sending a duplicate Enter.
     local beforeChapter=#keys
     service.outgoing(0x05B,option(8,0,1))
-    service.reply(0x05C,string.rep('\0',36))
+    service.reply(0x05C,hpReply)
     time=time+1;service.tick(time);assert(keys[#keys]=='down' and #keys==beforeChapter+1)
     time=time+1;service.tick(time);assert(keys[#keys]=='down')
     service.outgoing(0x05B,option(2,hp40.index,1))
