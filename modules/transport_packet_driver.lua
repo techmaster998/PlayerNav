@@ -32,8 +32,13 @@ function M.tick(d,now,io)
     if not d or d.stage=='done' or d.stage=='manual' then return true end
     if d.stage=='stopped' then return false,d.reason end
     if now>d.deadline then local stage=d.stage;d.stage='stopped';d.reason='Home Point packet exchange timed out ('..stage..').';return false,d.reason end
-    local safe,why=io.safe()
-    if not safe then d.stage='stopped';d.reason='Home Point safety check failed: '..tostring(why or 'unknown reason');return false,d.reason end
+    -- The chapter action is the game's menu-opening handshake. The event
+    -- can be observed before Windower reports menu_open/status=4, so do not
+    -- run the open-menu guard until the chapter packet has arrived.
+    if d.stage~='chapter' then
+        local safe,why=io.safe()
+        if not safe then d.stage='stopped';d.reason='Home Point safety check failed: '..tostring(why or 'unknown reason');return false,d.reason end
+    end
     if now<d.due then return true end
     if d.stage=='select_due' then
         local ok,why=send(io,'select',d);if not ok then d.stage='stopped';d.reason=why;return false,why end
