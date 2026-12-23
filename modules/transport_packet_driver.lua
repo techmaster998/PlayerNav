@@ -17,22 +17,17 @@ function M.chapter(d,now,io)
     if not d or d.stage~='chapter' then return nil,'Unexpected Home Point chapter action.' end
     local ok,why=send(io,'update',d,true)
     if not ok then d.stage='stopped';d.reason=why;return nil,why end
-    -- AutoAttack waits for the 0x016 response interval before changing
-    -- to the Home Point map chapter (0x05B option 8).
+    -- AutoAttack applies its simulated-response delay after the update request.
     d.stage='chapter_menu_due';d.due=now+.2;d.deadline=now+8
     return true
 end
 function M.reply(d,now)
     if not d then return false end
-    if d.stage=='chapter_reply' then
-        -- AutoAttack's map-request action waits for this 0x05C, then
-        -- applies its configured response delay before injecting 0x114.
-        d.stage='map_due';d.due=now+.2;d.deadline=now+8
-        return 'chapter'
-    elseif d.stage=='select_reply' then
-        -- The final option-2 packet is sent only after the selection reply.
-        d.stage='confirm_due';d.due=now+.2;d.deadline=now+8
-        return 'select'
+    if d.stage=='map_reply' then
+        -- AutoAttack waits for 0x05C from the map request, then delays
+        -- before selecting the destination.
+        d.stage='select_due';d.due=now+.2;d.deadline=now+8
+        return 'map'
     elseif d.stage=='warp_reply' then
         d.stage='done';d.committed=true
         return 'warp'
@@ -60,13 +55,11 @@ function M.tick(d,now,io)
     if d.stage=='chapter_menu_due' then
         local ok,why=send(io,'chapter',d,true)
         if not ok then d.stage='stopped';d.reason=why;return false,why end
-        d.stage='chapter_reply';d.deadline=now+8
-        return true
-    elseif d.stage=='map_due' then
-        local ok,why=send(io,'map',d,true)
+        -- AutoAttack sends the map request immediately after option 8;
+        -- the 0x05C wait belongs to the map request, not option 8.
+        ok,why=send(io,'map',d,true)
         if not ok then d.stage='stopped';d.reason=why;return false,why end
-        -- AutoAttack delays the next option-2 selection after 0x114.
-        d.stage='select_due';d.due=now+.2;d.deadline=now+8
+        d.stage='map_reply';d.deadline=now+8
         return true
     elseif d.stage=='select_due' then
         if d.pay and not io.payment() then
@@ -77,8 +70,9 @@ function M.tick(d,now,io)
         if not ok then d.stage='stopped';d.reason=why;return false,why end
         d.selected=true
         if not d.pay then d.stage='manual';return true end
-        -- AutoAttack waits for the selection's 0x05C reply before confirming.
-        d.stage='select_reply';d.deadline=now+8
+        -- AutoAttack queues the final option-2 packet after a 0.2s delay;
+        -- there is no intermediate 0x05C wait after destination selection.
+        d.stage='confirm_due';d.due=now+.2;d.deadline=now+8
         return true
     elseif d.stage=='confirm_due' then
         if not io.payment() then
