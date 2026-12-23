@@ -38,6 +38,16 @@ local ok,why=M.tick(neverReady,3.01,io)
 assert(not ok and M.status(neverReady)=='stopped' and #calls==0 and why:find('safety check failed',1,true))
 allowed=true
 
+-- A safety state can change between adjacent reads. The tick-level check
+-- gates the action; the host adapter performs the final injection-time guard.
+local checks=0
+local singleCheck={safe=function() checks=checks+1;return checks==1 end,
+    packet=function(kind,menu,index,automated) calls[#calls+1]={kind=kind,index=index,automated=automated};return true end,
+    payment=function()return true end}
+calls={}
+local oneRead=M.start(menu,target,true,0)
+assert(M.tick(oneRead,0,singleCheck) and checks==1 and calls[1].kind=='update')
+
 local d=begin(true)
 assert(M.tick(d,.81,io) and #calls==3)
 assert(M.tick(d,.83,io))

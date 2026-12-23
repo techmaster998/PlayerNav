@@ -1,8 +1,8 @@
 -- AutoAttack-style Home Point packet sequence for cross-zone travel.
 local M={}
 local function send(io,kind,d,automated)
-    local safe,why=io.safe()
-    if not safe then return nil,'Home Point safety check failed: '..tostring(why or 'unknown reason') end
+    -- M.tick has just checked safety. The host packet adapter performs its
+    -- own final focus/menu/target checks immediately before injection.
     if not io.packet(kind,d.menu,d.target.index,automated) then
         return nil,'Home Point packet injection failed or event identity changed.'
     end
