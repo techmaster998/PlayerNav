@@ -127,6 +127,19 @@ return function(api)
         if not active and not job then preview=nil;lastJourney=nil end
     end
     function M.logout() M.stop();probe.stop();if profile then profile.reset_session() end end
+    local function packet_menu_safety(w)
+        local s=api.native_menu_state()
+        if not s then return false,'menu state unavailable' end
+        if not s.safe then return false,'FFXI menu is closed, chat is open, or game window lacks focus' end
+        if not s.event then return false,'player is no longer in event status' end
+        if api.identity()~=active.identity then return false,'player/session identity changed' end
+        if api.zone()~=w.menu.zone then return false,'zone changed' end
+        local n=s.target
+        if n and (n.id~=w.menu.id or n.index~=w.menu.index) then
+            return false,'target changed (expected '..tostring(w.menu.id)..'/'..tostring(w.menu.index)..', got '..tostring(n.id)..'/'..tostring(n.index)..')'
+        end
+        return true
+    end
     local function stop_menu(w,why)
         if w and w.driver and w.driver.stage~='done' and w.driver.stage~='stopped' then
             menuDriver.abort(w.driver,why);tell(why..' Continue in the game menu manually.')
@@ -175,11 +188,7 @@ return function(api)
         local action,index,currency=registryLib.native_option(id,data,w.menu)
         if w.packetDriver and action=='chapter' then
             local ok,why=packetDriver.chapter(w.packetDriver,api.clock(),{
-                safe=function()
-                    local s=api.native_menu_state();local n=s and s.target
-                    return s and s.safe and s.event and api.identity()==active.identity and api.zone()==w.menu.zone and
-                        (not n or (n.id==w.menu.id and n.index==w.menu.index))
-                end,packet=api.transport_packet
+                safe=function() return packet_menu_safety(w) end,packet=api.transport_packet
             })
             if not ok then return cancel(why or 'Home Point packet sequence stopped.') end
             log.event('HP_PACKET','map request');return
@@ -462,11 +471,7 @@ return function(api)
             end
             if w.packetDriver and packetDriver.status(w.packetDriver)~='done' and packetDriver.status(w.packetDriver)~='manual' then
                 local ran,why=packetDriver.tick(w.packetDriver,now,{
-                    safe=function()
-                        local s=api.native_menu_state();local n=s and s.target
-                        return s and s.safe and s.event and api.identity()==active.identity and api.zone()==w.menu.zone and
-                            (not n or (n.id==w.menu.id and n.index==w.menu.index))
-                    end,
+                    safe=function() return packet_menu_safety(w) end,
                     packet=api.transport_packet,
                     payment=function()
                         local p=snapshot();local gil=api.gil()

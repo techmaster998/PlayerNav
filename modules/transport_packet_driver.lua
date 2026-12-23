@@ -1,7 +1,8 @@
 -- AutoAttack-style Home Point packet sequence for cross-zone travel.
 local M={}
 local function send(io,kind,d)
-    if not io.safe() then return nil,'Native Home Point event is no longer safe.' end
+    local safe,why=io.safe()
+    if not safe then return nil,'Home Point safety check failed: '..tostring(why or 'unknown reason') end
     if not io.packet(kind,d.menu,d.target.index,d.target.automated) then
         return nil,'Home Point packet injection failed or event identity changed.'
     end
@@ -31,7 +32,8 @@ function M.tick(d,now,io)
     if not d or d.stage=='done' or d.stage=='manual' then return true end
     if d.stage=='stopped' then return false,d.reason end
     if now>d.deadline then local stage=d.stage;d.stage='stopped';d.reason='Home Point packet exchange timed out ('..stage..').';return false,d.reason end
-    if not io.safe() then d.stage='stopped';d.reason='Home Point menu safety or identity check failed.';return false,d.reason end
+    local safe,why=io.safe()
+    if not safe then d.stage='stopped';d.reason='Home Point safety check failed: '..tostring(why or 'unknown reason');return false,d.reason end
     if now<d.due then return true end
     if d.stage=='select_due' then
         local ok,why=send(io,'select',d);if not ok then d.stage='stopped';d.reason=why;return false,why end
