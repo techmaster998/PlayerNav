@@ -481,6 +481,7 @@ return function(api)
                     end
                 })
                 if not ran then return cancel((why or 'Home Point packet sequence stopped.')..' Close the visible menu if needed.') end
+                if w.packetDriver.selected then w.selected=true end
                 if packetDriver.status(w.packetDriver)=='done' then
                     w.selected=true;w.committed=true;log.event('HP_PACKET','destination committed')
                 elseif packetDriver.status(w.packetDriver)=='manual' then
