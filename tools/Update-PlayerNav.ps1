@@ -170,157 +170,12 @@ try {
   # Only application code from the pinned tree. Never replace profile or job files.
   if ($IncludeUpdater) {
    $upFiles=@($tree.tree | Where-Object {
-    $_.type -eq 'blob' -and $_.path -cmatch '^(PlayerNavUpdater/(PlayerNavUpdater\.lua|Start-Update\.cmd|Invoke-Update\.ps1|modules/[a-zA-Z0-9_-]+\.lua)|tools/(GitHubTransport|Update-PlayerNav)\.ps1)
-  @{ref=$ref;commit=$sha;installed=(Get-Date).ToString('o')} | ConvertTo-Json | Set-Content (Join-Path $stage '.playernav-version.json') -Encoding UTF8
- }
- foreach ($required in @('PlayerNav.lua','geometry.lua','data/geometry190.txt','data/tomb_entry.txt')) {
-  if (!(Test-Path (Join-Path $stage $required))) { throw "Missing $required" }
- }
- if ((Select-String -LiteralPath (Join-Path $stage 'PlayerNav.lua') -SimpleMatch 'modules/quiet.lua' -Quiet) -and !(Test-Path (Join-Path $stage 'modules/quiet.lua'))) { throw 'Missing quiet module.' }
- if (Test-Path -LiteralPath (Join-Path $stage 'modules/transport_service.lua') -PathType Leaf) {
-  foreach ($required in @('modules/transport-locations.tsv','modules/transport-SuperWarp-LICENSE.txt','modules/npc_search.lua')) {
-   if (!(Test-Path -LiteralPath (Join-Path $stage $required) -PathType Leaf)) { throw "Missing $required" }
-  }
- }
- # Retain unknown local files, but never carry obsolete managed Lua or geometry into the new version.
- if ($hadLive -and !$Confirmed) {
- # Offline directory swaps need unmanaged local files copied into the new tree.
- # Confirmed in-game installs edit the live tree in place, so copying every mesh,
- # route graph, profile, and diagnostic into staging would be wasted I/O.
- Get-ChildItem -LiteralPath $live -Recurse -File -Force | ForEach-Object {
-  $relative=$_.FullName.Substring($live.Length+1).Replace('\','/')
-  if ($relative -notmatch '(^|/)\.git(/|$)' -and $relative -notmatch $managed) {
-   $dest=Join-Path $stage $relative
-   New-Item -ItemType Directory -Force -Path (Split-Path $dest -Parent) | Out-Null
-   Copy-Item -LiteralPath $_.FullName -Destination $dest -Force
-  }
- }
- PreserveLocal $live $stage
- }
- if ($IncludeUpdater) {
-  foreach ($name in @('PlayerNavUpdater.lua','Start-Update.cmd','Invoke-Update.ps1','modules/commands.lua','modules/controller.lua','modules/gui.lua','modules/installation.lua','modules/worker.lua','tools/Update-PlayerNav.ps1','tools/GitHubTransport.ps1')) {
-   if (!(Test-Path -LiteralPath (Join-Path $upStage $name) -PathType Leaf)) { throw "Incomplete updater: $name" }
-  }
-  foreach ($script in Get-ChildItem -LiteralPath $upStage -Filter '*.ps1' -File -Recurse) {
-   $tokens=$null
-   $parseErrors=$null
-   [void][System.Management.Automation.Language.Parser]::ParseFile($script.FullName,[ref]$tokens,[ref]$parseErrors)
-   if ($parseErrors.Count) { throw "Invalid staged script: $($script.Name)" }
-  }
-  [IO.File]::WriteAllText((Join-Path $upStage 'installed-sha.txt'),$sha)
- }
- # Probe same-volume rename permissions without touching live files.
- $probe=Join-Path $work 'probe'
- $probeMoved=Join-Path $parent ('.playernav-probe-'+[guid]::NewGuid().ToString('N'))
- New-Item -ItemType Directory -Path $probe | Out-Null
- RenameDirectory $probe $probeMoved
- RenameDirectory $probeMoved $probe
- $edits=New-Object System.Collections.ArrayList
- $undoDir=Join-Path $work 'undo'
- $liveMoved=$false
- $newMoved=$false
- $backupMoved=$false
- $oldPromoted=$false
- try {
-  if ($hadLive -and $Confirmed) {
-   # In-game updates leave the live addon directory in place. Snapshot only
-   # managed files for rollback; large local data directories are not copied.
-   CopyManagedFiles $live $old
-   InstallManagedFiles
-  } else {
-   if ($hadLive) {
-    RenameDirectory $live $old
-    $liveMoved=$true
-   }
-   RenameDirectory $stage $live
-   $newMoved=$true
-  }
-  if ($hadLive) {
-   if (Test-Path -LiteralPath $backup) {
-    RenameDirectory $backup $previous
-    $backupMoved=$true
-   }
-   RenameDirectory $old $backup
-   $oldPromoted=$true
-  }
-  # Check the installed copy while failure can still reverse the swap.
-  if (!(Test-Path -LiteralPath (Join-Path $live 'PlayerNav.lua') -PathType Leaf)) { throw 'Installed entry point missing.' }
-  if (!$Rollback) {
-   $installed=Get-Content -LiteralPath $metadata -Raw | ConvertFrom-Json
-   if ($installed.commit -cne $sha -or $installed.ref -cne $ref) { throw 'Installed metadata mismatch.' }
-  }
-  if ($IncludeUpdater) {
-   foreach ($item in Get-ChildItem -LiteralPath $upStage -Recurse -File) {
-    $relative=$item.FullName.Substring($upStage.Length+1)
-    $dest=Join-Path $updater $relative
-    $saved=Join-Path $upOld $relative
-    if (Test-Path -LiteralPath $dest -PathType Leaf) {
-     if ((Get-FileHash -LiteralPath $dest).Hash -eq (Get-FileHash -LiteralPath $item.FullName).Hash) { continue }
-     New-Item -ItemType Directory -Force -Path (Split-Path $saved -Parent) | Out-Null
-     [IO.File]::Replace($item.FullName,$dest,$saved)
-    } else {
-     [IO.File]::Move($item.FullName,$dest)
-    }
-    [void]$changed.Add($relative)
-   }
-  }
-  $committed=$true
- } catch {
-  $failure=$_
-  for ($i=$edits.Count-1; $i -ge 0; $i--) {
-   $rel=$edits[$i]
-   try {
-    $dst=Join-Path $live $rel
-    $undo=Join-Path $undoDir $rel
-    if (!(Test-Path -LiteralPath $undo)) { [IO.File]::Delete($dst) }
-    elseif (Test-Path -LiteralPath $dst) { [IO.File]::Replace($undo,$dst,(Join-Path $stage $rel)) }
-    else { [IO.File]::Move($undo,$dst) }
-   } catch {
-    $recoveryFailed=$true
-    Write-Warning "Restore $rel manually from $undoDir : $_"
-   }
-  }
-  foreach ($relative in $changed) {
-   try {
-    $dest=Join-Path $updater $relative
-    $saved=Join-Path $upOld $relative
-    if (Test-Path -LiteralPath $saved) { [IO.File]::Replace($saved,$dest,(Join-Path $upStage $relative)) }
-    else { [IO.File]::Delete($dest) }
-   } catch {
-    $recoveryFailed=$true
-    Write-Warning "Restore $relative manually from $upOld : $_"
-   }
-  }
-  try {
-   if ($oldPromoted) { RenameDirectory $backup $old }
-   if ($backupMoved) { RenameDirectory $previous $backup }
-   if ($newMoved) { RenameDirectory $live $stage }
-   if ($liveMoved) { RenameDirectory $old $live }
-  } catch {
-   $recoveryFailed=$true
-   Write-Warning "Automatic recovery failed: $_"
-  }
-  throw $failure
- }
- if (!$Confirmed) { Write-Output 'Installation complete. Reload PlayerNav manually when ready.' }
-} finally {
- try {
-  if (Test-Path -LiteralPath $work) {
-   if (!$committed -or $recoveryFailed) { Write-Warning "Recovery files retained at $work" }
-   else {
-    try { Remove-Item -LiteralPath $work -Recurse -Force }
-    catch { Write-Warning "Installation succeeded; cleanup incomplete at $work" }
-   }
-  }
- } finally { $lock.Dispose() }
-}
-
+    $_.type -eq 'blob' -and $_.path -cmatch '^(PlayerNavUpdater/(PlayerNavUpdater\.lua|Start-Update\.cmd|Invoke-Update\.ps1|modules/[a-zA-Z0-9_-]+\.lua)|tools/(GitHubTransport|Update-PlayerNav)\.ps1)$'
    })
    $files+=$upFiles
   }
-  # Fetch one archive for the pinned commit instead of making a separate GitHub
-  # API request for every managed blob. Each selected file is still SHA-1
-  # verified against the recursive Git tree before it enters the staging area.
+  # Fetch one archive for the pinned commit instead of one API request per file.
+  # Every selected file is still verified against its Git tree blob SHA.
   $archive=Join-Path $work 'source.zip'
   $archiveRoot=Join-Path $work 'source'
   Save-PlayerNavGitHubArchive $sha $archive
@@ -354,7 +209,7 @@ try {
   }
  }
  # Retain unknown local files, but never carry obsolete managed Lua or geometry into the new version.
- if ($hadLive) {
+ if ($hadLive -and !$Confirmed) {
  Get-ChildItem -LiteralPath $live -Recurse -File -Force | ForEach-Object {
   $relative=$_.FullName.Substring($live.Length+1).Replace('\','/')
   if ($relative -notmatch '(^|/)\.git(/|$)' -and $relative -notmatch $managed) {

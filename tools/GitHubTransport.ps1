@@ -39,6 +39,22 @@ function Save-PlayerNavGitHubArchive([string]$Commit,[string]$Destination) {
   throw 'GitHub returned an invalid or empty source archive.'
  }
 }
+function Save-PlayerNavGitHubArchive([string]$Commit,[string]$Destination) {
+ if ($Commit -notmatch '^[0-9a-f]{40}$') { throw 'Invalid archive commit SHA.' }
+ $uri="https://api.github.com/repos/$repo/zipball/$Commit"
+ try {
+  $previousTls=[Net.ServicePointManager]::SecurityProtocol
+  try {
+   [Net.ServicePointManager]::SecurityProtocol=$previousTls -bor [Net.SecurityProtocolType]::Tls12
+   Invoke-WebRequest -Uri $uri -OutFile $Destination -Headers @{'User-Agent'='PlayerNavUpdater';Accept='application/vnd.github+json'} -TimeoutSec 120 -UseBasicParsing -ErrorAction Stop
+  } finally { [Net.ServicePointManager]::SecurityProtocol=$previousTls }
+ } catch {
+  throw "Public GitHub archive download failed. The repository must be public and reachable. $($_.Exception.Message)"
+ }
+ if (!(Test-Path -LiteralPath $Destination -PathType Leaf) -or (Get-Item -LiteralPath $Destination).Length -lt 100) {
+  throw 'GitHub returned an invalid or empty source archive.'
+ }
+}
 function Get-PlayerNavTags {
  for ($page=1; $page -le 100; $page++) {
   $items=@(Get-PlayerNavGitHub "repos/$repo/tags?per_page=100&page=$page")
