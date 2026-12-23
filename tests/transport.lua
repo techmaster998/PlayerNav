@@ -27,6 +27,11 @@ assert(not obs.states['hp:0'])
 assert(not registry.observe(reg,packet,{id=npc.id,index=npc.index,name='Not Guide',is_npc=true},sg.zone))
 assert(not registry.observe(reg,packet,npc,231))
 assert(not registry.decode_packet(raw:sub(1,20)))
+local reply=string.rep('\0',16)..le(npc.id,4)..string.rep('\0',4)..le(sg.zone,2)..le(8500,2)..le(npc.index,2)..string.rep('\0',6)
+assert(registry.reply_matches(reply,packet))
+assert(not registry.reply_matches(reply,{id=npc.id+1,index=npc.index,zone=sg.zone,menu=8500}))
+assert(not registry.reply_matches(reply,{id=npc.id,index=npc.index+1,zone=sg.zone,menu=8500}))
+
 local hp=reg.byId['hp:0'];local hp1=reg.byId['hp:1'];local hp3=reg.byId['hp:3'];local hp40=reg.byId['hp:40']
 local hpn={id=57,index=hp.npc+2,name='Home Point #1',is_npc=true,x=hp.x,y=hp.y,z=hp.z}
 local hpobs=assert(registry.observe(reg,{id=hpn.id,index=hpn.index,zone=hp.zone,menu=8700,params=bytes({hp.bit,hp3.bit,192},9000,0,true)},hpn,hp.zone))
@@ -40,6 +45,20 @@ assert(p.set('gil',100));assert(p.snapshot().settings.gil==100)
 id='B';assert(p.state(sg.id)=='?' and p.snapshot().settings.gil==5000)
 id='A';assert(p.state(sg.id)=='U' and p.snapshot().settings.gil==100)
 assert(not p.set('gil',-1));assert(not p.set('value',0))
+-- PNUNLOCK1 profiles retain unlocks and budgets, but migrate old opt-in
+-- automation flags to native automatic HP/SG travel. PNUNLOCK2 persists opt-outs.
+do
+    local path=tmp..'-A.tsv';local f=assert(io.open(path,'w'))
+    f:write('PNUNLOCK1\n'..sg.id..'\tU\nsetting\tmode\tfastest\nsetting\tgil\t321\nsetting\ttabs\t7\nsetting\topenmenu\t0\nsetting\tmenunav\t0\nsetting\tnativepay\t0\n');f:close()
+    local migrated=profile.open(tmp..'-',reg,function()return 'A' end,function()return true end)
+    local snap=migrated.snapshot()
+    assert(snap.unlocks[sg.id]=='U' and snap.settings.mode=='fastest' and snap.settings.gil==321 and snap.settings.tabs==7)
+    assert(snap.settings.openmenu==1 and snap.settings.menunav==1 and snap.settings.nativepay==1)
+    assert(migrated.set('nativepay','off'))
+    local f=assert(io.open(path,'r'));assert(f:read('*l')=='PNUNLOCK2');f:close()
+    local reopened=profile.open(tmp..'-',reg,function()return 'A' end,function()return true end)
+    assert(reopened.snapshot().settings.nativepay==0)
+end
 os.remove(tmp..'-A.tsv');os.remove(tmp..'-B.tsv')
 local graph={nodes={},adj={},networks={hp={},sg={}}}
 local function n(id,zone,loc,x)
