@@ -66,6 +66,8 @@ jobs:
           lua5.1 tests/transport_automation.lua && luajit tests/transport_automation.lua
           lua5.1 tests/transport_menus.lua && luajit tests/transport_menus.lua
           lua5.1 tests/transport_menu_driver.lua && luajit tests/transport_menu_driver.lua
+          lua5.1 tests/transport_packet_driver.lua && luajit tests/transport_packet_driver.lua
+          luac5.1 -p modules/transport_packet_driver.lua
           lua5.1 tests/navigation_gui.lua && luajit tests/navigation_gui.lua
           lua5.1 tests/transport_solver.lua && luajit tests/transport_solver.lua
           luajit tools/performance/transport-benchmark.lua

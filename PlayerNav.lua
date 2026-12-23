@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.9.0-test.14'
+_addon.version = '0.9.0-test.15'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -2092,6 +2092,31 @@ do
             return {safe=i and i.logged_in==true and i.chat_open==false and i.menu_open==true and
                     windower.has_focus and windower.has_focus()==true,
                 event=p and p.status==4, target=windower.ffxi.get_mob_by_target('t')}
+        end,
+        transport_packet=function(kind,menu,index,automated)
+            local i,p=windower.ffxi.get_info(),windower.ffxi.get_player()
+            local target=windower.ffxi.get_mob_by_target('t')
+            if not i or i.logged_in~=true or i.chat_open~=false or i.menu_open~=true or
+                not p or p.status~=4 or not windower.has_focus or not windower.has_focus() or
+                type(menu)~='table' or not menu.id or not menu.index or not menu.zone or not menu.menu or
+                (target and (target.id~=menu.id or target.index~=menu.index)) then return false end
+            local loaded,packets=pcall(require,'packets')
+            if not loaded or not packets or not packets.new or not packets.inject then return false end
+            local ok=pcall(function()
+                local packet
+                if kind=='update' then
+                    packet=packets.new('outgoing',0x016,{['Target Index']=p.index})
+                elseif kind=='map' then
+                    packet=packets.new('outgoing',0x114)
+                elseif kind=='select' and type(index)=='number' and index>=0 and index<=127 then
+                    packet=packets.new('outgoing',0x05B,{
+                        ['Target']=menu.id,['Option Index']=2,['_unknown1']=index,
+                        ['Target Index']=menu.index,['Automated Message']=automated==true,
+                        ['_unknown2']=0,['Zone']=menu.zone,['Menu ID']=menu.menu})
+                else error('Unsupported transportation packet action.') end
+                packets.inject(packet)
+            end)
+            return ok
         end,
         native_key=function(key)
             if key~='up' and key~='down' and key~='enter' then return false end

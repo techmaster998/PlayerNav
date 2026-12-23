@@ -13,6 +13,7 @@ return function(api)
     local opener=assert(loadfile(dir..'transport_automation.lua'))()
     local menuCatalog=assert(loadfile(dir..'transport_menu_catalog.lua'))()
     local menuDriver=assert(loadfile(dir..'transport_menu_driver.lua'))()
+    local packetDriver=assert(loadfile(dir..'transport_packet_driver.lua'))()
     local lastJourney,atlasSerial=nil,0
     local connect=assert(loadfile(dir..'transport_connect.lua'))()
     local fingerprint=assert(loadfile(dir..'gate_routes.lua'))().fingerprint
@@ -151,6 +152,7 @@ return function(api)
             return cancel('Native Home Point fare or destination differs from the plan. Automatic travel stopped; close the visible game menu if needed.')
         end
         if kind then
+            if kind=='quote' and w.packetDriver then packetDriver.quote(w.packetDriver,api.clock()) end
             if kind=='intro' then w.introAt=api.clock() end
             if w.driver then menuDriver.text(w.driver,kind,api.clock());log.event('MENU_TEXT',kind) end
         end
@@ -171,6 +173,17 @@ return function(api)
         end
         if not w.menuVerified or not w.menu then return end
         local action,index,currency=registryLib.native_option(id,data,w.menu)
+        if w.packetDriver and action=='chapter' then
+            local ok,why=packetDriver.chapter(w.packetDriver,api.clock(),{
+                safe=function()
+                    local s=api.native_menu_state();local n=s and s.target
+                    return s and s.safe and s.event and api.identity()==active.identity and api.zone()==w.menu.zone and
+                        (not n or (n.id==w.menu.id and n.index==w.menu.index))
+                end,packet=api.transport_packet
+            })
+            if not ok then return cancel(why or 'Home Point packet sequence stopped.') end
+            log.event('HP_PACKET','map request');return
+        end
         if w.driver and action then
             menuDriver.action(w.driver,action,index==w.leg.target.location.index,api.clock())
             if w.driver.stage=='stopped' then
@@ -187,6 +200,7 @@ return function(api)
             w.committed=nil
             if not w.selected then tell('Wrong destination selected. Back out and choose '..w.leg.target.location.name..'.') end
         elseif action=='confirm' then
+            if w.packetDriver and packetDriver.status(w.packetDriver)=='manual' then w.committed=index==w.leg.target.location.index end
             local expected=w.leg.tabs>0 and 'tabs' or 'gil'
             if w.leg.source.zone~=w.leg.target.zone then
                 w.committed=w.selected and index==w.leg.target.location.index and currency==expected
@@ -208,6 +222,10 @@ return function(api)
     function M.reply(id,data)
         probe.reply(id,data)
         local w=active and active.wait
+        if w and w.menuVerified and w.packetDriver and id==0x05C and registryLib.reply_matches(data,w.menu) then
+            if packetDriver.reply(w.packetDriver,api.clock()) then log.event('HP_PACKET','map reply') end
+            return
+        end
         if w and w.menuVerified and w.driver and id==0x05C and registryLib.reply_matches(data,w.menu) then
             menuDriver.reply(w.driver,api.clock(),w.leg.kind=='sg' and registryLib.sg_reply_tabs(data) or nil)
             log.event('MENU_REPLY',w.driver.stage)
@@ -261,6 +279,13 @@ return function(api)
                 if w.menuVerified then
                     if w.leg.kind=='hp' and w.leg.source.zone==w.leg.target.zone then w.sameMenu=packet end
                     local path,err
+                    if active.menunav and w.leg.kind=='hp' and w.leg.source.zone~=w.leg.target.zone then
+                        if not api.transport_packet then return cancel('Outgoing Home Point packet support is unavailable.') end
+                        w.packetDriver=packetDriver.start(w.menu,w.leg.target.location,active.nativepay,api.clock())
+                        if not w.packetDriver then return cancel('Could not initialize the Home Point packet sequence.') end
+                        tell('Using AutoAttack-style Home Point packet navigation: '..w.leg.target.location.name..'.')
+                        return
+                    end
                     if active.menunav then
                         path,err=menus.sequence(menuCatalog,registry,observed.states,w.leg.source.location,w.leg.target.location)
                         if not path then return cancel((err or 'No verified regional menu route.')..' Automatic travel will not guess menu positions; set the provider menu to regional sorting and preview again.') end
@@ -434,6 +459,33 @@ return function(api)
                     target=api.native_target,enter=function() w.lastKey='enter';w.lastKeyAt=now;return api.native_enter() end,dismount=api.native_dismount
                 })
                 if not ran then return cancel((why or 'Automatic opening unavailable.')..' Transportation stopped; close any visible menu and retry.') end
+            end
+            if w.packetDriver and packetDriver.status(w.packetDriver)~='done' and packetDriver.status(w.packetDriver)~='manual' then
+                local ran,why=packetDriver.tick(w.packetDriver,now,{
+                    safe=function()
+                        local s=api.native_menu_state();local n=s and s.target
+                        return s and s.safe and s.event and api.identity()==active.identity and api.zone()==w.menu.zone and
+                            (not n or (n.id==w.menu.id and n.index==w.menu.index))
+                    end,
+                    packet=api.transport_packet,
+                    payment=function()
+                        local p=snapshot();local gil=api.gil()
+                        if not (active.nativepay and w.selected and w.packetDriver.quote==true and gil~=nil and
+                            gil>=w.leg.gil and w.leg.tabs==0 and active.spentGil+w.leg.gil<=active.capGil and
+                            active.spentTabs+w.leg.tabs<=active.capTabs and w.menuVerified and
+                            w.observation.states[w.leg.target.location.id]=='U') then return false end
+                        for _,fare in ipairs(planner.price(w.leg.source.location,w.leg.target.location,p.discount,w.observation.free) or {}) do
+                            if fare.gil==w.leg.gil and fare.tabs==w.leg.tabs then return true end
+                        end
+                        return false
+                    end
+                })
+                if not ran then return cancel((why or 'Home Point packet sequence stopped.')..' Close the visible menu if needed.') end
+                if packetDriver.status(w.packetDriver)=='done' then
+                    w.selected=true;w.committed=true;log.event('HP_PACKET','destination committed')
+                elseif packetDriver.status(w.packetDriver)=='manual' then
+                    w.selected=true;tell('Destination selected by packet; approve the displayed fare manually.')
+                end
             end
             if w.driver and w.driver.stage~='stopped' and w.driver.stage~='done' then
                 local function payment(d)
