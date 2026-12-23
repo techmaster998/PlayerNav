@@ -553,6 +553,17 @@ selected manually in the game menu. No menu packets are generated,
 suppressed or modified. Legacy automatic-payment opt-ins are ignored.
 Existing walking behavior and commands are preserved.
 
+### Live NPC search (Feature-Testing)
+
+Navigation > Find destination now has an **NPCs** category. It searches
+currently loaded, targetable NPC entities in the player's current zone and
+supports partial-name matching. Results carry the live entity ID, index,
+zone and coordinates; selecting one creates an ordinary mesh-routed walking
+preview to its current position. The entity ID/index is rechecked when the
+preview resolves, so a recycled or stale entity index is rejected. This is
+discovery and approach only: it does not automatically target or interact
+with the NPC, and entities outside the client's loaded range are not listed.
+
 ### Transportation test.10 (native menu controller)
 
 Optional experimental regional cursor navigation and native automatic
