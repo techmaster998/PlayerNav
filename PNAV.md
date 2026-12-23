@@ -564,7 +564,7 @@ preview resolves, so a recycled or stale entity index is rejected. This is
 discovery and approach only: it does not automatically target or interact
 with the NPC, and entities outside the client's loaded range are not listed.
 
-### Transportation test.10 (native menu controller)
+### Transportation test.11 (NPC discovery and native menu controller)
 
 Optional experimental regional cursor navigation and native automatic
 payment are separate toggles under Navigation > Trip options.
