@@ -2187,8 +2187,12 @@ do
         end,
     })
     windower.register_event('incoming chunk',function(id,data,modified,injected,blocked)
-        if injected or blocked then return end
+        -- Match AutoAttack: packet waiters observe blocked replies too. Only
+        -- injected packets are excluded; the active transaction decides whether
+        -- an incoming 0x05C is the response it is waiting for.
+        if injected then return end
         if id==0x034 then
+            if blocked then return end
             local ok,result=pcall(previewState.transport.incoming,data)
             if not ok then journey.event('TRANSPORT_MENU_ERROR',tostring(result));previewState.transport.stop()
             end

@@ -187,7 +187,7 @@ return function(api)
                 safe=function() return packet_menu_safety(w) end,packet=api.transport_packet
             })
             if not ok then return cancel(why or 'Home Point packet sequence stopped.') end
-            log.event('HP_PACKET','map request');return
+            log.event('HP_PACKET','native chapter action observed');return
         end
         if w.driver and action then
             menuDriver.action(w.driver,action,index==w.leg.target.location.index,api.clock())
@@ -227,12 +227,17 @@ return function(api)
     function M.reply(id,data)
         probe.reply(id,data)
         local w=active and active.wait
-        if w and w.menuVerified and w.packetDriver and id==0x05C and registryLib.reply_matches(data,w.menu) then
+        if w and w.menuVerified and w.packetDriver and id==0x05C then
+            -- AutoAttack advances on packet ID alone; 0x05C does not need
+            -- to repeat the opening-menu identity or pass a payload-size gate.
+            local stage=packetDriver.status(w.packetDriver)
             local reply=packetDriver.reply(w.packetDriver,api.clock())
             if reply=='map' then log.event('HP_PACKET','map reply')
             elseif reply=='warp' then
                 w.selected=true;w.committed=true
                 log.event('HP_PACKET','warp reply; destination committed')
+            else
+                log.event('HP_PACKET',('ignored 0x05C bytes=%d stage=%s'):format(type(data)=='string' and #data or 0,tostring(stage)))
             end
             return
         end
