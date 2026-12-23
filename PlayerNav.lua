@@ -2089,21 +2089,37 @@ do
         end,
         native_menu_state=function()
             local i,p=windower.ffxi.get_info(),windower.ffxi.get_player()
-            return {safe=i and i.logged_in==true and i.chat_open==false and windower.has_focus and windower.has_focus()==true,
+            return {safe=i and i.logged_in==true and i.chat_open==false and i.menu_open==true and
+                    windower.has_focus and windower.has_focus()==true,
                 event=p and p.status==4, target=windower.ffxi.get_mob_by_target('t')}
         end,
         native_key=function(key)
             if key~='up' and key~='down' and key~='enter' then return false end
+            local i,p=windower.ffxi.get_info(),windower.ffxi.get_player()
+            if not i or i.logged_in~=true or i.chat_open~=false or i.menu_open~=true or
+                not p or p.status~=4 or not windower.has_focus or not windower.has_focus() then return false end
+            -- Native client key input only. No injected or constructed protocol packets.
             windower.send_command('setkey '..key..' down; wait 0.1; setkey '..key..' up')
             return true
         end,
         native_target=function(name)
             -- Registry names are fixed, not arbitrary command input.
             if name~='Survival Guide' and name~='Home Point' and not name:match('^Home Point #([1-9])$') then return false end
+            local i,p=windower.ffxi.get_info(),windower.ffxi.get_player()
+            if not i or i.logged_in~=true or i.chat_open~=false or i.menu_open~=false or
+                not p or p.status~=0 or not windower.has_focus or not windower.has_focus() then return false end
             windower.send_command('input /target "'..name..'"');return true
         end,
-        native_dismount=function() windower.send_command('input /dismount');return true end,
+        native_dismount=function()
+            local i,p=windower.ffxi.get_info(),windower.ffxi.get_player()
+            if not i or i.logged_in~=true or i.chat_open~=false or i.menu_open~=false or
+                not p or p.status~=0 or not windower.has_focus or not windower.has_focus() then return false end
+            windower.send_command('input /dismount');return true
+        end,
         native_enter=function()
+            local i,p=windower.ffxi.get_info(),windower.ffxi.get_player()
+            if not i or i.logged_in~=true or i.chat_open~=false or i.menu_open~=false or
+                not p or p.status~=0 or not windower.has_focus or not windower.has_focus() then return false end
             windower.send_command('setkey enter down; wait 0.1; setkey enter up');return true
         end,
         mark=destinations.get,marks=destinations.list,zones=function()return zones end,
