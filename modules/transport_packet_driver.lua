@@ -23,11 +23,10 @@ function M.chapter(d,now,io)
 end
 function M.reply(d,now)
     if not d then return false end
-    if d.stage=='map_reply' then
-        -- AutoAttack waits for 0x05C from the map request, then delays
-        -- before selecting the destination.
-        d.stage='select_due';d.due=now+.2;d.deadline=now+8
-        return 'map'
+    if d.stage=='chapter_reply' then
+        -- AutoAttack's map action waits for the chapter-change 0x05C.
+        d.stage='map_due';d.due=now+.2;d.deadline=now+8
+        return 'chapter'
     elseif d.stage=='warp_reply' then
         d.stage='done';d.committed=true
         return 'warp'
@@ -55,11 +54,16 @@ function M.tick(d,now,io)
     if d.stage=='chapter_menu_due' then
         local ok,why=send(io,'chapter',d,true)
         if not ok then d.stage='stopped';d.reason=why;return false,why end
-        -- AutoAttack sends the map request immediately after option 8;
-        -- the 0x05C wait belongs to the map request, not option 8.
-        ok,why=send(io,'map',d,true)
+        -- AutoAttack waits for the chapter-change 0x05C before requesting
+        -- the map; the delay belongs to the map action itself.
+        d.stage='chapter_reply';d.deadline=now+8
+        return true
+    elseif d.stage=='map_due' then
+        local ok,why=send(io,'map',d,true)
         if not ok then d.stage='stopped';d.reason=why;return false,why end
-        d.stage='map_reply';d.deadline=now+8
+        -- The next AutoAttack action is destination selection after 0.2s;
+        -- the map request itself does not wait for another 0x05C.
+        d.stage='select_due';d.due=now+.2;d.deadline=now+8
         return true
     elseif d.stage=='select_due' then
         if d.pay and not io.payment() then
