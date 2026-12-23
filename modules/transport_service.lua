@@ -232,12 +232,12 @@ return function(api)
             -- to repeat the opening-menu identity or pass a payload-size gate.
             local stage=packetDriver.status(w.packetDriver)
             local reply=packetDriver.reply(w.packetDriver,api.clock())
-            if reply=='map' then log.event('HP_PACKET','map reply')
+            if reply=='chapter' then log.event('HP_PACKET','chapter reply')
             elseif reply=='warp' then
                 w.selected=true;w.committed=true
                 log.event('HP_PACKET','warp reply; destination committed')
             else
-                log.event('HP_PACKET',('ignored 0x05C bytes=%d stage=%s'):format(type(data)=='string' and #data or 0,tostring(stage)))
+                log.event('HP_PACKET',('unmatched 0x05C bytes=%d stage=%s'):format(type(data)=='string' and #data or 0,tostring(stage)))
             end
             return
         end
