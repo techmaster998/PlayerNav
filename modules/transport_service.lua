@@ -79,7 +79,19 @@ return function(api)
         return {graph=g,results=results,origin=origin,dest=dest,mode=p.settings.mode,profile=p,created=api.clock()}
     end
     local function goal(query)
-        local npcIndex=tonumber(query:match('^npc:(%d+)        if not query:match('^zone:%d+$') and not registry.byId[query] then
+        local npcIndex,npcId=query:match('^npc:(%d+):(%d+)$')
+        npcIndex,npcId=tonumber(npcIndex),tonumber(npcId)
+        if npcIndex and npcId then
+            local entity=api.npc and api.npc(npcIndex)
+            local resolved=npcSearch.resolve(entity and {entity} or {},query,api.zone())
+            if not resolved or not entity or entity.id~=npcId or entity.id~=resolved.entityId or entity.index~=resolved.entityIndex then
+                return nil,'NPC is no longer visible or targetable. Search again.'
+            end
+            return {id=resolved.id,kind='npc',name=resolved.name,zone=resolved.zone,
+                x=resolved.x,y=resolved.y,z=resolved.z,entityId=resolved.entityId,entityIndex=resolved.entityIndex}
+        end
+        local mark
+        if not query:match('^zone:%d+$') and not registry.byId[query] then
             mark=api.mark(query:gsub('^mark:',''))
             if mark then return mark end
             if query:match('^mark:') then return nil,'Saved mark not found.' end
