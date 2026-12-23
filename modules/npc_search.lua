@@ -17,7 +17,7 @@ function M.search(entities,query,zone)
             (q=='' or n.name:lower():find(q,1,true) or
                 ('npc:'..n.index)==q or tostring(n.index)==q) then
             seen[n.index]=true
-            out[#out+1]={id='npc:'..n.index,query='npc:'..n.index,kind='npc',
+            out[#out+1]={id='npc:'..n.index..':'..n.id,query='npc:'..n.index..':'..n.id,kind='npc',
                 name=n.name,zone=zone or n.zone,x=n.x,y=n.y,z=n.z,
                 entityId=n.id,entityIndex=n.index}
         end
