@@ -23,7 +23,13 @@ end
 function M.action(d,action,correct,now)
     if not d or d.stage=='stopped' or d.stage=='done' then return end
     if action=='chapter' then
-        if d.stage=='chapter' then transition(d,'chapter_reply',now)
+        if d.stage=='entry' then
+            -- Some retail HP menus emit the initial chapter action as part
+            -- of opening the menu, before our delayed Enter can run.
+            -- Treat that observed action as the acknowledgement and discard
+            -- the queued duplicate key; the matching reply gates navigation.
+            d.keys={};transition(d,'chapter_reply',now)
+        elseif d.stage=='chapter' then transition(d,'chapter_reply',now)
         elseif d.stage~='manual' then M.abort(d,'Unexpected travel chapter.') end
     elseif action=='select' then
         d.keys={}
