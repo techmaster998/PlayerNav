@@ -2097,7 +2097,7 @@ do
             local i,p=windower.ffxi.get_info(),windower.ffxi.get_player()
             local target=windower.ffxi.get_mob_by_target('t')
             if not i or i.logged_in~=true or i.chat_open~=false or i.menu_open~=true or
-                not p or p.status~=4 or not windower.has_focus or not windower.has_focus() or
+                not p or not windower.has_focus or not windower.has_focus() or
                 type(menu)~='table' or not menu.id or not menu.index or not menu.zone or not menu.menu or
                 (target and (target.id~=menu.id or target.index~=menu.index)) then return false end
             local loaded,packets=pcall(require,'packets')

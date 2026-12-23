@@ -131,7 +131,6 @@ return function(api)
         local s=api.native_menu_state()
         if not s then return false,'menu state unavailable' end
         if not s.safe then return false,'FFXI menu is closed, chat is open, or game window lacks focus' end
-        if not s.event then return false,'player is no longer in event status' end
         if api.identity()~=active.identity then return false,'player/session identity changed' end
         if api.zone()~=w.menu.zone then return false,'zone changed' end
         local n=s.target
