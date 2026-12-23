@@ -332,8 +332,13 @@ do
     balance=9000;current=hp;service.command('menunav','on')
     service.command('preview','destination');service.tick(time);service.command('begin','fastest')
     for i=1,4 do service.tick(time) end
-    service.incoming(hpraw);time=time+1;service.tick(time);assert(keys[#keys]=='enter')
-    service.outgoing(0x05B,option(8,0,1));service.reply(0x05C,string.rep('\0',36))
+    service.incoming(hpraw)
+    -- Retail may emit the initial HP chapter action immediately on menu open.
+    -- It must acknowledge the chapter without sending a duplicate Enter.
+    local beforeChapter=#keys
+    service.outgoing(0x05B,option(8,0,1))
+    service.reply(0x05C,string.rep('\0',36))
+    time=time+1;service.tick(time);assert(keys[#keys]=='down' and #keys==beforeChapter+1)
     time=time+1;service.tick(time);assert(keys[#keys]=='down')
     service.outgoing(0x05B,option(2,hp40.index,1))
     count=#keys;service.reply(0x05C,string.rep('\0',36));time=time+2;service.tick(time)
