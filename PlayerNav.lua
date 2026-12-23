@@ -2106,7 +2106,7 @@ do
         native_target=function(npc)
             -- Target the exact live entity by ID/index, not its display name.
             -- Numbered Home Points are not reliably selectable with /target.
-            if type(npc)~='table' or not npc.id or not npc.index or
+            if type(npc)~='table' or type(npc.name)~='string' or not npc.id or not npc.index or
                 (npc.name~='Survival Guide' and npc.name~='Home Point' and
                 not npc.name:match('^Home Point #([1-9])$')) then return false end
             local i,p=windower.ffxi.get_info(),windower.ffxi.get_player()
