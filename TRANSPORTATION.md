@@ -1,4 +1,4 @@
-# 0.9.0-test.11 transportation release candidate
+# 0.9.0-test.13 transportation release candidate
 
 Experimental only. Feature-Testing; no Main merge. Existing marks, friends,
 mounts, walking routes, previews and their caches retain the existing command
@@ -361,7 +361,7 @@ no event packets are generated, modified, blocked, or replayed.
 
 ### First live test
 
-1. Update Feature-Testing and reload, check 0.9.0-test.10. Set HP and SG
+1. Update Feature-Testing and reload, check 0.9.0-test.13. Set HP and SG
    menus to regional sorting. Turn on journey logging and transport probe.
 2. `//pn transport menunav on`, `//pn transport nativepay off`.
    Preview a known unlocked HP in San d'Oria, then begin Fastest.
@@ -402,3 +402,11 @@ Incoming menu replies are accepted by the automation controller only when their 
 - Focus loss, unexpected event/provider, wrong selection, unexpected fare, invalid reply, revoked budget or timeout stops the journey and clears PlayerNav's active transport task. PlayerNav deliberately does not guess an Escape/cancel action to close an unexpected native event; close the visible game menu normally before retrying.
 - Automatic payment is restricted to the selected route's planned fare, configured gil/tab caps, current balances, and existing HP/SG retail evidence. Verified landing is still required before the next route leg starts.
 - CI: Lua 5.1/LuaJIT regression and syntax suite plus Windows updater recovery suite passed for the preceding implementation checkpoint. The version bump itself is documentation/metadata only; retail interaction still requires supervised in-game testing.
+
+
+## 0.9.0-test.13: bounded provider-target retry
+
+- The native opener now allows up to three ordinary Windower targeting attempts when the live target has not yet settled on the provider.
+- Every attempt revalidates the current provider NPC; Enter is still sent only after the target's exact entity ID and index match the provider selected from the live zone scan.
+- Persistent mismatches stop with expected and actual target names, IDs and indexes in the diagnostic message. No menu input or payment follows a mismatch.
+- This addresses delayed/failed native target acquisition without weakening provider identity checks. Supervised retail testing is still required to confirm whether the retry resolves the reported client behavior.
