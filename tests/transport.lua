@@ -109,6 +109,7 @@ do
     end
     f:close()
     local current=hp;local busy=false;local time=0;local balance=9000;local discounted=false;local chat={};local walked,stopped=false,false
+    local searchNpc={id=987,index=88,name='Curilla',is_npc=true,valid_target=true,spawn_type=2,x=hp.x+2,y=hp.y,z=hp.z,zone=hp.zone}
     local sent,keys={},{};local game={safe=true,normal=true,target=nil}
     local service=assert(loadfile('modules/transport_service.lua'))()({
         root='./',clock=function()return time end,zone=function()return current.zone end,
@@ -129,11 +130,17 @@ do
         native_dismount=function() keys[#keys+1]='dismount';return true end,
         zones=function()return {{id=hp.zone,name='Southern San d\'Oria'},{id=hp3.zone,name='Northern San d\'Oria'}}end,
         marks=function()return {{name='destination',zone=hp3.zone}}end,
-        npc=function()return hpn end,find_npc=function(p,matches)if matches(p,hpn) then return hpn end end,
+        npc=function(i)if i==searchNpc.index then return searchNpc elseif i==hpn.index then return hpn end end,
+        entities=function()return {searchNpc} end,
+        find_npc=function(p,matches)if matches(p,hpn) then return hpn end end,
         idle=function()return not busy end,set_task=function()busy=true end,clear_task=function()busy=false end,
         walk=function()walked=true;busy=true;return true end,
         stop_walk=function()stopped=true;busy=false end,
     })
+    local npcResults=service.search('cur','npc')
+    assert(#npcResults==1 and npcResults[1].query=='npc:88:987' and npcResults[1].x==searchNpc.x)
+    assert(#service.search('cur','sg')==0)
+    assert(#service.search('npc:88:987','npc')==1)
     local hpraw=string.rep('\0',4)..le(hpn.id,4)..bytes({hp.bit,hp1.bit,hp3.bit,hp40.bit,192},9000,0,true)..le(hpn.index,2)..le(hp.zone,2)..le(8700,2)..'\0\0'
     local function option(index,value,automated)
         return string.rep('\0',4)..le(hpn.id,4)..le(index,2)..le(value,2)..le(hpn.index,2)..le(automated,1)..'\0'..le(hp.zone,2)..le(8700,2)
