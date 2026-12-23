@@ -15,7 +15,7 @@ function M.search(entities,query,zone)
     for _,n in pairs(entities or {}) do
         if valid(n,zone) and not seen[n.index] and
             (q=='' or n.name:lower():find(q,1,true) or
-                ('npc:'..n.index)==q or tostring(n.index)==q) then
+                ('npc:'..n.index..':'..n.id)==q or ('npc:'..n.index)==q or tostring(n.index)==q) then
             seen[n.index]=true
             out[#out+1]={id='npc:'..n.index..':'..n.id,query='npc:'..n.index..':'..n.id,kind='npc',
                 name=n.name,zone=zone or n.zone,x=n.x,y=n.y,z=n.z,
