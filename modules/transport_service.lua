@@ -229,7 +229,8 @@ return function(api)
         local w=active and active.wait
         if w and w.menuVerified and w.packetDriver and id==0x05C and registryLib.reply_matches(data,w.menu) then
             local reply=packetDriver.reply(w.packetDriver,api.clock())
-            if reply=='map' then log.event('HP_PACKET','map reply')
+            if reply=='chapter' then log.event('HP_PACKET','chapter reply')
+            elseif reply=='select' then log.event('HP_PACKET','destination selection reply')
             elseif reply=='warp' then
                 w.selected=true;w.committed=true
                 log.event('HP_PACKET','warp reply; destination committed')
