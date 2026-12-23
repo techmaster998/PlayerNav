@@ -608,7 +608,7 @@ end
         if npcIndex then
             local entity=api.npc and api.npc(npcIndex)
             local resolved=npcSearch.resolve(entity and {entity} or {},query,api.zone())
-            if not resolved or not entity or entity.id~=resolved.entityId or entity.index~=resolved.entityIndex then
+            if not resolved or not entity or entity.id~=npcId or entity.id~=resolved.entityId or entity.index~=resolved.entityIndex then
                 return nil,'NPC is no longer visible or targetable. Search again.'
             end
             return {id=resolved.id,kind='npc',name=resolved.name,zone=resolved.zone,
