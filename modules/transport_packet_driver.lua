@@ -43,14 +43,21 @@ function M.tick(d,now,io)
     end
     if now<d.due then return true end
     if d.stage=='select_due' then
-        -- AutoAttack's two-packet handshake: select the destination, then
-        -- immediately submit the same option as the final confirmation.
+        -- Match AutoAttack's cross-zone handshake: select the destination,
+        -- then wait 0.2 seconds before sending the final confirmation.
         if d.pay and not io.payment() then
             d.stage='stopped';d.reason='Home Point fare or budget authorization failed before confirmation.';return false,d.reason
         end
         local ok,why=send(io,'select',d,true);if not ok then d.stage='stopped';d.reason=why;return false,why end
         d.selected=true
         if not d.pay then d.stage='manual';return true end
+        d.stage='confirm_due';d.due=now+.2;d.deadline=now+8
+        return true
+    elseif d.stage=='confirm_due' then
+        -- Revalidate payment and menu safety immediately before committing.
+        if not io.payment() then
+            d.stage='stopped';d.reason='Home Point fare or budget authorization failed before confirmation.';return false,d.reason
+        end
         ok,why=send(io,'select',d,false);if not ok then d.stage='stopped';d.reason=why;return false,why end
         d.stage='warp_reply';d.deadline=now+8
         return true
