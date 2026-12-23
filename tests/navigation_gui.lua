@@ -20,7 +20,7 @@ windower={get_windower_settings=function()return{ui_x_res=sw,ui_y_res=sh}end,
 local cfg={mode='balanced',gil=5000,tabs=50,auto=0,openmenu=0,menunav=0,nativepay=0}
 local t={settings=cfg,filter='Jugner',list={},unlocks={}}
 local results={{id='zone:104',query='zone:104',kind='zone',zone=104,name='Jugner Forest'},
-    {id='sg:16',query='sg:16',kind='sg',zone=104,name='Jugner Forest - Survival Guide',unlock='U'}}
+    {id='sg:16',query='sg:16',kind='sg',zone=104,name='Jugner Forest - Survival Guide',unlock='U'},\n    {id='npc:10:100',query='npc:10:100',kind='npc',zone=231,name='Curilla'}}
 local graph={nodes={origin={zone=231},goal={zone=104}}}
 local route={time=90,gil=100,tabs=0,mode='balanced',edges={{from='origin',to='goal',kind='hp',gil=100,tabs=0}}}
 local atlasView={id=-1,mapRevision=1,index=1,legs={{zone=231},{zone=104}}}
@@ -75,6 +75,9 @@ assert(find('Begin journey') and find('Auto opens menus | Manual payment') and g
 assert(rects.PlayerNav_gui_route_map_21.shown)
 click('fastest');assert(choice=='fastest')
 click('Begin journey');assert(cmd[2]=='begin' and cmd[3]=='fastest')
+click('Cancel');assert(not t.preview)
+click('Find destination >');click('NPCs');assert(category=='npc' and find('NPC | Curilla'))
+click('NPC | Curilla');assert(cmd[2]=='preview' and cmd[3]=='npc:10:100')
 click('Cancel');assert(not t.preview)
 click('Find destination >');sw,sh=540,480;tick();inside()
 assert(find('Find destination') and find('Close'))
