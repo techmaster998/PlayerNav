@@ -473,7 +473,10 @@ return function(api)
             if w.packetDriver and packetDriver.status(w.packetDriver)~='done' and packetDriver.status(w.packetDriver)~='manual' then
                 local ran,why=packetDriver.tick(w.packetDriver,now,{
                     safe=function() return packet_menu_safety(w) end,
-                    packet=api.transport_packet,
+                    packet=function(kind,menu,index,automated)
+                        log.event('HP_PACKET',('send %s index=%s automated=%s'):format(kind,tostring(index or 0),tostring(automated==true)))
+                        return api.transport_packet(kind,menu,index,automated)
+                    end,
                     payment=function()
                         local p=snapshot();local gil=api.gil()
                         if not (active.nativepay and gil~=nil and gil>=w.leg.gil and w.leg.tabs==0 and

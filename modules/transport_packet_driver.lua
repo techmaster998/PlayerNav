@@ -16,8 +16,9 @@ end
 function M.chapter(d,now,io)
     if not d or d.stage~='chapter' then return nil,'Unexpected Home Point chapter action.' end
     local ok,why=send(io,'update',d,true);if not ok then d.stage='stopped';d.reason=why;return nil,why end
-    ok,why=send(io,'map',d,true);if not ok then d.stage='stopped';d.reason=why;return nil,why end
-    d.stage='map_reply';d.deadline=now+8
+    -- AutoAttack allows its simulated response interval after 0x016 before
+    -- changing the Home Point menu to the map chapter (0x05B option 8).
+    d.stage='chapter_menu_due';d.due=now+.2;d.deadline=now+8
     return true
 end
 function M.reply(d,now)
@@ -42,7 +43,12 @@ function M.tick(d,now,io)
         if not safe then d.stage='stopped';d.reason='Home Point safety check failed: '..tostring(why or 'unknown reason');return false,d.reason end
     end
     if now<d.due then return true end
-    if d.stage=='select_due' then
+    if d.stage=='chapter_menu_due' then
+        local ok,why=send(io,'chapter',d,true);if not ok then d.stage='stopped';d.reason=why;return false,why end
+        ok,why=send(io,'map',d,true);if not ok then d.stage='stopped';d.reason=why;return false,why end
+        d.stage='map_reply';d.deadline=now+8
+        return true
+    elseif d.stage=='select_due' then
         -- Match AutoAttack's cross-zone handshake: select the destination,
         -- then wait 0.2 seconds before sending the final confirmation.
         if d.pay and not io.payment() then
