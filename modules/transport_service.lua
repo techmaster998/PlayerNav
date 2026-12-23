@@ -261,7 +261,11 @@ return function(api)
                 if w.menuVerified then
                     if w.leg.kind=='hp' and w.leg.source.zone==w.leg.target.zone then w.sameMenu=packet end
                     local path,err
-                    if active.menunav then path,err=menus.sequence(menuCatalog,registry,observed.states,w.leg.source.location,w.leg.target.location) end
+                    if active.menunav then
+                        path,err=menus.sequence(menuCatalog,registry,observed.states,w.leg.source.location,w.leg.target.location)
+                        if not path then return cancel((err or 'No verified regional menu route.')..' Automatic travel will not guess menu positions; set the provider menu to regional sorting and preview again.') end
+                        if not api.native_key or not api.native_menu_state then return cancel('Native menu input is unavailable; automatic travel stopped before selecting a menu option.') end
+                    end
                     if (path or active.nativepay) and api.native_key and api.native_menu_state then
                         w.driver=menuDriver.start(w.leg.kind,path,active.nativepay,api.clock())
                         if w.introAt and api.clock()-w.introAt<5 then menuDriver.text(w.driver,'intro',api.clock()) end
