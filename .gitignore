@@ -1,0 +1,41 @@
+# Locally generated navigation data
+*.[pP][nN][aA][vV]
+*.[pP][nN][aA][vV].*
+*.points.tsv
+/data/destinations.tsv
+/data/crossings.tsv
+/data/last_player.txt
+/data/chat_debug.txt
+/data/settings.xml
+
+# Local collision geometry and preview caches
+*.[oO][bB][jJ]
+PreviewCache/
+
+/data/journey-*.tsv
+/data/journey-index.txt
+/diagnostics/
+
+/cache/
+/data/ffxidb-map.txt
+
+# Local game textures (never distributed)
+/data/map-images/
+
+# Locally generated static gate paths
+/data/gate-routes/
+
+# Saved route previews and rendered maps
+/data/route-history/
+
+/data/endpoint-routes/
+/data/mounts.txt
+
+/data/preload-mode.txt
+/data/gui-position.tsv.compact
+
+/data/terrain-avoid.tsv
+/data/friends.tsv
+
+/data/transport-network.tsv
+/data/transport-profile/
