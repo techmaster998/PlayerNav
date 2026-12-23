@@ -2108,14 +2108,14 @@ do
                     packet=packets.new('outgoing',0x016,{['Target Index']=p.index})
                 elseif kind=='chapter' then
                     packet=packets.new('outgoing',0x05B,{
-                        ['Target']=menu.id,['Option Index']=8,['_unknown1']=0,
+                        ['Target']=menu.id,['Option Index']=7,['_unknown1']=0,
                         ['Target Index']=menu.index,['Automated Message']=true,
                         ['_unknown2']=0,['Zone']=menu.zone,['Menu ID']=menu.menu})
                 elseif kind=='map' then
                     packet=packets.new('outgoing',0x114)
                 elseif kind=='select' and type(index)=='number' and index>=0 and index<=127 then
                     packet=packets.new('outgoing',0x05B,{
-                        ['Target']=menu.id,['Option Index']=2,['_unknown1']=index,
+                        ['Target']=menu.id,['Option Index']=1,['_unknown1']=index,
                         ['Target Index']=menu.index,['Automated Message']=automated==true,
                         ['_unknown2']=0,['Zone']=menu.zone,['Menu ID']=menu.menu})
                 else error('Unsupported transportation packet action.') end
