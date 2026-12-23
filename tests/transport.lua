@@ -16,7 +16,8 @@ do
     local function tick(t)
         return opener.tick(a,t,{state=function()
             return {safe=true,normal=true,npc=provider,target=currentTarget}
-        end,target=function()
+        end,target=function(requested)
+            assert(requested.id==provider.id and requested.index==provider.index)
             targetCalls=targetCalls+1
             if targetCalls==2 then currentTarget=provider end
             return true
@@ -32,7 +33,7 @@ do
     local function mismatch_tick(t)
         return opener.tick(a,t,{state=function()
             return {safe=true,normal=true,npc=provider,target=currentTarget}
-        end,target=function()targetCalls=targetCalls+1;return true end,
+        end,target=function(requested)assert(requested.id==provider.id and requested.index==provider.index);targetCalls=targetCalls+1;return true end,
         enter=function()enterCalls=enterCalls+1;return true end})
     end
     assert(mismatch_tick(1));assert(mismatch_tick(1.7));assert(mismatch_tick(2.4))
