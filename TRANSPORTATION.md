@@ -410,3 +410,18 @@ Incoming menu replies are accepted by the automation controller only when their 
 - Every attempt revalidates the current provider NPC; Enter is still sent only after the target's exact entity ID and index match the provider selected from the live zone scan.
 - Persistent mismatches stop with expected and actual target names, IDs and indexes in the diagnostic message. No menu input or payment follows a mismatch.
 - This addresses delayed/failed native target acquisition without weakening provider identity checks. Supervised retail testing is still required to confirm whether the retry resolves the reported client behavior.
+
+
+## 0.9.0-test.14: exact entity packet targeting
+
+- Provider targeting now uses the live entity's exact ID and index through
+  incoming 0x058, matching AutoAttack's direct target-update method. This
+  avoids relying on display-name commands for numbered Home Points.
+- Before injection, PlayerNav rechecks login, focus, closed chat/menu,
+  normal player status, provider name, live entity ID/index and targetability.
+  Failed or stale lookups abort without interaction.
+- The bounded retry and exact target verification remain in place. Enter is
+  sent only after the live target matches the provider ID/index. Destination
+  selection and fare confirmation remain separate stages.
+- This changes targeting only; supervised retail-client testing is still
+  required to confirm target update and subsequent native menu opening.
