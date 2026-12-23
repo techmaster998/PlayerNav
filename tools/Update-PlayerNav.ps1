@@ -78,6 +78,19 @@ function CopyWithoutGit($source,$destination) {
   else { Copy-Item -LiteralPath $item.FullName -Destination $target -Force }
  }
 }
+function CopyManagedFiles($source,$destination) {
+ # The rollback snapshot only needs files owned by the updater. Local meshes,
+ # profiles, diagnostics, and other user data remain untouched in the live tree.
+ New-Item -ItemType Directory -Force -Path $destination | Out-Null
+ foreach ($item in Get-ChildItem -LiteralPath $source -File -Recurse -Force) {
+  if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unsupported reparse point: $($item.FullName)" }
+  $relative=$item.FullName.Substring($source.Length+1).Replace('\','/')
+  if ($relative -notmatch $managed) { continue }
+  $target=Join-Path $destination $relative
+  New-Item -ItemType Directory -Force -Path (Split-Path $target -Parent) | Out-Null
+  Copy-Item -LiteralPath $item.FullName -Destination $target -Force
+ }
+}
 # Windower can keep the addon directory open after Lua unload. Leave it
 # in place during in-game installs. Keep both a full snapshot and an undo log.
 function InstallManagedFiles {
@@ -221,7 +234,9 @@ try {
  $oldPromoted=$false
  try {
   if ($hadLive -and $Confirmed) {
-   CopyWithoutGit $live $old
+   # In-game updates leave the live addon directory in place. Snapshot only
+   # managed files for rollback; large local data directories are not copied.
+   CopyManagedFiles $live $old
    InstallManagedFiles
   } else {
    if ($hadLive) {
