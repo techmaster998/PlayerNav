@@ -7,6 +7,7 @@ local open=io.open
 local snapshot
 local saved=""
 local native=false
+local mobArray={t,pc}
 io.open=function(path,mode)
     if path=="./data/crossings.tsv" then
         return {write=function(_,s) saved=saved..s;return true end,lines=function()return saved:gmatch("[^\n]+")end,close=function()return true end}
@@ -23,7 +24,7 @@ _addon={}
 windower={addon_path='./',register_event=function(k,f) ev[k]=f end,
  add_to_chat=function(_,s) chat=s end,send_command=function(s) commands[#commands+1]=s end,
  ffxi={get_info=function() return {zone=z} end,get_player=function() return {status=0} end,
- get_map_data=function() return 4 end,get_mob_array=function()return {t,pc}end,
+ get_map_data=function() return 4 end,get_mob_array=function()return mobArray end,
  get_mob_by_target=function(id) return id=='me' and m or t end,
  get_mob_by_name=function()return pc end,get_mob_by_id=function(id)return id==23 and t or pc end,
  run=function(x,y) move=x and {x,y} or nil end}}
@@ -42,6 +43,12 @@ end
 cmd('mark');cmd('snapshot')
 assert(snapshot:find('Test Vendor') and not snapshot:find('Friend') and snapshot:find('mark'))
 cmd('npc','Test','Vendor');walk();assert(chat:find('Reached Test Vendor'),chat)
+cmd('npc','Vendor');walk();assert(chat:find('Reached Test Vendor'),chat)
+local t2={id=24,name='Test Vendor II',is_npc=true,spawn_type=2,valid_target=true,x=16,y=0,z=0}
+local untargetable={id=25,name='Test Vendor Hidden',is_npc=true,spawn_type=2,valid_target=false,x=16,y=0,z=0}
+mobArray[#mobArray+1]=t2;mobArray[#mobArray+1]=untargetable
+cmd('npc','Test');assert(chat:find('Several NPCs match') and not move,chat)
+mobArray[#mobArray]=nil;mobArray[#mobArray]=nil
 z=230;ev['zone change']();cmd('status');assert(chat:find('Map 4') and chat:find('231'))
 cmd('return');assert(not move and #commands==0)
 cmd('return','aa');assert(commands[1]:find('nav #z231'))
