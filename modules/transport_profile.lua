@@ -3,7 +3,7 @@ local M={}
 function M.open(root,registry,identity,ensure)
     local current,states,balances,settings=nil,{}, {},nil
     local P={}
-    local defaults={mode='balanced',gil=5000,tabs=50,value=200,tabvalue=20,auto=0,openmenu=0,menunav=0,nativepay=0}
+    local defaults={mode='balanced',gil=5000,tabs=50,value=200,tabvalue=20,auto=0,openmenu=1,menunav=1,nativepay=1}
     local function key()
         local id=identity()
         if type(id)=='string' and #id<=100 and id:match('^[%w_%-]+$') then return id end
@@ -16,13 +16,14 @@ function M.open(root,registry,identity,ensure)
         if not k then return end
         local f=io.open(root..k..'.tsv','r') or io.open(root..k..'.tsv.bak','r')
         if not f then return end
-        if (f:read('*l') or '')=='PNUNLOCK1' then
+        local version=f:read('*l') or ''
+        if version=='PNUNLOCK1' or version=='PNUNLOCK2' then
             for l in f:lines() do
                 local id,status=l:match('^(%w+:%d+)\t([UL])$')
                 if id and registry.byId[id] then states[id]=status end
                 local name,value=l:match('^setting\t(%a+)\t(%S+)$')
                 if name=='mode' and (value=='fastest' or value=='cheapest' or value=='balanced') then settings.mode=value
-                elseif defaults[name] and name~='mode' then
+                elseif defaults[name] and name~='mode' and not (version=='PNUNLOCK1' and (name=='openmenu' or name=='menunav' or name=='nativepay')) then
                     local n=tonumber(value)
                     if n and n>=0 and n<=10000000 and n%1==0 and (name~='value' or n>0) and ((name~='auto' and name~='openmenu' and name~='menunav' and name~='nativepay') or n<=1) then settings[name]=n end
                 end
@@ -34,7 +35,7 @@ function M.open(root,registry,identity,ensure)
         if not current or not ensure(root) then return nil end
         local path=root..current..'.tsv'
         local f=io.open(path..'.tmp','w');if not f then return nil end
-        local lines={'PNUNLOCK1'}
+        local lines={'PNUNLOCK2'}
         for _,p in ipairs(registry.list) do if states[p.id] then lines[#lines+1]=p.id..'\t'..states[p.id] end end
         for _,k in ipairs({'mode','gil','tabs','value','tabvalue','auto','openmenu','menunav','nativepay'}) do lines[#lines+1]='setting\t'..k..'\t'..settings[k] end
         local ok=f:write(table.concat(lines,'\n')..'\n');local closed=f:close()
