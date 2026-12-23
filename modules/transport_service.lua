@@ -223,7 +223,10 @@ return function(api)
     -- zone identity are checked before any unlock state is updated.
     function M.incoming(data)
         local packet=registryLib.decode_packet(data)
-        if not packet then M.interrupt();return end
+        if not packet then
+            if active and active.wait then cancel('Unrecognized provider menu packet. Automatic travel stopped; close the visible game menu if needed.') else M.interrupt() end
+            return
+        end
         local npc=api.npc(packet.index)
         local ready,why=init()
         local observed
