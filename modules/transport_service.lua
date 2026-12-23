@@ -255,7 +255,7 @@ return function(api)
                 for _,c in ipairs(price or {}) do
                     if c.gil==w.leg.gil and c.tabs==w.leg.tabs and c.gil<=p.gil and c.tabs<=p.tabs and
                         active.spentGil+c.gil<=active.capGil and active.spentTabs+c.tabs<=active.capTabs then
-                        w.menuVerified=true;w.menu=packet;w.gilBefore=observed.gil;w.observation=observed
+                        w.menuVerified=true;w.menu=packet;w.menuSafetyDeadline=api.clock()+3;w.gilBefore=observed.gil;w.observation=observed
                     end
                 end
                 if w.menuVerified then
@@ -459,15 +459,25 @@ return function(api)
                     local npc=api.npc(w.menu.index)
                     return s.event and npc and npc.id==w.menu.id and npc.index==w.menu.index
                 end
+                -- The provider-open packet can arrive just before Windower's
+                -- menu/event state catches up. Wait briefly without sending
+                -- keys; retain a hard deadline and all identity checks.
                 local state=api.native_menu_state()
-                if state and not state.safe then return cancel('Native menu safety changed. Automatic travel stopped; close the visible game menu if it remains open.')
-                else
-                    local ran,why=menuDriver.tick(w.driver,now,{safe=safe,payment=payment,key=function(key)
-                        w.lastKey=key;w.lastKeyAt=now;log.event('MENU_KEY',w.driver.stage..' '..key)
-                        return api.native_key(key)
-                    end})
-                    if not ran then return cancel((why or 'Menu navigation stopped.')..' Automatic travel stopped; close the visible game menu if it remains open.') end
+                if api.identity()~=active.identity or api.zone()~=w.menu.zone or not w.menuVerified then
+                    return cancel('Native menu identity changed. Automatic travel stopped; close the visible game menu if it remains open.')
                 end
+                if state and state.target and (state.target.id~=w.menu.id or state.target.index~=w.menu.index) then
+                    return cancel('Native menu target changed. Automatic travel stopped; close the visible game menu if it remains open.')
+                end
+                if not safe() then
+                    if now<(w.menuSafetyDeadline or now) then return true end
+                    return cancel('Native menu safety did not become ready. Automatic travel stopped; close the visible game menu if it remains open.')
+                end
+                local ran,why=menuDriver.tick(w.driver,now,{safe=safe,payment=payment,key=function(key)
+                    w.lastKey=key;w.lastKeyAt=now;log.event('MENU_KEY',w.driver.stage..' '..key)
+                    return api.native_key(key)
+                end})
+                if not ran then return cancel((why or 'Menu navigation stopped.')..' Automatic travel stopped; close the visible game menu if it remains open.') end
             end
             -- Same-zone movement alone cannot prove a teleport. Require
             -- the manually selected destination and observed native request
