@@ -78,6 +78,19 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Parse updater PowerShell scripts
+        shell: powershell
+        run: |
+          $files = @('tools/Update-PlayerNav.ps1', 'tools/GitHubTransport.ps1')
+          foreach ($file in $files) {
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $file), [ref]$tokens, [ref]$errors)
+            if ($errors.Count) {
+              $errors | ForEach-Object { Write-Error "$file : $($_.Message) at $($_.Extent.StartLineNumber):$($_.Extent.StartColumnNumber)" }
+              throw "PowerShell parse failed: $file"
+            }
+          }
       - name: Test managed transportation asset install, rollback and file recovery
         shell: powershell
         run: ./tools/Repair-PlayerNavUpdater.ps1 -TestOnly
