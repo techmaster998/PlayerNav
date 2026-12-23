@@ -3,7 +3,6 @@ _addon.author = 'PlayerNav'
 _addon.version = '0.9.0-test.14'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
-local packets = require('packets')
 local clock = require('socket').gettime
 local S, running, last = nil, false, 0
 local function ensure_diagnostics(dir)
@@ -2117,6 +2116,8 @@ do
             local live=windower.ffxi.get_mob_by_index(npc.index)
             if not live or live.id~=npc.id or live.index~=npc.index or
                 live.name~=npc.name or not live.valid_target then return false end
+            local loaded,packets=pcall(require,'packets')
+            if not loaded or not packets or not packets.new or not packets.inject then return false end
             local ok=pcall(function()
                 packets.inject(packets.new('incoming',0x058,{
                     ['Player']=me.id,['Target']=live.id,['Player Index']=me.index}))
