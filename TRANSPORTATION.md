@@ -383,3 +383,12 @@ no event packets are generated, modified, blocked, or replayed.
 PlayerNav's current runtime transport registry and graph remain HP/SG-only. Manager 0.3.22 now defines a separate `PNPROV1` provider catalog and `PNOBS1` timestamped NPC-observation import store. These Manager-side files are metadata/evidence only at this checkpoint: PlayerNav does not yet load them, build provider edges from them, or plan additional transportation methods.
 
 Do not copy candidate provider records into `PNLOC1` or assume that a catalog coordinate proves a live NPC is spawned, targetable, unlocked, or offers a route. Future runtime support must validate provider edge types and requirements, preserve character-specific unlock/resource constraints in the Pareto planner, and perform live provider identity checks before interaction. Existing HP/SG graph and planning behavior is unchanged.
+
+
+## Automatic HP/SG journey interaction
+
+Native Home Point and Survival Guide opening, menu navigation, and fare confirmation are enabled by default for new profiles. Existing PNUNLOCK1 profiles retain unlock observations, route mode and spending limits while migrating the three automation flags to ON. Explicit OFF preferences are stored in PNUNLOCK2 and remain respected. Use `//pn transport openmenu off`, `menunav off`, or `nativepay off` to disable individual stages. Payment remains bounded by the selected route, configured gil/tab caps, current balances, exact destination selection and retail fare evidence.
+
+All interaction is through ordinary game targeting and native key input. PlayerNav does not inject, construct, block, or rewrite transportation packets. Before each native action it checks login, focus, chat/menu state and player event status; the menu controller also verifies the exact provider entity, zone and event. Losing focus or the verified event aborts immediately and clears queued keys. Timeouts, unexpected actions, destination mismatches and revoked fare authorization fail closed. A stopped unexpected event may leave the game's visible menu open for manual closure; PlayerNav will not guess an escape/cancel packet or send an unverified key to clear it.
+
+Incoming menu replies are accepted by the automation controller only when their provider ID, entity index, zone and menu ID match the exact opening menu. A verified warp landing is still required before PlayerNav advances to the next route leg.
