@@ -179,7 +179,7 @@ try {
  }
  if ((Select-String -LiteralPath (Join-Path $stage 'PlayerNav.lua') -SimpleMatch 'modules/quiet.lua' -Quiet) -and !(Test-Path (Join-Path $stage 'modules/quiet.lua'))) { throw 'Missing quiet module.' }
  if (Test-Path -LiteralPath (Join-Path $stage 'modules/transport_service.lua') -PathType Leaf) {
-  foreach ($required in @('modules/transport-locations.tsv','modules/transport-SuperWarp-LICENSE.txt')) {
+  foreach ($required in @('modules/transport-locations.tsv','modules/transport-SuperWarp-LICENSE.txt','modules/npc_search.lua')) {
    if (!(Test-Path -LiteralPath (Join-Path $stage $required) -PathType Leaf)) { throw "Missing $required" }
   }
  }
