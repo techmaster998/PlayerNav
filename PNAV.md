@@ -557,7 +557,8 @@ Existing walking behavior and commands are preserved.
 
 Navigation > Find destination now has an **NPCs** category. It searches
 currently loaded, targetable NPC entities in the player's current zone and
-supports partial-name matching. Results carry the live entity ID, index,
+supports partial-name matching. The existing `//pn npc <partial name>` approach
+command now uses the same exact-first, ambiguity-safe matching behavior. Results carry the live entity ID, index,
 zone and coordinates; selecting one creates an ordinary mesh-routed walking
 preview to its current position. The entity ID/index is rechecked when the
 preview resolves, so a recycled or stale entity index is rejected. This is
