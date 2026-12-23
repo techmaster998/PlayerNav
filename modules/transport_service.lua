@@ -209,7 +209,7 @@ return function(api)
     function M.reply(id,data)
         probe.reply(id,data)
         local w=active and active.wait
-        if w and w.menuVerified and w.driver and id==0x05C and type(data)=='string' and #data>=36 then
+        if w and w.menuVerified and w.driver and id==0x05C and registryLib.reply_matches(data,w.menu) then
             menuDriver.reply(w.driver,api.clock(),w.leg.kind=='sg' and registryLib.sg_reply_tabs(data) or nil)
             log.event('MENU_REPLY',w.driver.stage)
         end
