@@ -598,7 +598,7 @@ return function(api,clock,path)
         row(button(' Search... ',25,'transport-search',api.transportSearch,not state.busy and api.transportSearch~=nil),
             button(' Clear ',15,'transport-clear',function()api.command('transport','filter','')end,not state.busy))
         row(item(q~='' and ('Query: '..q) or 'All destinations',24,'muted'),button(searchWalk and ' Walking only ' or ' All travel ',16,'search-walk-mode',function()searchWalk=not searchWalk end,true,searchWalk and 'selected' or 'action'))
-        local categories={{'all','All'},{'zone','Zones'},{'mark','Marks'},{'hp','HP'},{'sg','SG'}}
+        local categories={{'all','All'},{'zone','Zones'},{'mark','Marks'},{'hp','HP'},{'sg','SG'},{'npc','NPCs'}}
         local buttons={}
         for _,c in ipairs(categories) do
             local kind=c[1]
@@ -610,7 +610,7 @@ return function(api,clock,path)
         local capacity=math.max(1,math.min(8,rowsAvailable-8))
         local pages=math.max(1,math.ceil(#list/capacity));transportPage=math.min(transportPage,pages)
         text(('%d results | Select to preview'):format(#list),'title')
-        local names={zone='Zone',mark='Mark',hp='HP',sg='SG'}
+        local names={zone='Zone',mark='Mark',hp='HP',sg='SG',npc='NPC'}
         for n=(transportPage-1)*capacity+1,math.min(#list,transportPage*capacity) do
             local p=list[n];local prefix=names[p.kind] or p.kind
             if p.unlock then prefix=prefix..' '..p.unlock end
