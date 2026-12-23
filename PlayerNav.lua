@@ -1,8 +1,9 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.9.0-test.13'
+_addon.version = '0.9.0-test.14'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
+local packets = require('packets')
 local clock = require('socket').gettime
 local S, running, last = nil, false, 0
 local function ensure_diagnostics(dir)
@@ -2102,13 +2103,24 @@ do
             windower.send_command('setkey '..key..' down; wait 0.1; setkey '..key..' up')
             return true
         end,
-        native_target=function(name)
-            -- Registry names are fixed, not arbitrary command input.
-            if name~='Survival Guide' and name~='Home Point' and not name:match('^Home Point #([1-9])$') then return false end
+        native_target=function(npc)
+            -- Target the exact live entity by ID/index, not its display name.
+            -- Numbered Home Points are not reliably selectable with /target.
+            if type(npc)~='table' or not npc.id or not npc.index or
+                (npc.name~='Survival Guide' and npc.name~='Home Point' and
+                not npc.name:match('^Home Point #([1-9])$')) then return false end
             local i,p=windower.ffxi.get_info(),windower.ffxi.get_player()
             if not i or i.logged_in~=true or i.chat_open~=false or i.menu_open~=false or
-                not p or p.status~=0 or not windower.has_focus or not windower.has_focus() then return false end
-            windower.send_command('input /target "'..name..'"');return true
+                not p or p.status~=0 or not p.id or not p.index or
+                not windower.has_focus or not windower.has_focus() then return false end
+            local live=windower.ffxi.get_mob_by_index(npc.index)
+            if not live or live.id~=npc.id or live.index~=npc.index or
+                live.name~=npc.name or not live.valid_target then return false end
+            local ok=pcall(function()
+                packets.inject(packets.new('incoming',0x058,{
+                    ['Player']=p.id,['Target']=live.id,['Player Index']=p.index}))
+            end)
+            return ok
         end,
         native_dismount=function()
             local i,p=windower.ffxi.get_info(),windower.ffxi.get_player()
