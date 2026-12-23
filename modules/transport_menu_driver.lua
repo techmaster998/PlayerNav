@@ -1,6 +1,5 @@
--- Native key-only controller. No send/inject/block/release packets, no
--- background key macros. Exactly one key per tick, bounded stages and
--- explicit server acknowledgements of ordinary player menu selections.
+-- Native UI key controller only. Never constructs or sends game packets.
+-- One key per tick, bounded stages, verified event identity and fail-closed input.
 local M={}
 local delays={up=.42,down=.42,enter=1.05}
 local function queue(d,key,count,phase)
@@ -56,11 +55,8 @@ function M.tick(d,now,io)
     if d.stage=='stopped' then return false,d.reason end
     if d.stage=='manual' or d.stage=='done' then return true end
     if now>d.deadline then M.abort(d,'Menu step timed out ('..d.stage..').');return false,d.reason end
-    if not io.safe() then
-        -- Event entry can take a moment. Never issue a key outside a verified
-        -- event; focus loss, chat or other input cancels immediately in service.
-        return true
-    end
+    -- Never wait through focus loss, chat, menu closure or event changes.
+    if not io.safe() then M.abort(d,'Native menu safety check failed; automatic input stopped.');return false,d.reason end
     if now<d.due then return true end
     if d.stage=='intro' and d.intro then
         queue(d,'enter',1);queue(d,'down',1);queue(d,'enter',1,'chapter')
