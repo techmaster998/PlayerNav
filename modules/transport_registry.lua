@@ -107,6 +107,11 @@ function M.native_option(id,data,menu)
     if M.home_point_action(id,data,menu)=='complete' then return 'same_complete' end
     return 'other'
 end
+function M.reply_matches(data,menu)
+    return type(data)=='string' and #data>=36 and menu and
+        uint(data,17,4)==menu.id and uint(data,29,2)==menu.index and
+        uint(data,25,2)==menu.zone and uint(data,27,2)==menu.menu
+end
 function M.sg_reply_tabs(data)
     if type(data)=='string' and #data>=36 then return uint(data,5,4) end
 end
