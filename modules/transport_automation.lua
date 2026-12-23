@@ -42,7 +42,7 @@ function M.tick(a,now,io)
         -- of times, but never interact on a name-only or stale target match.
         if not entity(a.npc,s.target) then
             if a.attempts<3 then
-                if not io.target(a.npc.name) then return false,'Native targeting unavailable.' end
+                if not io.target(a.npc) then return false,'Native targeting unavailable.' end
                 a.attempts=a.attempts+1;a.due=now+.65
                 return true
             end
