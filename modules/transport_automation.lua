@@ -1,6 +1,5 @@
--- Native interaction opener. No packet operations, menu cursor guesses,
--- keyboard blocking or scheduled confirmations. Enter is sent only after the
--- exact live provider target has been observed; menu/payment remain native.
+-- Native interaction opener. Exact provider targeting is delegated to the
+-- host adapter; Enter and menu/payment controls remain separately guarded.
 local M={}
 local function entity(a,b)
     return a and b and a.id==b.id and a.index==b.index
@@ -32,7 +31,7 @@ function M.tick(a,now,io)
     if not s.normal then return false,'Player is not ready for interaction.' end
     if a.stage=='ready' or a.stage=='dismount' then
         if not entity(a.npc,s.target) then
-            if not io.target(a.npc.name) then return false,'Native targeting unavailable.' end
+            if not io.target(a.npc) then return false,'Native targeting unavailable.' end
             a.attempts=a.attempts+1
         end
         a.stage='target';a.due=now+.65
