@@ -14,16 +14,25 @@ function M.find(name)
     if name=='' then
         local t=windower.ffxi.get_mob_by_target('t')
         if M.npc(t) then return t end
-        return nil,'Target a nearby NPC, or use //pn npc <exact name>.'
+        return nil,'Target a nearby NPC, or use //pn npc <partial name>.'
     end
-    local result
+    local q=name:lower()
+    local exact,matches=nil,{}
     for _,t in pairs(windower.ffxi.get_mob_array() or {}) do
-        if M.npc(t) and t.name:lower()==name:lower() then
-            if result then return nil,'Several matches. Target one and use //pn npc.' end
-            result=t
+        if M.npc(t) then
+            local n=t.name:lower()
+            if n==q then
+                if exact then return nil,'Several exact matches. Target one and use //pn npc.' end
+                exact=t
+            elseif n:find(q,1,true) then
+                matches[#matches+1]=t
+            end
         end
     end
-    return result,'NPC not visible. Check the name or move closer.'
+    if exact then return exact end
+    if #matches==1 then return matches[1] end
+    if #matches>1 then return nil,'Several NPCs match. Use a more specific name or target one and use //pn npc.' end
+    return nil,'NPC not visible or targetable. Check the name or move closer.'
 end
 function M.snapshot(z,m,mark)
     local lines={'PNS1\t'..z}
