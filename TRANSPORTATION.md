@@ -376,3 +376,10 @@ no event packets are generated, modified, blocked, or replayed.
 5. On failure, stop with `//pn stop`, close the native menu manually,
    turn off the probe and provide transport-journey/transport-probe logs
    in diagnostics plus the screenshot of the first incorrect menu.
+
+
+## Manager general-provider catalog checkpoint
+
+PlayerNav's current runtime transport registry and graph remain HP/SG-only. Manager 0.3.22 now defines a separate `PNPROV1` provider catalog and `PNOBS1` timestamped NPC-observation import store. These Manager-side files are metadata/evidence only at this checkpoint: PlayerNav does not yet load them, build provider edges from them, or plan additional transportation methods.
+
+Do not copy candidate provider records into `PNLOC1` or assume that a catalog coordinate proves a live NPC is spawned, targetable, unlocked, or offers a route. Future runtime support must validate provider edge types and requirements, preserve character-specific unlock/resource constraints in the Pareto planner, and perform live provider identity checks before interaction. Existing HP/SG graph and planning behavior is unchanged.
