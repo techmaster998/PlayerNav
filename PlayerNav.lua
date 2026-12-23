@@ -2110,15 +2110,16 @@ do
                 (npc.name~='Survival Guide' and npc.name~='Home Point' and
                 not npc.name:match('^Home Point #([1-9])$')) then return false end
             local i,p=windower.ffxi.get_info(),windower.ffxi.get_player()
+            local me=windower.ffxi.get_mob_by_target('me')
             if not i or i.logged_in~=true or i.chat_open~=false or i.menu_open~=false or
-                not p or p.status~=0 or not p.id or not p.index or
+                not p or p.status~=0 or not me or not me.id or not me.index or
                 not windower.has_focus or not windower.has_focus() then return false end
             local live=windower.ffxi.get_mob_by_index(npc.index)
             if not live or live.id~=npc.id or live.index~=npc.index or
                 live.name~=npc.name or not live.valid_target then return false end
             local ok=pcall(function()
                 packets.inject(packets.new('incoming',0x058,{
-                    ['Player']=p.id,['Target']=live.id,['Player Index']=p.index}))
+                    ['Player']=me.id,['Target']=live.id,['Player Index']=me.index}))
             end)
             return ok
         end,
