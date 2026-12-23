@@ -2,6 +2,7 @@
 -- Does not block, alter, or send packets. No tells, chat, or player names.
 return function(api)
     local path,last,count
+    local savedPath
     local M={}
     local function u(s,o,n)
         if type(s)~='string' or #s<o+n-1 then return end
@@ -31,15 +32,48 @@ return function(api)
             end
             if not target then return 'Cannot reserve transportation probe filename.' end
             local f=io.open(target,'w');if not f then return 'Cannot open transportation probe.' end
-            f:write('PNTPROBE1\n');f:close();path=target;last=nil;count=0
+            f:write('PNTPROBE1\n');f:close();path=target;savedPath=target;last=nil;count=0
             line('START',api.zone() or '?')
             return 'Transportation probe recording: '..path
         elseif value=='off' then
             line('STOP',api.zone() or '?')
             local old=path;path=nil;last=nil
+            if old then savedPath=old end
             return old and ('Transportation probe saved: '..old) or 'Transportation probe is off.'
+        elseif value=='show' then
+            local source=path or savedPath
+            if not source then return 'No transportation probe log found. Run //pn transport probe on, reproduce once, then off.' end
+            local f=io.open(source,'r')
+            if not f then return 'Cannot read transportation probe log: '..source end
+            local rows={}
+            for row in f:lines() do
+                if row~='' then rows[#rows+1]=row end
+            end
+            f:close()
+            if #rows==0 then return 'Transportation probe log is empty: '..source end
+            -- Keep chat output bounded and copyable. Preserve the header and
+            -- latest 60 records; split long TSV/hex records into short lines.
+            local first=math.max(1,#rows-60)
+            api.say('--- PlayerNav transport probe ('..(#rows-first+1)..' records) ---')
+            local emitted=0
+            for i=first,#rows do
+                local row=rows[i]
+                local part=1
+                while #row>0 do
+                    local chunk=row:sub(1,130)
+                    row=row:sub(#chunk+1)
+                    api.say(('%02d.%d %s'):format(i,part,chunk))
+                    part=part+1;emitted=emitted+1
+                    if emitted>=120 then
+                        api.say('Probe display capped; log remains saved at '..source)
+                        return 'Probe log displayed partially ('..source..').'
+                    end
+                end
+            end
+            api.say('--- End transport probe ---')
+            return 'Transportation probe displayed ('..source..').'
         end
-        return path and ('Transportation probe recording: '..path) or 'Use //pn transport probe on/off.'
+        return path and ('Transportation probe recording: '..path) or 'Use //pn transport probe on/off/show.'
     end
     function M.menu(packet,npc,obs,reason)
         if not path then return end
