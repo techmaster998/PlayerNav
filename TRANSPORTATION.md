@@ -37,12 +37,32 @@ behavior. The transport features are explicit opt-in through Travel or the
   https://ffxi.gamerescape.com/wiki/Rhapsody_in_White
   https://wiki.zenithxi.com/index.php/Home_Point
 
+## Manager catalog ownership
+
+PlayerNavManager v0.3.21 now owns the HP/SG source registry at
+`Catalogs/transport-locations.tsv`. The initial file preserves the existing 219
+candidate entries and PNLOC1 stable IDs. Manager validates and fingerprints
+that source when building the graph, then exports the exact catalog to
+PlayerNav's existing `modules/transport-locations.tsv` runtime location.
+Character-specific unlock observations remain in PlayerNav and are not
+overwritten by Manager.
+
+This is the first ownership step, not the full NPC/transport-provider
+expansion. The current PNLOC1 contract still describes HP/SG only; additional
+provider types need a versioned catalog and corresponding runtime planner
+support. Mesh attachment does not prove that a provider NPC is live or
+interactable.
+
 ## Setup and initial test
 
-1. Update PlayerNav and PlayerNavManager from Feature-Testing. Open Manager,
-   Transportation, then Build transportation graph, pointing to the existing
-   mesh folder. No PNAV or world-index rebuild necessary. The separate graph
-   is `data/transport-network.tsv`; audit failures in diagnostics.
+1. Update PlayerNav and PlayerNavManager from Feature-Testing. In Manager's
+   Transportation tab, the checked-in Manager catalog is now the source of
+   truth. Use **Import addon catalog** only if intentionally importing a newer
+   PlayerNav registry, then **Build transportation graph** with the existing
+   mesh folder. The build publishes the validated catalog back to
+   PlayerNav's modules directory and writes the separate graph to
+   `data/transport-network.tsv`. No PNAV or world-index rebuild is necessary;
+   audit failures remain in diagnostics.
 2. Reload PlayerNav. In game, visit/open any Home Point and any Survival Guide
    normally. Close each menu normally. This automatically learns each
    network's unlock state, persists locally by character, and observes tabs.
