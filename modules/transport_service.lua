@@ -135,9 +135,8 @@ return function(api)
         local w=active and active.wait
         if not w then return end
         if w.lastKey==key and api.clock()-(w.lastKeyAt or 0)<.3 then return end
-        if w.opening then w.opening=nil end
         if w.driver and w.driver.stage=='manual' then return end
-        stop_menu(w,'Native input interrupted automatic menu navigation.')
+        return cancel('Manual input interrupted automatic transportation. Close the visible game menu if it remains open, then preview again.')
     end
     function M.text(original)
         local w=active and active.wait
@@ -149,7 +148,7 @@ return function(api)
         elseif menus.hp_quote(original,w.leg.target.location,w.leg.gil) then kind='quote'
         elseif w.driver and w.selected and w.leg.kind=='hp' and
             (line:find('gil to teleport to home point #',1,true) or line:find('there is no fee for teleporting to home point #',1,true)) then
-            stop_menu(w,'Native Home Point fare or destination differs from the plan.');return
+            return cancel('Native Home Point fare or destination differs from the plan. Automatic travel stopped; close the visible game menu if needed.')
         end
         if kind then
             if kind=='intro' then w.introAt=api.clock() end
@@ -174,14 +173,14 @@ return function(api)
         local action,index,currency=registryLib.native_option(id,data,w.menu)
         if w.driver and action then
             menuDriver.action(w.driver,action,index==w.leg.target.location.index,api.clock())
-            if w.driver.stage=='stopped' and action=='other' then tell('Unexpected menu option. Continue manually.') end
+            if w.driver.stage=='stopped' then
+                log.event('MENU_ACTION_ABORT',action..' '..tostring(index or ''))
+                return cancel('Unexpected or incorrect native menu action. Automatic travel stopped; close the visible game menu if needed.')
+            end
             log.event('MENU_ACTION',action..' '..tostring(index or ''))
         end
         if action=='cancel' then
-            w.menuVerified=false;w.menu=nil;w.selected=nil;w.sameMenu=nil;w.sameSelected=nil
-            w.sameRequested=nil;w.sameCompleted=nil;w.committed=nil;w.arrivedAt=nil
-            tell('Native menu cancelled. Reopen the planned provider or stop navigation.')
-            return
+            return cancel('Native transportation menu was cancelled. Preview again from your current position.')
         end
         if action=='select' then
             w.selected=index==w.leg.target.location.index
@@ -237,12 +236,14 @@ return function(api)
         probe.menu(packet,npc,observed,why)
         if active and active.wait then
             local w=active.wait
+            if not observed or observed.source.id~=w.leg.source.id or
+                not registryLib.matches(w.leg.source.location,npc,w.leg.source) then
+                return cancel('Unexpected or unverified provider event. Automatic travel stopped; close the visible game menu if needed.')
+            end
             w.menuVerified=false;w.arrivedAt=nil;w.selected=nil;w.committed=nil;w.menu=nil;w.opening=nil
             w.sameMenu=nil;w.sameSelected=nil;w.sameRequested=nil;w.sameCompleted=nil;w.driver=nil
         end
-        if not observed then
-            return
-        end
+        if not observed then return end
         local ok=profile.observe(observed)
         if not ok then api.say('Transportation unlocks observed; could not save profile.') end
         if active and active.wait then
@@ -428,7 +429,7 @@ return function(api)
                     end,
                     target=api.native_target,enter=function() w.lastKey='enter';w.lastKeyAt=now;return api.native_enter() end,dismount=api.native_dismount
                 })
-                if not ran then w.opening=nil;tell((why or 'Automatic opening unavailable.')..' Use the native menu manually.') end
+                if not ran then return cancel((why or 'Automatic opening unavailable.')..' Transportation stopped; close any visible menu and retry.') end
             end
             if w.driver and w.driver.stage~='stopped' and w.driver.stage~='done' then
                 local function payment(d)
@@ -455,13 +456,13 @@ return function(api)
                     return s.event and npc and npc.id==w.menu.id and npc.index==w.menu.index
                 end
                 local state=api.native_menu_state()
-                if state and not state.safe then stop_menu(w,'Game focus or chat changed.')
+                if state and not state.safe then return cancel('Native menu safety changed. Automatic travel stopped; close the visible game menu if it remains open.')
                 else
                     local ran,why=menuDriver.tick(w.driver,now,{safe=safe,payment=payment,key=function(key)
                         w.lastKey=key;w.lastKeyAt=now;log.event('MENU_KEY',w.driver.stage..' '..key)
                         return api.native_key(key)
                     end})
-                    if not ran then tell((why or 'Menu navigation stopped.')..' Continue manually.') end
+                    if not ran then return cancel((why or 'Menu navigation stopped.')..' Automatic travel stopped; close the visible game menu if it remains open.') end
                 end
             end
             -- Same-zone movement alone cannot prove a teleport. Require
