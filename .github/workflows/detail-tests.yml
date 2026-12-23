@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y lua5.1 luajit
       - run: lua5.1 tests/pnav_detail.lua && luajit tests/pnav_detail.lua
-      - run: luac5.1 -p PlayerNav.lua && luac5.1 -p modules/pnav.lua && luac5.1 -p modules/pnav_detail.lua
+      - run: luac5.1 -p PlayerNav.lua && luac5.1 -p modules/pnav.lua && luac5.1 -p modules/pnav_detail.lua && luac5.1 -p modules/npc_search.lua && luac5.1 -p modules/transport_service.lua
       - name: Check world routing syntax
         run: luac5.1 -p modules/world_route.lua && luac5.1 -p tests/world_route.lua
       - name: Run world routing regressions
