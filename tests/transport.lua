@@ -66,8 +66,12 @@ assert(not registry.observe(reg,packet,npc,231))
 assert(not registry.decode_packet(raw:sub(1,20)))
 local reply=string.rep('\0',16)..le(npc.id,4)..string.rep('\0',4)..le(sg.zone,2)..le(8500,2)..le(npc.index,2)..string.rep('\0',6)
 assert(registry.reply_matches(reply,packet))
-assert(not registry.reply_matches(reply,{id=npc.id+1,index=npc.index,zone=sg.zone,menu=8500}))
-assert(not registry.reply_matches(reply,{id=npc.id,index=npc.index+1,zone=sg.zone,menu=8500}))
+-- Retail 0x05C menu replies are 32 bytes and omit the opening packet's
+-- NPC/menu identity fields. They are correlated by the active verified wait.
+local retailReply=string.rep('\\0',32)
+assert(registry.reply_matches(retailReply,packet))
+assert(not registry.reply_matches(retailReply:sub(1,31),packet))
+assert(not registry.reply_matches(retailReply,nil))
 
 local hp=reg.byId['hp:0'];local hp1=reg.byId['hp:1'];local hp3=reg.byId['hp:3'];local hp40=reg.byId['hp:40']
 local hpn={id=57,index=hp.npc+2,name='Home Point #1',is_npc=true,x=hp.x,y=hp.y,z=hp.z}
