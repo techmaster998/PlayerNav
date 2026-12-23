@@ -61,6 +61,7 @@ jobs:
       - name: Transportation registry, profile, constrained route and handoff regressions
         run: |
           lua5.1 tests/transport.lua && luajit tests/transport.lua
+          lua5.1 tests/npc_search.lua && luajit tests/npc_search.lua
           lua5.1 tests/transport_retail.lua && luajit tests/transport_retail.lua
           lua5.1 tests/transport_automation.lua && luajit tests/transport_automation.lua
           lua5.1 tests/transport_menus.lua && luajit tests/transport_menus.lua
