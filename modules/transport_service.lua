@@ -148,7 +148,7 @@ return function(api)
         local w=active and active.wait
         if not w then return end
         if w.lastKey==key and api.clock()-(w.lastKeyAt or 0)<.3 then return end
-        if (w.driver and w.driver.stage=='manual') or (w.packetDriver and packetDriver.status(w.packetDriver)=='manual') then return end
+        if w.driver and w.driver.stage=='manual' then return end
         return cancel('Manual input interrupted automatic transportation. Close the visible game menu if it remains open, then preview again.')
     end
     function M.text(original)
