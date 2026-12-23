@@ -36,6 +36,14 @@ try {
  if (!$missingRejected) { throw 'Missing transportation attribution was accepted.' }
  AssertText "$liveTest\PlayerNav.lua" 'current'
  [IO.File]::WriteAllText("$backupTest\modules\transport-SuperWarp-LICENSE.txt",'license')
+ $missingNpcRejected=$false
+ try { & $backend -Rollback -Confirmed -AddonPath $liveTest -WarningAction SilentlyContinue } catch {
+  if ($_.Exception.Message -notmatch 'Missing modules/npc_search.lua') { throw }
+  $missingNpcRejected=$true
+ }
+ if (!$missingNpcRejected) { throw 'Missing NPC search module was accepted.' }
+ AssertText "$liveTest\PlayerNav.lua" 'current'
+ [IO.File]::WriteAllText("$backupTest\modules\npc_search.lua",'NPC search')
  # A locked last file must leave both copies and the saved name intact.
  $handle=[IO.File]::Open("$liveTest\PlayerNav.lua",'Open','Read','Read')
  $failed=$false
@@ -52,6 +60,7 @@ try {
  AssertText "$liveTest\INSTALL.txt" 'add'
  AssertText "$liveTest\modules\transport-locations.tsv" 'catalog'
  AssertText "$liveTest\modules\transport-SuperWarp-LICENSE.txt" 'license'
+ AssertText "$liveTest\modules\npc_search.lua" 'NPC search'
  AssertText "$liveTest\data\transport-network.tsv" 'generated graph'
  AssertText "$liveTest\data\last_player.txt" 'local'
  AssertText "$backupTest\PlayerNav.lua" 'current'
@@ -61,6 +70,7 @@ try {
  AssertText "$liveTest\data\last_player.txt" 'local'
  if (Test-Path "$liveTest\modules\transport-locations.tsv") { throw 'Rollback retained old managed transportation catalog.' }
  if (Test-Path "$liveTest\modules\transport-SuperWarp-LICENSE.txt") { throw 'Rollback retained old managed transportation attribution.' }
+ if (Test-Path "$liveTest\modules\npc_search.lua") { throw 'Rollback retained old managed NPC search module.' }
  AssertText "$liveTest\data\transport-network.tsv" 'generated graph'
  Write-Output 'Temporary file recovery and rollback tests passed.'
 } finally {
