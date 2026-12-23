@@ -156,6 +156,9 @@ do
         walk=function()walked=true;busy=true;return true end,
         stop_walk=function()stopped=true;busy=false end,
     })
+    -- Keep coordinator regression scenarios deterministic; separate profile
+    -- migration tests above verify that real profiles default to full automation.
+    service.command('openmenu','off');service.command('menunav','off');service.command('nativepay','off')
     local npcResults=service.search('cur','npc')
     assert(#npcResults==1 and npcResults[1].query=='npc:88:987' and npcResults[1].x==searchNpc.x)
     assert(#service.search('cur','sg')==0)
