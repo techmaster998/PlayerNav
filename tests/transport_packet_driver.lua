@@ -20,6 +20,24 @@ local function begin(pay)
     assert(M.status(d)=='select_due' and #calls==3)
     return d
 end
+
+-- The open packet can precede Windower's menu_open state. Wait safely,
+-- without sending anything, then begin once the client state catches up.
+calls={}
+allowed=false
+local delayed=M.start(menu,target,true,0)
+assert(M.tick(delayed,0,io) and #calls==0 and M.status(delayed)=='update_due')
+assert(M.tick(delayed,1,io) and #calls==0 and M.status(delayed)=='update_due')
+allowed=true
+assert(M.tick(delayed,1.1,io) and calls[1].kind=='update' and #calls==1)
+allowed=false
+calls={}
+local neverReady=M.start(menu,target,true,0)
+assert(M.tick(neverReady,0,io) and #calls==0)
+local ok,why=M.tick(neverReady,3.01,io)
+assert(not ok and M.status(neverReady)=='stopped' and #calls==0 and why:find('safety check failed',1,true))
+allowed=true
+
 local d=begin(true)
 assert(M.tick(d,.81,io) and #calls==3)
 assert(M.tick(d,.83,io))

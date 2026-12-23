@@ -13,7 +13,7 @@ function M.start(menu,target,pay,now)
     -- AutoAttack begins with the update request as soon as the verified
     -- provider menu is available; it does not wait for a native option-8 press.
     return {menu=menu,target={index=target.index},pay=pay==true,
-        stage='update_due',due=now,deadline=now+15,selected=false,committed=false}
+        stage='update_due',due=now,deadline=now+15,safetyDeadline=now+3,selected=false,committed=false}
 end
 function M.reply(d,now)
     if not d then return false end
@@ -41,10 +41,15 @@ function M.tick(d,now,io)
     end
     local safe,why=io.safe()
     if not safe then
+        -- The provider-open packet can arrive before Windower reports the
+        -- client menu as open. Wait only during this initial UI transition;
+        -- never inject a packet until every safety check passes.
+        if d.safetyDeadline and now<d.safetyDeadline then return true end
         d.stage='stopped'
         d.reason='Home Point safety check failed: '..tostring(why or 'unknown reason')
         return false,d.reason
     end
+    d.safetyDeadline=nil
     if now<d.due then return true end
     if d.stage=='update_due' then
         local ok,err=send(io,'update',d,true)
