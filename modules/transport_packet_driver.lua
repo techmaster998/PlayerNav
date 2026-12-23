@@ -10,16 +10,10 @@ local function send(io,kind,d,automated)
 end
 function M.start(menu,target,pay,now)
     if not menu or not target or target.kind~='hp' or target.zone==menu.zone then return end
+    -- AutoAttack begins with the update request as soon as the verified
+    -- provider menu is available; it does not wait for a native option-8 press.
     return {menu=menu,target={index=target.index},pay=pay==true,
-        stage='chapter',due=now,deadline=now+15,selected=false,committed=false}
-end
-function M.chapter(d,now,io)
-    if not d or d.stage~='chapter' then return nil,'Unexpected Home Point chapter action.' end
-    local ok,why=send(io,'update',d,true)
-    if not ok then d.stage='stopped';d.reason=why;return nil,why end
-    -- AutoAttack applies its simulated-response delay after the update request.
-    d.stage='chapter_menu_due';d.due=now+.2;d.deadline=now+8
-    return true
+        stage='update_due',due=now,deadline=now+15,selected=false,committed=false}
 end
 function M.reply(d,now)
     if not d then return false end
@@ -27,6 +21,10 @@ function M.reply(d,now)
         -- AutoAttack's map action waits for the chapter-change 0x05C.
         d.stage='map_due';d.due=now+.2;d.deadline=now+8
         return 'chapter'
+    elseif d.stage=='select_reply' then
+        -- The final automated=false option-2 packet is gated by this reply.
+        d.stage='confirm_due';d.due=now+.2;d.deadline=now+8
+        return 'select'
     elseif d.stage=='warp_reply' then
         d.stage='done';d.committed=true
         return 'warp'
@@ -41,28 +39,28 @@ function M.tick(d,now,io)
         d.reason='Home Point packet exchange timed out ('..stage..').'
         return false,d.reason
     end
-    -- The initial chapter action can begin before Windower exposes menu_open.
-    if d.stage~='chapter' then
-        local safe,why=io.safe()
-        if not safe then
-            d.stage='stopped'
-            d.reason='Home Point safety check failed: '..tostring(why or 'unknown reason')
-            return false,d.reason
-        end
+    local safe,why=io.safe()
+    if not safe then
+        d.stage='stopped'
+        d.reason='Home Point safety check failed: '..tostring(why or 'unknown reason')
+        return false,d.reason
     end
     if now<d.due then return true end
-    if d.stage=='chapter_menu_due' then
-        local ok,why=send(io,'chapter',d,true)
-        if not ok then d.stage='stopped';d.reason=why;return false,why end
-        -- AutoAttack waits for the chapter-change 0x05C before requesting
-        -- the map; the delay belongs to the map action itself.
+    if d.stage=='update_due' then
+        local ok,err=send(io,'update',d,true)
+        if not ok then d.stage='stopped';d.reason=err;return false,err end
+        -- AutoAttack's simulated-response delay follows the update request.
+        d.stage='chapter_due';d.due=now+.2;d.deadline=now+8
+        return true
+    elseif d.stage=='chapter_due' then
+        local ok,err=send(io,'chapter',d,true)
+        if not ok then d.stage='stopped';d.reason=err;return false,err end
         d.stage='chapter_reply';d.deadline=now+8
         return true
     elseif d.stage=='map_due' then
-        local ok,why=send(io,'map',d,true)
-        if not ok then d.stage='stopped';d.reason=why;return false,why end
-        -- The next AutoAttack action is destination selection after 0.2s;
-        -- the map request itself does not wait for another 0x05C.
+        local ok,err=send(io,'map',d,true)
+        if not ok then d.stage='stopped';d.reason=err;return false,err end
+        -- The next action selects the destination after AutoAttack's 0.2s delay.
         d.stage='select_due';d.due=now+.2;d.deadline=now+8
         return true
     elseif d.stage=='select_due' then
@@ -70,21 +68,20 @@ function M.tick(d,now,io)
             d.stage='stopped';d.reason='Home Point fare or budget authorization failed before confirmation.'
             return false,d.reason
         end
-        local ok,why=send(io,'select',d,true)
-        if not ok then d.stage='stopped';d.reason=why;return false,why end
+        local ok,err=send(io,'select',d,true)
+        if not ok then d.stage='stopped';d.reason=err;return false,err end
         d.selected=true
         if not d.pay then d.stage='manual';return true end
-        -- AutoAttack queues the final option-2 packet after a 0.2s delay;
-        -- there is no intermediate 0x05C wait after destination selection.
-        d.stage='confirm_due';d.due=now+.2;d.deadline=now+8
+        -- AutoAttack's final option-2 action waits for a 0x05C from this selection.
+        d.stage='select_reply';d.deadline=now+8
         return true
     elseif d.stage=='confirm_due' then
         if not io.payment() then
             d.stage='stopped';d.reason='Home Point fare or budget authorization failed before confirmation.'
             return false,d.reason
         end
-        local ok,why=send(io,'select',d,false)
-        if not ok then d.stage='stopped';d.reason=why;return false,why end
+        local ok,err=send(io,'select',d,false)
+        if not ok then d.stage='stopped';d.reason=err;return false,err end
         d.stage='warp_reply';d.deadline=now+8
         return true
     end

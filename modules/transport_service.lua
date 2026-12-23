@@ -183,11 +183,11 @@ return function(api)
         if not w.menuVerified or not w.menu then return end
         local action,index,currency=registryLib.native_option(id,data,w.menu)
         if w.packetDriver and action=='chapter' then
-            local ok,why=packetDriver.chapter(w.packetDriver,api.clock(),{
-                safe=function() return packet_menu_safety(w) end,packet=api.transport_packet
-            })
-            if not ok then return cancel(why or 'Home Point packet sequence stopped.') end
-            log.event('HP_PACKET','native chapter action observed');return
+            -- Cross-zone Home Point packet navigation starts from the verified
+            -- opening menu. A native chapter action here is late/manual input;
+            -- never use it to trigger a second update + chapter sequence.
+            log.event('HP_PACKET','unexpected native chapter action ignored; packet sequence already active')
+            return
         end
         if w.driver and action then
             menuDriver.action(w.driver,action,index==w.leg.target.location.index,api.clock())
@@ -233,6 +233,7 @@ return function(api)
             local stage=packetDriver.status(w.packetDriver)
             local reply=packetDriver.reply(w.packetDriver,api.clock())
             if reply=='chapter' then log.event('HP_PACKET','chapter reply')
+            elseif reply=='select' then log.event('HP_PACKET','destination selection reply')
             elseif reply=='warp' then
                 w.selected=true;w.committed=true
                 log.event('HP_PACKET','warp reply; destination committed')
