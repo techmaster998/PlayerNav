@@ -5,42 +5,6 @@ local network=assert(loadfile('modules/transport_network.lua'))()
 local hash=assert(loadfile('modules/gate_routes.lua'))().fingerprint
 local noop=function()end
 
--- Native provider targeting may take more than one Windower command cycle.
--- Retry a bounded number of times, but Enter is allowed only for the exact
--- live entity ID/index. A persistent mismatch must fail closed.
-do
-    local opener=assert(loadfile('modules/transport_automation.lua'))()
-    local provider={id=123,index=4,name='Home Point #3'}
-    local currentTarget=nil;local targetCalls,enterCalls=0,0
-    local a=opener.start(provider,0)
-    local function tick(t)
-        return opener.tick(a,t,{state=function()
-            return {safe=true,normal=true,npc=provider,target=currentTarget}
-        end,target=function(requested)
-            assert(requested.id==provider.id and requested.index==provider.index)
-            targetCalls=targetCalls+1
-            if targetCalls==2 then currentTarget=provider end
-            return true
-        end,enter=function()enterCalls=enterCalls+1;return true end})
-    end
-    assert(tick(1));assert(a.stage=='target' and targetCalls==1 and enterCalls==0)
-    assert(tick(1.7));assert(targetCalls==2 and enterCalls==0)
-    assert(tick(2.4));assert(a.stage=='opened' and enterCalls==1)
-
-    currentTarget={id=999,index=9,name='Other NPC'}
-    targetCalls,enterCalls=0,0;a=opener.start(provider,0)
-    local ok,why
-    local function mismatch_tick(t)
-        return opener.tick(a,t,{state=function()
-            return {safe=true,normal=true,npc=provider,target=currentTarget}
-        end,target=function(requested)assert(requested.id==provider.id and requested.index==provider.index);targetCalls=targetCalls+1;return true end,
-        enter=function()enterCalls=enterCalls+1;return true end})
-    end
-    assert(mismatch_tick(1));assert(mismatch_tick(1.7));assert(mismatch_tick(2.4))
-    ok,why=mismatch_tick(3.1)
-    assert(not ok and why:find('expected Home Point #3',1,true) and
-        why:find('current Other NPC',1,true) and enterCalls==0 and targetCalls==3)
-end
 local reg=assert(registry.read('modules/transport-locations.tsv'))
 assert(#reg.list==219 and #reg.search("Survival Guide")==98 and #reg.search("Home Point")==121)
 assert(reg.byId['sg:3'].zone==243 and reg.byId['sg:0'].zone==231)
@@ -170,7 +134,7 @@ do
     f:close()
     local current=hp;local busy=false;local time=0;local balance=9000;local discounted=false;local chat={};local walked,stopped=false,false
     local searchNpc={id=987,index=88,name='Curilla',is_npc=true,valid_target=true,spawn_type=2,x=hp.x+2,y=hp.y,z=hp.z,zone=hp.zone}
-    local sent,keys={},{};local injected,released,talked={},{},{};local game={safe=true,normal=true,target=nil}
+    local sent,keys={},{};local injected,released,timers={},{},{}
     local service=assert(loadfile('modules/transport_service.lua'))()({
         root='./',clock=function()return time end,zone=function()return current.zone end,
         position=function()return current end,raw=function()return current end,
@@ -182,15 +146,11 @@ do
         mark=function(q)if q=='destination' then return hp3 elseif q=='paid' then return hp40 elseif q=='same' then return hp1 elseif q=='nearby' then return {zone=hp.zone,x=hp.x+10,y=hp.y,z=hp.z} end end,
         gil=function()return balance end,discount=function()return discounted end,speed=function()return 5 end,
         send_packet=function(id,fields)sent[#sent+1]={id=id,fields=fields};return true end,
-        transport_packet=function(kind,menu,index,automated)injected[#injected+1]={kind=kind,index=index,automated=automated};return true end,
-        transport_talk=function(n)talked[#talked+1]=n;return true end,
-        transport_release=function(menu)released[#released+1]=menu;return true end,
-        native_state=function()return game end,
-        native_menu_state=function()return {safe=game.safe,event=true,target=hpn} end,
-        native_key=function(key)keys[#keys+1]=key;return true end,
-        native_target=function(n) keys[#keys+1]='target:'..n.name;game.target=hpn;return true end,
-        native_enter=function() keys[#keys+1]='enter';return true end,
-        native_dismount=function() keys[#keys+1]='dismount';return true end,
+        schedule=function(fn,delay)timers[#timers+1]={at=time+delay,fn=fn} end,
+        warp_player=function()return {index=5,status=0,mounted=false} end,warp_stop=function()end,
+        warp_dismount=function()end,warp_target=function()end,
+        warp_send=function(id,fields)injected[#injected+1]={id=id,f=fields};return true end,
+        warp_release=function(npc,z,menu)released[#released+1]=menu;return true end,
         zones=function()return {{id=hp.zone,name='Southern San d\'Oria'},{id=hp3.zone,name='Northern San d\'Oria'}}end,
         marks=function()return {{name='destination',zone=hp3.zone}}end,
         npc=function(i)if i==searchNpc.index then return searchNpc elseif i==hpn.index then return hpn end end,
@@ -202,7 +162,7 @@ do
     })
     -- Keep coordinator regression scenarios deterministic; separate profile
     -- migration tests above verify that real profiles default to full automation.
-    service.command('openmenu','off');service.command('menunav','off');service.command('nativepay','off')
+    service.command('auto','off')
     local npcResults=service.search('cur','npc')
     assert(#npcResults==1 and npcResults[1].query=='npc:88:987' and npcResults[1].x==searchNpc.x)
     assert(#service.search('cur','sg')==0)
@@ -271,25 +231,17 @@ do
     current=hp1;service.tick(time);time=time+4;service.tick(time)
     service.tick(time);service.tick(time)
     assert(not service.view().active and not busy)
-    -- A stale legacy payment opt-in must not re-enable packet automation.
-    current=hp;assert(service.view().settings.auto==0)
+    current=hp;assert(service.view().settings.menunav==0)
     local hits=service.search('Northern San','zone')
     assert(#hits==1 and hits[1].query=='zone:231')
     assert(#service.search('destination','mark')==1)
-    service.command('auto','on');assert(service.view().settings.auto==0)
-    service.command('openmenu','on');assert(service.view().settings.openmenu==1)
     service.command('preview','231');service.tick(time)
     local prv=assert(service.view().preview)
     assert(prv.results.fastest.destination.zone==hp3.zone)
     local atlas=assert(service.atlas());assert(#atlas.legs==2)
     service.command('begin','fastest')
     for i=1,4 do service.tick(time) end
-    assert(service.view().active.wait.opening)
-    time=time+1;service.tick(time);assert(keys[#keys]=='target:Home Point #1')
-    time=time+1;service.tick(time);assert(keys[#keys]=='enter')
-    service.incoming(hpraw)
-    assert(not service.view().active.wait.opening)
-    local nativeCount=#keys;time=time+1;service.tick(time);assert(#keys==nativeCount)
+    assert(not service.view().active.wait.auto and #injected==0);service.incoming(hpraw)
     -- Neither stale nor injected confirmations authorize progression.
     service.outgoing(0x05B,option(2,hp3.index,1),true)
     service.outgoing(0x05B,option(2,hp3.index,0),true)
@@ -316,104 +268,63 @@ do
     service.tick(time);time=time+4;service.tick(time);service.tick(time);service.tick(time)
     assert(service.view().last.success and service.view().last.gil==500)
     balance=9000
-    -- Cancellation never interacts with the game or releases a user menu.
+    -- Manual cancellation never interacts with the game.
     current=hp;service.command('preview','destination');service.tick(time);service.command('begin','fastest')
     for i=1,4 do service.tick(time) end
-    service.incoming(hpraw)
-    nativeCount=#keys;service.command('cancel')
-    assert(#keys==nativeCount and #sent==0 and not service.view().active)
-    service.command('openmenu','off');assert(service.view().settings.openmenu==0)
-    -- Native payment is separately opted in; even a matching actual
-    -- destination/reply cannot trigger a purchase without the exact HP quote.
-    assert(service.view().settings.nativepay==0 and service.view().settings.menunav==0)
-    service.command('nativepay','on')
-    service.command('preview','paid');service.tick(time);service.command('begin','fastest')
-    for i=1,4 do service.tick(time) end
-    service.incoming(hpraw)
-    service.manual_input('down') -- manual browse remains available
-    service.outgoing(0x05B,option(2,hp40.index,1))
-    service.reply(0x05C,string.rep('\0',36))
-    local count=#keys;time=time+2;service.tick(time);assert(#keys==count)
-    service.text("It costs 500 gil to teleport to Home Point #1 in Mhaura.")
-    time=time+1;service.tick(time);assert(keys[#keys]=='up' and #keys==count+1)
-    time=time+1;service.tick(time);assert(keys[#keys]=='enter' and #keys==count+2)
-    service.outgoing(0x05B,option(2,hp40.index,0))
-    balance=8500;current=hp40;assert(service.zone_changed(hp40.zone))
-    service.tick(time);time=time+4;service.tick(time);service.tick(time);service.tick(time)
-    assert(service.view().last.success and service.view().last.gil==500)
-    -- Candidate route drives the native chapter, but a wrong actual target
-    -- stops the journey. Manual payment keeps the real menu visible.
-    balance=9000;current=hp;service.command('menunav','on');service.command('nativepay','off')
-    service.command('preview','destination');service.tick(time);service.command('begin','fastest')
-    for i=1,4 do service.tick(time) end
-    assert(service.incoming(hpraw)~=true)
-    -- Retail may emit the initial HP chapter action immediately on menu open.
-    -- It must acknowledge the chapter without sending a duplicate Enter.
-    local beforeChapter=#keys
-    service.outgoing(0x05B,option(8,0,1))
-    service.reply(0x05C,hpReply)
-    time=time+1;service.tick(time);assert(keys[#keys]=='down' and #keys==beforeChapter+1)
-    time=time+1;service.tick(time);assert(keys[#keys]=='down')
-    service.outgoing(0x05B,option(2,hp40.index,1))
-    count=#keys;assert(not service.view().active and #injected==0 and #released==0)
-    -- Automatic cross-zone travel: the menu is hidden from the client and
-    -- answered by packet. The server below replies to each automated 0x05B
-    -- and zones the character after the final one, as retail does.
-    service.command('nativepay','on')
-    local function start_paid()
-        injected,released={},{};game.safe=false -- hidden menu: client menu state must not matter
-        balance=9000;current=hp
-        service.command('preview','paid');service.tick(time);service.command('begin','fastest')
-        for i=1,4 do service.tick(time) end
-        assert(service.incoming(hpraw)==true)
-    end
-    local function exchange(silentAt,untilTime)
-        local seen=0;local stopAt=time+untilTime
-        while time<stopAt and service.view().active do
-            time=time+.05;service.tick(time)
+    service.incoming(hpraw);service.command('cancel')
+    assert(#injected==0 and #released==0 and #sent==0 and not service.view().active)
+    -- Automatic warps against a simulated server: talk opens the menu, each
+    -- automated answer and each 0x05C request gets a 0x05C, and the paying
+    -- answer changes the zone.
+    service.command('auto','on');assert(service.view().settings.menunav==1 and service.view().settings.nativepay==1)
+    local seen,silent,hidden
+    local function run(seconds)
+        local stop=time+seconds
+        while time<stop do
+            time=time+.05
+            local due={};for i=#timers,1,-1 do if timers[i].at<=time then table.insert(due,1,table.remove(timers,i)) end end
+            for _,t in ipairs(due) do t.fn() end
             while seen<#injected do
                 seen=seen+1;local q=injected[seen]
-                if q.kind==silentAt then return end
-                if (q.kind=='chapter' or q.kind=='select') and q.automated then service.reply(0x05C,string.rep('\0',32)) end
-                if q.kind=='select' and not q.automated then return true end
+                if q.id==0x01A then if silent~='talk' then hidden=service.incoming(hpraw) end
+                elseif q.id==0x05B and q.f['Automated Message'] and silent~=q.f['Option Index'] then service.reply(0x05C,string.rep('\0',32))
+                elseif q.id==0x05C then service.reply(0x05C,string.rep('\0',32)) end
             end
+            service.tick(time)
         end
     end
-    local function kinds() local r={};for _,q in ipairs(injected) do r[#r+1]=q.kind end;return table.concat(r,',') end
-    start_paid();count=#keys;assert(exchange(nil,10))
-    assert(kinds()=='update,chapter,map,select,select' and injected[5].index==hp40.index and injected[5].automated==false)
-    assert(service.view().active.wait.committed and #keys==count)
-    service.manual_input('other');assert(service.view().active) -- too late to cancel
-    balance=8500;current=hp40;assert(service.zone_changed(hp40.zone))
-    service.tick(time);time=time+4;service.tick(time);service.tick(time);service.tick(time)
-    assert(service.view().last.success and service.view().last.gil==500 and #released==0)
-    -- No reply after the selection (the test.15 failure): never pays, and the
-    -- hidden event is closed exactly once.
-    start_paid();exchange('select',10)
-    for i=1,200 do time=time+.05;service.tick(time) end
-    assert(not service.view().active and kinds()=='update,chapter,map,select')
-    assert(#released==1 and released[1].id==hpn.id and released[1].menu==8700)
-    local said=table.concat(chat,'\n')
-    assert(said:find('select_reply',1,true) and said:find('sent: update chapter map select | replies=1 reopened=0 | client: none',1,true))
-    -- The same menu arriving twice stays hidden and does not restart.
-    start_paid();time=time+.05;service.tick(time);assert(service.incoming(hpraw)==true and #injected==2)
-    assert(exchange(nil,10) and kinds()=='update,chapter,map,select,select');service.command('cancel')
-    -- Automatic opening uses the talk packet, never Enter, for a hidden menu.
-    game.safe=true;game.target=hpn;service.command('openmenu','on')
-    service.command('preview','paid');service.tick(time);service.command('begin','fastest')
-    for i=1,4 do service.tick(time) end
-    count=#keys;for i=1,40 do time=time+.05;service.tick(time) end
-    assert(#talked==1 and talked[1].id==hpn.id and #keys==count and service.view().active)
-    service.command('cancel');service.command('openmenu','off')
-    -- Player cancel, a key press and a server event skip also close it.
-    start_paid();service.command('cancel');assert(#released==1 and not service.view().active)
-    start_paid();time=time+1;service.manual_input('other');assert(#released==1 and not service.view().active)
-    start_paid();service.interrupt(0x052,string.char(0,0,0,0,1,0,0,0));assert(service.view().active)
-    service.interrupt(0x052,string.char(0,0,0,0,2,0,0,0));assert(#released==1 and not service.view().active)
-    -- The client's own packets cannot invalidate the hidden exchange.
-    start_paid();time=time+.05;service.tick(time);service.outgoing(0x01A,string.rep('\0',16))
-    assert(exchange(nil,10));service.command('cancel');game.safe=true
-    service.command('menunav','off');service.command('nativepay','off');balance=9000;current=hp
+    local function launch(where)
+        injected,released,timers={},{},{};seen,silent,hidden=0,nil,nil
+        balance=9000;current=hp;chat={}
+        service.command('preview',where);service.tick(time);service.command('begin','fastest')
+        for i=1,4 do service.tick(time) end
+    end
+    local function ids() local r={};for _,q in ipairs(injected) do r[#r+1]=('%03X'):format(q.id)..(q.id==0x05B and ':'..q.f['Option Index'] or '') end;return table.concat(r,' ') end
+    launch('paid');run(3)
+    assert(hidden==true and ids()=='01A 016 05B:8 114 05B:2 05B:2',ids())
+    assert(injected[6].f['_unknown1']==hp40.index and injected[6].f['Automated Message']==false and injected[5].f['Automated Message']==true)
+    assert(service.view().active.wait.committed)
+    balance=8500;current=hp40;assert(service.zone_changed(hp40.zone));run(5)
+    assert(service.view().last.success and service.view().last.gil==500 and #released==0 and not service.view().active)
+    -- Same-zone move with landing data and a separate completion.
+    launch('same');run(4)
+    assert(ids()=='01A 016 05B:8 114 05B:2 05C 05B:3',ids())
+    assert(injected[6].f['Zone']==hp.zone and math.abs(injected[6].f['X']-hp1.x)<.01)
+    current=hp1;run(5);assert(service.view().last.success and #released==0)
+    -- No reply to the selection: closed, retried once, then stopped unpaid.
+    launch('paid');silent=2;run(15)
+    assert(not service.view().active and #released==2)
+    for _,q in ipairs(injected) do assert(not(q.id==0x05B and q.f['Automated Message']==false)) end
+    assert(table.concat(chat,'\n'):find('WARP diagnostic: hp menu=8700',1,true))
+    -- Fare above the plan at menu time: closed before any choice.
+    launch('paid');balance=499;run(3)
+    assert(ids()=='01A' and #released==1 and not service.view().active)
+    -- Cancel mid-exchange closes the event; late timers do nothing.
+    launch('paid');silent=8;run(1);service.command('cancel');local n=#injected;run(10)
+    assert(#released==1 and #injected==n and not service.view().active)
+    -- Client packets are irrelevant during an automatic warp.
+    launch('paid');run(.3);service.outgoing(0x01A,string.rep('\0',16));run(3);assert(service.view().active.wait.committed)
+    service.command('cancel');service.command('auto','off');balance=9000;current=hp
 
     assert(p.set('auto','on'));assert(p.snapshot().settings.auto==1)
     assert(p.set('openmenu','on'));assert(p.snapshot().settings.openmenu==1)

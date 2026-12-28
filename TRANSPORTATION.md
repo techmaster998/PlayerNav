@@ -468,3 +468,30 @@ Incoming menu replies are accepted by the automation controller only when their 
 - A failed exchange prints one `HP diagnostic` line: how the menu was opened,
   packets sent, replies received and any packets the client sent itself.
 - Not yet verified in the retail client.
+
+
+## 0.9.0-test.18: AutoAttack warp method replaces menu automation
+
+- Automatic Home Point and Survival Guide warps now use a port of AutoAttack's
+  "aa nav" runner (itself a port of SuperWarp): talk to the NPC by packet, hide
+  the menu, answer it by packet, wait for the zone change. This covers Home
+  Points to another zone, same-zone Home Points with known landing data, and
+  Survival Guides paid with gil or tabs. New file: `modules/transport_warp.lua`.
+- Removed: Enter-key opener, cursor-key menu driver, the test.16/17 packet driver
+  and the regional menu-order catalog (`transport_automation.lua`,
+  `transport_menu_driver.lua`, `transport_packet_driver.lua`,
+  `transport_menu_catalog.lua`). Regional menu sorting no longer matters.
+- Packet steps are scheduled the way AutoAttack does it, with its 3s reply limit
+  and one automatic retry. There is never a retry after the paying packet.
+- Unlock, source and fare are checked when the menu opens, before any choice.
+  The fare and trip limits are checked again right before paying.
+- No keys are pressed during a warp, so window focus, chat and key presses no
+  longer affect it. `//pn stop` cancels and closes the event.
+- `openmenu`, `menunav` and `nativepay` are replaced by
+  `//pn transport auto on|off` (one Auto warp button). It is on when menunav and
+  nativepay were both on. Off means you use the visible game menu yourself;
+  key presses no longer cancel a manual warp.
+- Same-zone Home Points without landing data still use the visible menu.
+- A failed warp prints a `WARP diagnostic:` line listing every step.
+- Supersedes the native-input and no-injection statements above. Not yet
+  verified in the retail client.

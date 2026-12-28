@@ -1,6 +1,6 @@
--- Multimodal coordinator: optional automatic menu navigation and payment.
--- Cross-zone Home Points use a hidden packet exchange; Survival Guides,
--- same-zone Home Points and manual payment use the real, visible game menu.
+-- Multimodal coordinator. Automatic Home Point and Survival Guide warps run
+-- through transport_warp.lua (AutoAttack's method). With automatic warps off,
+-- the player uses the visible game menu and this file only observes it.
 -- Walking and arrival use the existing live PlayerNav follower.
 return function(api)
     local dir=api.root..'modules/'
@@ -11,10 +11,9 @@ return function(api)
     local planner=assert(loadfile(dir..'transport_planner.lua'))()
     local atlasLib=assert(loadfile(dir..'transport_atlas.lua'))()
     local menus=assert(loadfile(dir..'transport_menus.lua'))()
-    local opener=assert(loadfile(dir..'transport_automation.lua'))()
-    local menuCatalog=assert(loadfile(dir..'transport_menu_catalog.lua'))()
-    local menuDriver=assert(loadfile(dir..'transport_menu_driver.lua'))()
-    local packetDriver=assert(loadfile(dir..'transport_packet_driver.lua'))()
+    local warpLib=assert(loadfile(dir..'transport_warp.lua'))()
+    local landings=assert(loadfile(dir..'transport_samezone.lua'))()
+    local warp
     local lastJourney,atlasSerial=nil,0
     local connect=assert(loadfile(dir..'transport_connect.lua'))()
     local fingerprint=assert(loadfile(dir..'gate_routes.lua'))().fingerprint
@@ -115,13 +114,7 @@ return function(api)
     end
     local function cancel(message,quiet)
         local walking=active and active.walking
-        -- A hidden event has no menu the player could close. End it on the
-        -- server, unless the warp has already moved the character.
-        local w=active and active.wait
-        if w and w.hidden and not w.zoneAt and api.zone()==w.hidden.zone and api.transport_release then
-            log.event('HP_PACKET','releasing hidden menu')
-            if not api.transport_release(w.hidden) then tell('Could not close the Home Point event automatically.') end
-        end
+        if warp then warp.stop() end
         if active then
             log.finish('STOP',active.spentGil,active.spentTabs,message or 'Stopped')
             lastJourney={dest=active.dest,elapsed=api.clock()-active.started,success=false,gil=active.spentGil,tabs=active.spentTabs}
@@ -135,75 +128,21 @@ return function(api)
         if not active and not job then preview=nil;lastJourney=nil end
     end
     function M.logout() M.stop();probe.stop();if profile then profile.reset_session() end end
-    -- The opening menu is hidden during a packet exchange, so client menu,
-    -- focus and chat state say nothing about it. Check the event identity.
-    local function packet_safety(w)
-        if api.identity()~=active.identity then return false,'player/session identity changed' end
-        if api.zone()~=w.menu.zone then return false,'zone changed' end
-        local npc=api.npc(w.menu.index)
-        if not npc or npc.id~=w.menu.id then return false,'Home Point is no longer nearby' end
-        return true
-    end
-    local function stop_menu(w,why)
-        if w and w.driver and w.driver.stage~='done' and w.driver.stage~='stopped' then
-            menuDriver.abort(w.driver,why);tell(why..' Continue in the game menu manually.')
-        end
-    end
-    function M.manual_input(key)
-        local w=active and active.wait
-        if not w then return end
-        if w.lastKey==key and api.clock()-(w.lastKeyAt or 0)<.3 then return end
-        -- Manual Home Point fare approval is user-controlled; inspect the actual menu packet instead.
-        if w.driver and w.driver.stage=='manual' then return end
-        -- The final packet is already sent; a key press cannot take it back.
-        if packetDriver.status(w.packetDriver)=='zoning' then return end
-        return cancel('Manual input interrupted automatic transportation. Close the visible game menu if it remains open, then preview again.')
-    end
-    function M.text(original)
-        local w=active and active.wait
-        if not w or type(original)~='string' then return end
-        local line=original:gsub('[%c]',' '):gsub('%s+',' '):lower()
-        local kind
-        if line:find('before you lies a survival guide',1,true) then kind='intro'
-        elseif line:find('adventurers may travel to the location of any previous books visited',1,true) then kind='explanation'
-        elseif menus.hp_quote(original,w.leg.target.location,w.leg.gil) then kind='quote'
-        end
-        if kind then
-            if kind=='intro' then w.introAt=api.clock() end
-            if w.driver then menuDriver.text(w.driver,kind,api.clock());log.event('MENU_TEXT',kind) end
-        end
-    end
     function M.outgoing(id,data,injected)
         if injected then return end
         probe.outgoing(id,data)
         local w=active and active.wait
         if not w then return end
-        if packetDriver.running(w.packetDriver) then
-            -- The client has no menu for this event, so none of its own
-            -- packets belong to the exchange or may invalidate it.
-            w.clientPackets=w.clientPackets..(' %03X'):format(id)
-            log.event('HP_PACKET',('client packet 0x%03X ignored during hidden exchange'):format(id))
-            return
-        end
+        if w.auto then return end -- the client has no part in an automatic warp
         -- A fresh genuine NPC interaction invalidates any previous menu
         -- evidence, even if the next event is not a transport menu.
         if id==0x01A and not w.committed and not w.sameCompleted then
             w.menuVerified=false;w.menu=nil;w.selected=nil;w.sameMenu=nil
             w.sameSelected=nil;w.sameRequested=nil;w.sameCompleted=nil;w.arrivedAt=nil
-            -- Our own Enter also produces 0x01A; do not re-arm the opener.
-            w.opening=nil;w.driver=nil
             return
         end
         if not w.menuVerified or not w.menu then return end
         local action,index,currency=registryLib.native_option(id,data,w.menu)
-        if w.driver and action then
-            menuDriver.action(w.driver,action,index==w.leg.target.location.index,api.clock())
-            if w.driver.stage=='stopped' then
-                log.event('MENU_ACTION_ABORT',action..' '..tostring(index or ''))
-                return cancel('Unexpected or incorrect native menu action. Automatic travel stopped; close the visible game menu if needed.')
-            end
-            log.event('MENU_ACTION',action..' '..tostring(index or ''))
-        end
         if action=='cancel' then
             return cancel('Native transportation menu was cancelled. Preview again from your current position.')
         end
@@ -224,7 +163,6 @@ return function(api)
             w.sameSelected=point==w.leg.target.location.index
             w.sameRequested=nil;w.sameCompleted=nil;w.arrivedAt=nil
         elseif same=='request' then
-            if w.driver then menuDriver.action(w.driver,'same_request',true,api.clock()) end
             w.sameRequested=w.sameSelected;w.sameCompleted=nil
         elseif same=='complete' then
             w.sameCompleted=w.sameRequested
@@ -232,43 +170,29 @@ return function(api)
     end
     function M.reply(id,data)
         probe.reply(id,data)
-        local w=active and active.wait
-        if w and w.menuVerified and w.packetDriver and id==0x05C then
-            -- AutoAttack advances on packet ID alone; 0x05C does not need
-            -- to repeat the opening-menu identity or pass a payload-size gate.
-            local stage=packetDriver.status(w.packetDriver)
-            w.replies=w.replies+1
-            local reply=packetDriver.reply(w.packetDriver,api.clock())
-            if reply=='chapter' then log.event('HP_PACKET','chapter reply')
-            elseif reply=='select' then log.event('HP_PACKET','destination selection reply')
-            else
-                log.event('HP_PACKET',('unmatched 0x05C bytes=%d stage=%s'):format(type(data)=='string' and #data or 0,tostring(stage)))
-            end
-            return
-        end
-        if w and w.menuVerified and w.driver and id==0x05C and registryLib.reply_matches(data,w.menu) then
-            menuDriver.reply(w.driver,api.clock(),w.leg.kind=='sg' and registryLib.sg_reply_tabs(data) or nil)
-            log.event('MENU_REPLY',w.driver.stage)
-        end
+        if warp then warp.incoming(id,data) end
     end
+    -- 0x052/0x032: event release/skip and simple dialogue menus.
     function M.interrupt(id,data)
-        -- Generic client menu transitions may occur during a legitimate
-        -- event. Only 0x052 type 2 (event skipped: hit, moved, ...) ends a
-        -- hidden exchange.
-        local w=active and active.wait
-        if w and packetDriver.running(w.packetDriver) and packetDriver.status(w.packetDriver)~='zoning' and
-            id==0x052 and type(data)=='string' and #data>=5 and data:byte(5)%16==2 then
-            return cancel('The Home Point event was interrupted by the server. Preview again from your position.')
-        end
+        if warp then return warp.incoming(id,data) end
     end
     function M.busy() return active~=nil or job~=nil end
+    local function fare_ok(w)
+        local p=snapshot();local gil=api.gil() or w.observation.gil
+        for _,c in ipairs(planner.price(w.leg.source.location,w.leg.target.location,p.discount,w.observation.free) or {}) do
+            if c.gil==w.leg.gil and c.tabs==w.leg.tabs and gil and c.gil<=gil and c.tabs<=p.tabs and
+                active.spentGil+c.gil<=active.capGil and active.spentTabs+c.tabs<=active.capTabs then return true end
+        end
+        return false,'The fare changed or exceeds your budget. Preview again.'
+    end
     -- Only called for the original menu-open packet. Live NPC and current
     -- zone identity are checked before any unlock state is updated. Returns
-    -- true when the client must not see the menu (packet exchange owns it).
+    -- true when the client must not see the menu (automatic warp owns it).
     function M.incoming(data)
+        if warp and warp.active() then return warp.incoming(0x034,data) end
         local packet=registryLib.decode_packet(data)
         if not packet then
-            if active and active.wait then cancel('Unrecognized provider menu packet. Automatic travel stopped; close the visible game menu if needed.') else M.interrupt() end
+            if active and active.wait then cancel('Unrecognized provider menu packet. Automatic travel stopped; close the visible game menu if needed.') end
             return
         end
         local npc=api.npc(packet.index)
@@ -281,17 +205,12 @@ return function(api)
         probe.menu(packet,npc,observed,why)
         if active and active.wait then
             local w=active.wait
-            if packetDriver.running(w.packetDriver) and packet.id==w.menu.id and packet.menu==w.menu.menu then
-                -- The same event opened again; keep it hidden, do not restart.
-                w.reopened=w.reopened+1;log.event('HP_PACKET','menu opened again; kept hidden')
-                return true
-            end
             if not observed or observed.source.id~=w.leg.source.id or
                 not registryLib.matches(w.leg.source.location,npc,w.leg.source) then
                 return cancel('Unexpected or unverified provider event. Automatic travel stopped; close the visible game menu if needed.')
             end
-            w.menuVerified=false;w.arrivedAt=nil;w.selected=nil;w.committed=nil;w.menu=nil;w.opening=nil
-            w.sameMenu=nil;w.sameSelected=nil;w.sameRequested=nil;w.sameCompleted=nil;w.driver=nil;w.packetDriver=nil;w.hidden=nil
+            w.menuVerified=false;w.arrivedAt=nil;w.selected=nil;w.committed=nil;w.menu=nil
+            w.sameMenu=nil;w.sameSelected=nil;w.sameRequested=nil;w.sameCompleted=nil
         end
         if not observed then return end
         local ok=profile.observe(observed)
@@ -305,36 +224,12 @@ return function(api)
                 for _,c in ipairs(price or {}) do
                     if c.gil==w.leg.gil and c.tabs==w.leg.tabs and c.gil<=p.gil and c.tabs<=p.tabs and
                         active.spentGil+c.gil<=active.capGil and active.spentTabs+c.tabs<=active.capTabs then
-                        w.menuVerified=true;w.menu=packet;w.menuSafetyDeadline=api.clock()+3;w.gilBefore=observed.gil;w.observation=observed
+                        w.menuVerified=true;w.menu=packet;w.gilBefore=observed.gil;w.observation=observed
                     end
                 end
                 if w.menuVerified then
                     if w.leg.kind=='hp' and w.leg.source.zone==w.leg.target.zone then w.sameMenu=packet end
-                    local path,err
-                    if active.menunav and active.nativepay and w.leg.kind=='hp' and w.leg.source.zone~=w.leg.target.zone then
-                        if not api.transport_packet or not api.transport_release then return cancel('Outgoing Home Point packet support is unavailable.') end
-                        w.packetDriver=packetDriver.start(w.menu,w.leg.target.location,active.nativepay,api.clock())
-                        if not w.packetDriver then return cancel('Could not initialize the Home Point packet sequence.') end
-                        w.replies=0;w.reopened=0;w.sentPackets='';w.clientPackets=''
-                        w.hidden={id=packet.id,index=packet.index,zone=packet.zone,menu=packet.menu}
-                        log.event('HP_PACKET','opening menu hidden from client')
-                        tell('Using AutoAttack-style Home Point packet navigation: '..w.leg.target.location.name..'.')
-                        return true
-                    end
-                    if active.menunav then
-                        path,err=menus.sequence(menuCatalog,registry,observed.states,w.leg.source.location,w.leg.target.location)
-                        if not path then return cancel((err or 'No verified regional menu route.')..' Automatic travel will not guess menu positions; set the provider menu to regional sorting and preview again.') end
-                        if not api.native_key or not api.native_menu_state then return cancel('Native menu input is unavailable; automatic travel stopped before selecting a menu option.') end
-                    end
-                    if (path or active.nativepay) and api.native_key and api.native_menu_state then
-                        w.driver=menuDriver.start(w.leg.kind,path,active.nativepay,api.clock())
-                        if w.introAt and api.clock()-w.introAt<5 then menuDriver.text(w.driver,'intro',api.clock()) end
-                        if path then tell('Navigating native regional menu: '..w.leg.target.location.name..'.')
-                        else tell('Choose '..w.leg.target.location.name..' manually; automatic payment needs verified selection and fare.') end
-                        if err then tell(err) end
-                    else
-                        tell('Unlock and funds verified. Choose '..w.leg.target.location.name..' in the game menu; check fee before accepting.')
-                    end
+                    tell('Unlock and funds verified. Choose '..w.leg.target.location.name..' in the game menu; check fee before accepting.')
                     local h=w.hint
                     if h then tell('Menu: '..h.entry..' > '..(h.region and (h.region..' > ') or '')..h.area..(h.point and (' > '..h.point) or '')..' > '..h.confirm..' ('..h.payment..').') end
                 else
@@ -371,7 +266,7 @@ return function(api)
         if result.gil>math.min(p.gil,p.settings.gil) or result.tabs>math.min(p.tabs,p.settings.tabs) then return tell('Budget or balance changed; preview again.') end
         active={legs=planner.legs(result,preview.graph,p),graph=preview.graph,plan=result,index=1,
             capGil=math.min(p.settings.gil,result.gil),capTabs=math.min(p.settings.tabs,result.tabs),spentGil=0,spentTabs=0,legStarted=api.clock(),
-            auto=false,menunav=p.settings.menunav==1,nativepay=p.settings.nativepay==1,openmenu=p.settings.openmenu==1 or p.settings.menunav==1,identity=api.identity(),started=api.clock(),dest=result.destination or preview.dest}
+            auto=p.settings.menunav==1 and p.settings.nativepay==1,identity=api.identity(),started=api.clock(),dest=result.destination or preview.dest}
         if not result.atlas then atlasSerial=atlasSerial+1;result.atlas=atlasLib.build(result,preview.graph,-atlasSerial) end
         active.atlas=result.atlas
         preview=nil
@@ -399,11 +294,46 @@ return function(api)
             if z~=w.leg.target.zone or not w.menuVerified or not w.committed then
                 cancel('Unexpected or unverified warp; transportation stopped.');return true
             end
-            packetDriver.zoned(w.packetDriver)
+            if warp then warp.zoned() end
             w.zoneAt=api.clock();return true
         end
         if job or (active and active.verify) then cancel('Zone changed during transportation verification.');return true end
         if preview then preview=nil end
+    end
+    -- Hand the leg to AutoAttack's warp runner. The menu it opens must match
+    -- the plan (source, unlock, fare) before any choice is sent.
+    local function auto_warp(w,npc)
+        warp=warp or warpLib.new({send=api.warp_send,target=api.warp_target,release=api.warp_release,
+            schedule=api.schedule,player=api.warp_player,zone=api.zone,mob=api.npc,dismount=api.warp_dismount,
+            stop=api.warp_stop,clock=api.clock,log=log.event})
+        local leg=w.leg;local target=leg.target.location
+        local same=leg.source.zone==leg.target.zone
+        w.auto=true
+        return warp.start({kind=leg.kind,npc={id=npc.id,index=npc.index,name=npc.name},target=target,tabs=leg.tabs>0,
+            landing=same and landings[target.index] or nil,
+            verify=function(data)
+                local packet=registryLib.decode_packet(data)
+                if not packet then return false,'Unrecognized warp menu.' end
+                local live=api.npc(packet.index)
+                local observed,why=registryLib.observe(registry,packet,live,api.zone())
+                probe.menu(packet,live,observed,why)
+                if not observed then return false,'Unverified warp menu: '..tostring(why) end
+                profile.observe(observed)
+                if observed.source.id~=leg.source.id then return false,'This is not the planned warp point.' end
+                if observed.states[leg.target.id]~='U' then return false,target.name..' is not unlocked.' end
+                w.menu=packet;w.gilBefore=observed.gil;w.observation=observed
+                local ok,reason=fare_ok(w)
+                if not ok then return false,reason end
+                w.menuVerified=true;return true
+            end,
+            authorize=function() return fare_ok(w) end,
+            committed=function() w.selected=true;w.committed=true end,
+            landed=function() w.sameCompleted=true end,
+            notice=tell,
+            failed=function(why,diagnostic)
+                tell(diagnostic)
+                if active and active.wait==w then cancel(why..' Preview again to retry.') end
+            end})
     end
     local function approach_provider(leg,now)
         local p=snapshot();local source,target=leg.source.location,leg.target.location
@@ -434,9 +364,11 @@ return function(api)
         end
         active.verifiedTarget=nil
         active.wait=w;api.set_task('transport_wait','Waiting for '..source.kind:upper()..' selection')
-        if active.openmenu and api.native_state and api.native_target and api.native_enter and api.native_dismount then
-            w.opening=opener.start(npc,now)
-            if w.opening then tell('Opening the native provider menu if the game is ready.') end
+        local possible=leg.source.zone~=leg.target.zone or (leg.kind=='hp' and landings[target.index]~=nil)
+        if active.auto and possible and api.warp_send then
+            tell(('Warping: %s to %s | %dg / %d tabs.'):format(source.name,target.name,leg.gil,leg.tabs))
+            if not auto_warp(w,npc) then cancel('A warp is already running.') end
+            return
         end
         tell(('Dismount if mounted. Use %s, select %s. Estimated %dg / %d tabs; do not accept a higher fee. Navigation resumes after verified arrival.'):format(
             source.name,target.name,leg.gil,leg.tabs))
@@ -481,109 +413,9 @@ return function(api)
         if active.wait then
             local w=active.wait;local z=api.zone()
             if now>w.deadline then cancel('Warp handoff timed out.');return true end
-            if w.opening then
-                local source=w.leg.source
-                local ran,why=opener.tick(w.opening,now,{
-                    state=function()
-                        local s=api.native_state()
-                        if not s or api.identity()~=active.identity or not within(where(),source,2,1.5) then return end
-                        local n=api.find_npc(source.location,function(p,m) return registryLib.matches(p,m,source) end)
-                        local me=where()
-                        if n and within({zone=z,x=n.x,y=n.y,z=n.z},me,6,2) then s.npc=n end
-                        return s
-                    end,
-                    target=api.native_target,enter=function()
-                        -- A hidden menu must be opened by packet: after a real
-                        -- Enter the client itself waits for that menu.
-                        if api.transport_talk and active.menunav and active.nativepay and w.leg.kind=='hp' and
-                            w.leg.source.zone~=w.leg.target.zone then
-                            w.openedBy='packet';log.event('HP_PACKET','talk')
-                            return api.transport_talk(w.opening.npc)
-                        end
-                        w.openedBy='enter';w.lastKey='enter';w.lastKeyAt=now;return api.native_enter()
-                    end,dismount=api.native_dismount
-                })
-                if not ran then return cancel((why or 'Automatic opening unavailable.')..' Transportation stopped; close any visible menu and retry.') end
-            end
-            if packetDriver.running(w.packetDriver) then
-                local ran,why=packetDriver.tick(w.packetDriver,now,{
-                    safe=function() return packet_safety(w) end,
-                    packet=function(kind,menu,index,automated)
-                        log.event('HP_PACKET',('send %s index=%s automated=%s'):format(kind,tostring(index or 0),tostring(automated==true)))
-                        local ok=api.transport_packet(kind,menu,index,automated)
-                        w.sentPackets=w.sentPackets..' '..kind..(ok and '' or '(failed)')
-                        return ok
-                    end,
-                    payment=function()
-                        local p=snapshot();local gil=api.gil()
-                        if not (active.nativepay and gil~=nil and gil>=w.leg.gil and w.leg.tabs==0 and
-                            active.spentGil+w.leg.gil<=active.capGil and active.spentTabs+w.leg.tabs<=active.capTabs and
-                            w.menuVerified and w.observation.states[w.leg.target.location.id]=='U') then return false end
-                        for _,fare in ipairs(planner.price(w.leg.source.location,w.leg.target.location,p.discount,w.observation.free) or {}) do
-                            if fare.gil==w.leg.gil and fare.tabs==w.leg.tabs then return true end
-                        end
-                        return false
-                    end
-                })
-                if not ran then
-                    -- One copyable line that says how far the exchange got.
-                    tell(('HP diagnostic: menu=%d npc=%d zone=%d opened=%s | sent:%s | replies=%d reopened=%d | client:%s'):format(
-                        w.menu.menu,w.menu.index,w.menu.zone,w.openedBy or 'player',w.sentPackets,w.replies,w.reopened,
-                        w.clientPackets=='' and ' none' or w.clientPackets))
-                    return cancel((why or 'Home Point packet sequence stopped.')..' Preview again to retry.')
-                end
-                if w.packetDriver.selected then w.selected=true end
-                if w.packetDriver.committed and not w.committed then
-                    w.committed=true;log.event('HP_PACKET','destination committed; waiting for zone change')
-                end
-            end
-            if w.driver and w.driver.stage~='stopped' and w.driver.stage~='done' then
-                local function payment(d)
-                    if not active.nativepay or not w.menuVerified or not w.selected or w.committed or w.sameRequested then return end
-                    local leg=w.leg;local p=snapshot()
-                    local liveGil=api.gil()
-                    if liveGil==nil or liveGil<leg.gil or leg.tabs>p.tabs or active.spentGil+leg.gil>active.capGil or active.spentTabs+leg.tabs>active.capTabs then return end
-                    if leg.kind=='hp' and not d.quote then return end
-                    if leg.kind=='sg' then
-                        -- The captured retail selection reply carries the
-                        -- tabs fee in its first word. Free-event layout is
-                        -- different and is deliberately manual until tested.
-                        if w.observation.free or d.sgTabs~=(p.discount and 10 or 50) then return end
-                    end
-                    for _,fare in ipairs(planner.price(leg.source.location,leg.target.location,p.discount,w.observation.free) or {}) do
-                        if fare.gil==leg.gil and fare.tabs==leg.tabs then return leg.tabs>0 and 'tabs' or 'gil' end
-                    end
-                end
-                local function safe()
-                    local s=api.native_menu_state()
-                    if not s or not s.safe or api.identity()~=active.identity or api.zone()~=w.menu.zone or not w.menuVerified then return false end
-                    if s.target and (s.target.id~=w.menu.id or s.target.index~=w.menu.index) then return false end
-                    local npc=api.npc(w.menu.index)
-                    return s.event and npc and npc.id==w.menu.id and npc.index==w.menu.index
-                end
-                -- The provider-open packet can arrive just before Windower's
-                -- menu/event state catches up. Wait briefly without sending
-                -- keys; retain a hard deadline and all identity checks.
-                local state=api.native_menu_state()
-                if api.identity()~=active.identity or api.zone()~=w.menu.zone or not w.menuVerified then
-                    return cancel('Native menu identity changed. Automatic travel stopped; close the visible game menu if it remains open.')
-                end
-                if state and state.target and (state.target.id~=w.menu.id or state.target.index~=w.menu.index) then
-                    return cancel('Native menu target changed. Automatic travel stopped; close the visible game menu if it remains open.')
-                end
-                if not safe() then
-                    if now<(w.menuSafetyDeadline or now) then return true end
-                    return cancel('Native menu safety did not become ready. Automatic travel stopped; close the visible game menu if it remains open.')
-                end
-                local ran,why=menuDriver.tick(w.driver,now,{safe=safe,payment=payment,key=function(key)
-                    w.lastKey=key;w.lastKeyAt=now;log.event('MENU_KEY',w.driver.stage..' '..key)
-                    return api.native_key(key)
-                end})
-                if not ran then return cancel((why or 'Menu navigation stopped.')..' Automatic travel stopped; close the visible game menu if it remains open.') end
-            end
             -- Same-zone movement alone cannot prove a teleport. Require
-            -- the manually selected destination and observed native request
-            -- and completion, in addition to a stable landing.
+            -- the selected destination and the completed exchange, in
+            -- addition to a stable landing.
             if w.menuVerified and within(where(),w.leg.target,8,2.5) and
                 (w.zoneAt or (w.leg.source.zone==w.leg.target.zone and w.sameCompleted)) then
                 w.arrivedAt=w.arrivedAt or now
@@ -636,7 +468,16 @@ return function(api)
             if not api.idle() or active then return tell('Stop navigation first.') end
             return plan(query,true,true)
         elseif action=='auto' then
-            return tell('Legacy auto setting ignored. Use //pn transport menunav on and //pn transport nativepay on for native input.')
+            if not api.idle() or active then return tell('Stop navigation first.') end
+            local v=query:lower()
+            if v~='on' and v~='off' then return tell('Use //pn transport auto on|off.') end
+            -- Stored as the two earlier settings so existing profiles carry over.
+            local ok,err=profile.set('menunav',v);if ok then ok,err=profile.set('nativepay',v) end
+            if not ok then return tell(err) end
+            preview=nil
+            return tell('Automatic warps '..v:upper()..(v=='on' and ': opens, chooses and pays within your limits.' or ': use the game menu yourself.'))
+        elseif action=='openmenu' or action=='menunav' or action=='nativepay' then
+            return tell('Replaced by one setting: //pn transport auto on|off.')
         elseif action=='menu' then
             local kind=query:lower()
             if kind~='hp' and kind~='sg' then return tell('Use //pn transport menu hp|sg for unlocked locations.') end
@@ -644,7 +485,7 @@ return function(api)
             local limit=math.min(#list,20)
             for i=1,limit do api.say(list[i].id..' | '..list[i].name) end
             return tell(('%d unlocked destinations (showing %d; use search for all). Not cursor order.'):format(#list,limit))
-        elseif action=='mode' or action=='gil' or action=='tabs' or action=='value' or action=='tabvalue' or action=='openmenu' or action=='menunav' or action=='nativepay' then
+        elseif action=='mode' or action=='gil' or action=='tabs' or action=='value' or action=='tabvalue' then
             if not api.idle() or active then return tell('Stop navigation first.') end
             local saved,err=profile.set(action,query:lower());if saved then preview=nil end
             return tell(saved and (action..' set to '..query..(err and (' ('..err..')') or '')) or err)
@@ -657,8 +498,8 @@ return function(api)
         local h,g=totals.hp,totals.sg
         tell(('%d unlocked, %d locked, %d unknown | %s | caps %dg / %d tabs'):format(h.U+g.U,h.L+g.L,h['?']+g['?'],p.settings.mode,p.settings.gil,p.settings.tabs))
         api.say(('Home Points: %d U / %d L / %d ? | Survival Guides: %d U / %d L / %d ?'):format(h.U,h.L,h['?'],g.U,g.L,g['?']))
-        api.say('Native menu opening: '..(p.settings.openmenu==1 and 'ON' or 'OFF')..'. Menu navigation: '..(p.settings.menunav==1 and 'ON' or 'OFF')..'. Automatic payment: '..(p.settings.nativepay==1 and 'ON' or 'OFF')..'.')
-        api.say('Open any Home Point and Survival Guide once to learn each network. //pn transport search, preview, goto, begin, mode, gil, tabs, value, tabvalue, openmenu, menunav, nativepay, menu, probe, cancel.')
+        api.say('Automatic warps: '..((p.settings.menunav==1 and p.settings.nativepay==1) and 'ON' or 'OFF')..'.')
+        api.say('Open any Home Point and Survival Guide once to learn each network. //pn transport search, preview, goto, begin, mode, gil, tabs, value, tabvalue, auto, menu, probe, cancel.')
     end
     local function search_all(query,category)
         local q=(query or ''):lower()

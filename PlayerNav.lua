@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.9.0-test.17'
+_addon.version = '0.9.0-test.18'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -2080,123 +2080,46 @@ do
             end
             return found
         end,
-        native_state=function()
-            local i,p=windower.ffxi.get_info(),windower.ffxi.get_player()
-            return {safe=i and i.logged_in==true and i.chat_open==false and i.menu_open==false and
-                    windower.has_focus and windower.has_focus()==true,
-                normal=p and p.status==0 and not previewState.mounts.riding(p),
-                mounted=previewState.mounts.riding(p),target=windower.ffxi.get_mob_by_target('t')}
+        -- Boundary for transport_warp.lua, matching AutoAttack's calls.
+        schedule=function(fn,seconds) coroutine.schedule(fn,seconds) end,
+        warp_player=function()
+            local p=windower.ffxi.get_player()
+            if p then return {index=p.index,status=p.status,mounted=previewState.mounts.riding(p)} end
         end,
-        native_menu_state=function()
-            local i,p=windower.ffxi.get_info(),windower.ffxi.get_player()
-            return {safe=i and i.logged_in==true and i.chat_open==false and i.menu_open==true and
-                    windower.has_focus and windower.has_focus()==true,
-                event=p and p.status==4, target=windower.ffxi.get_mob_by_target('t')}
-        end,
-        transport_packet=function(kind,menu,index,automated)
-            -- The opening menu was hidden from the client (see 0x034 below),
-            -- so menu_open and focus do not apply. Check the event identity.
-            local i,p=windower.ffxi.get_info(),windower.ffxi.get_player()
-            if not i or i.logged_in~=true or not p or type(menu)~='table' or
-                not menu.id or not menu.index or not menu.zone or not menu.menu then return false end
-            local npc=windower.ffxi.get_mob_by_index(menu.index)
-            if i.zone~=menu.zone or not npc or npc.id~=menu.id then return false end
-            local loaded,packets=pcall(require,'packets')
-            if not loaded or not packets or not packets.new or not packets.inject then return false end
-            local ok=pcall(function()
-                local packet
-                if kind=='update' then
-                    packet=packets.new('outgoing',0x016,{['Target Index']=p.index})
-                elseif kind=='chapter' then
-                    packet=packets.new('outgoing',0x05B,{
-                        ['Target']=menu.id,['Option Index']=8,['_unknown1']=0,
-                        ['Target Index']=menu.index,['Automated Message']=true,
-                        ['_unknown2']=0,['Zone']=menu.zone,['Menu ID']=menu.menu})
-                elseif kind=='map' then
-                    packet=packets.new('outgoing',0x114)
-                elseif kind=='select' and type(index)=='number' and index>=0 and index<=127 then
-                    packet=packets.new('outgoing',0x05B,{
-                        ['Target']=menu.id,['Option Index']=2,['_unknown1']=index,
-                        ['Target Index']=menu.index,['Automated Message']=automated==true,
-                        ['_unknown2']=0,['Zone']=menu.zone,['Menu ID']=menu.menu})
-                else error('Unsupported transportation packet action.') end
-                packets.inject(packet)
-            end)
-            return ok
-        end,
-        transport_talk=function(npc)
-            -- AutoAttack's NPC interaction packet, for a menu that stays hidden.
-            local i,p=windower.ffxi.get_info(),windower.ffxi.get_player()
-            local live=type(npc)=='table' and npc.index and windower.ffxi.get_mob_by_index(npc.index)
-            if not i or i.logged_in~=true or i.menu_open~=false or not p or p.status~=0 or
-                not live or live.id~=npc.id or not live.valid_target then return false end
-            local loaded,packets=pcall(require,'packets')
-            if not loaded or not packets or not packets.new or not packets.inject then return false end
+        warp_stop=function() stopmove() end,
+        warp_dismount=function() windower.send_command('input /dismount') end,
+        warp_send=function(id,fields)
+            local i=windower.ffxi.get_info()
+            if not i or i.logged_in~=true then return false end
             return (pcall(function()
-                packets.inject(packets.new('outgoing',0x01A,{
-                    ['Target']=npc.id,['Target Index']=npc.index,['Category']=0,['Param']=0,['_unknown1']=0}))
+                local packets=require('packets')
+                packets.inject(packets.new('outgoing',id,fields))
             end))
         end,
-        transport_release=function(menu)
-            -- End a hidden event the way AutoAttack/SuperWarp do: unlock the
-            -- client, then send the server the ordinary "cancel" answer.
-            local loaded,packets=pcall(require,'packets')
-            if not loaded or not packets or not packets.new or not packets.inject then return false end
+        warp_target=function(npc)
+            local me=windower.ffxi.get_mob_by_target('me')
+            if not me then return false end
             return (pcall(function()
+                local packets=require('packets')
+                packets.inject(packets.new('incoming',0x058,{
+                    ['Player']=me.id,['Target']=npc.id,['Player Index']=me.index}))
+            end))
+        end,
+        warp_release=function(npc,z,menu)
+            -- Unlock the client, then give the server the "cancel" answer.
+            local i=windower.ffxi.get_info()
+            if not i or i.logged_in~=true then return false end
+            return (pcall(function()
+                local packets=require('packets')
                 local inject=windower.packets.inject_incoming
-                local id=menu.menu
                 inject(0x052,string.char(0,0,0,0,0,0,0,0))
                 inject(0x052,string.char(0,0,0,0,1,0,0,0))
-                inject(0x052,string.char(0,0,0,0,2,id%256,math.floor(id/256)%256,0))
+                inject(0x052,string.char(0,0,0,0,2,menu%256,math.floor(menu/256)%256,0))
                 inject(0x052,string.char(0,0,0,0,1,0,0,0))
                 packets.inject(packets.new('outgoing',0x05B,{
-                    ['Target']=menu.id,['Option Index']=0,['_unknown1']=16384,
-                    ['Target Index']=menu.index,['Automated Message']=false,
-                    ['_unknown2']=0,['Zone']=menu.zone,['Menu ID']=menu.menu}))
+                    ['Target']=npc.id,['Option Index']=0,['_unknown1']=16384,['Target Index']=npc.index,
+                    ['Automated Message']=false,['_unknown2']=0,['Zone']=z,['Menu ID']=menu}))
             end))
-        end,
-        native_key=function(key)
-            if key~='up' and key~='down' and key~='enter' then return false end
-            local i,p=windower.ffxi.get_info(),windower.ffxi.get_player()
-            if not i or i.logged_in~=true or i.chat_open~=false or i.menu_open~=true or
-                not p or p.status~=4 or not windower.has_focus or not windower.has_focus() then return false end
-            -- Native client key input only. No injected or constructed protocol packets.
-            windower.send_command('setkey '..key..' down; wait 0.1; setkey '..key..' up')
-            return true
-        end,
-        native_target=function(npc)
-            -- Target the exact live entity by ID/index, not its display name.
-            -- Numbered Home Points are not reliably selectable with /target.
-            if type(npc)~='table' or type(npc.name)~='string' or not npc.id or not npc.index or
-                (npc.name~='Survival Guide' and npc.name~='Home Point' and
-                not npc.name:match('^Home Point #([1-9])$')) then return false end
-            local i,p=windower.ffxi.get_info(),windower.ffxi.get_player()
-            local me=windower.ffxi.get_mob_by_target('me')
-            if not i or i.logged_in~=true or i.chat_open~=false or i.menu_open~=false or
-                not p or p.status~=0 or not me or not me.id or not me.index or
-                not windower.has_focus or not windower.has_focus() then return false end
-            local live=windower.ffxi.get_mob_by_index(npc.index)
-            if not live or live.id~=npc.id or live.index~=npc.index or
-                live.name~=npc.name or not live.valid_target then return false end
-            local loaded,packets=pcall(require,'packets')
-            if not loaded or not packets or not packets.new or not packets.inject then return false end
-            local ok=pcall(function()
-                packets.inject(packets.new('incoming',0x058,{
-                    ['Player']=me.id,['Target']=live.id,['Player Index']=me.index}))
-            end)
-            return ok
-        end,
-        native_dismount=function()
-            local i,p=windower.ffxi.get_info(),windower.ffxi.get_player()
-            if not i or i.logged_in~=true or i.chat_open~=false or i.menu_open~=false or
-                not p or p.status~=0 or not windower.has_focus or not windower.has_focus() then return false end
-            windower.send_command('input /dismount');return true
-        end,
-        native_enter=function()
-            local i,p=windower.ffxi.get_info(),windower.ffxi.get_player()
-            if not i or i.logged_in~=true or i.chat_open~=false or i.menu_open~=false or
-                not p or p.status~=0 or not windower.has_focus or not windower.has_focus() then return false end
-            windower.send_command('setkey enter down; wait 0.1; setkey enter up');return true
         end,
         mark=destinations.get,marks=destinations.list,zones=function()return zones end,
         idle=function() return S==nil end,
@@ -2227,12 +2150,12 @@ do
             if blocked then return end
             local ok,result=pcall(previewState.transport.incoming,data)
             if not ok then journey.event('TRANSPORT_MENU_ERROR',tostring(result));previewState.transport.stop()
-            elseif result==true then return true end -- hidden: PlayerNav answers this menu by packet
+            elseif result==true then return true end -- hidden: answered by transport_warp.lua
         elseif id==0x05C then pcall(previewState.transport.reply,id,data)
-        elseif id==0x032 or id==0x052 then pcall(previewState.transport.interrupt,id,data) end
-    end)
-    windower.register_event('incoming text',function(original)
-        pcall(previewState.transport.text,original)
+        elseif id==0x032 or id==0x052 then
+            local ok,result=pcall(previewState.transport.interrupt,id,data)
+            if ok and result==true then return true end
+        end
     end)
     windower.register_event('outgoing chunk',function(id,data,modified,injected,blocked)
         if not injected and not blocked and (id==0x01A or id==0x05B or id==0x05C) then
@@ -2693,18 +2616,12 @@ end
 windower.register_event('addon command',command)
 windower.register_event('mouse',function(...)
     local kind=...
-    if (kind==1 or kind==4) and previewState.transport then pcall(previewState.transport.manual_input,'mouse') end
     if not gui then return end
     local ok,result=pcall(gui.mouse,...)
     if not ok then guiFailed(result);return end
     return result
 end)
 windower.register_event('keyboard',function(...)
-    local dik,pressed,flags,blocked=...
-    if pressed and not blocked and previewState.transport then
-        local key=({[200]='up',[208]='down',[28]='enter',[156]='enter'})[dik] or 'other'
-        pcall(previewState.transport.manual_input,key)
-    end
     if not gui then return end
     local ok,result=pcall(gui.keyboard,...)
     if not ok then guiFailed(result);return end
