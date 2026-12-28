@@ -123,7 +123,7 @@ function M.plan(graph,source,goal,profile,mode,pause)
                 add(l,e,time,0,0)
             end
             local p=node.location
-            if p and eligible(node) and not profile.disableWarps then
+            if p and graph.networks and graph.networks[p.kind] and eligible(node) and not profile.disableWarps then
                 hub(l,node,p.kind,graph.networks[p.kind] or {})
                 if p.kind=='hp' then
                     if p.group>0 then hub(l,node,'group:'..p.group,groups[p.group],p.group) end
@@ -153,15 +153,19 @@ function M.legs(plan,graph,profile)
     local result={}
     local seconds=0
     for _,e in ipairs(plan.edges) do
-        if e.kind=='hp' or e.kind=='sg' then
+        if e.kind~='walk' and e.kind~='cross' then
             result[#result+1]={kind='walk',target=graph.nodes[e.from],seconds=seconds}
-            result[#result+1]={kind=e.kind,source=graph.nodes[e.from],target=graph.nodes[e.to],gil=e.gil,tabs=e.tabs,seconds=e.seconds or 0}
+            result[#result+1]={kind=e.kind,source=graph.nodes[e.from],target=graph.nodes[e.to],gil=e.gil or 0,tabs=e.tabs or 0,extra=e.extra,seconds=e.seconds or 0}
             seconds=0
         else
             seconds=seconds+(e.seconds or (e.kind=='walk' and e.cost/(profile and profile.speed and profile.speed(graph.nodes[e.from].zone) or 4.5) or e.cost or 0))
         end
     end
-    if #plan.edges>0 then result[#result+1]={kind='walk',target=graph.nodes[plan.edges[#plan.edges].to],seconds=seconds} end
+    -- A Unity or Escha arrival is a destination in itself; its exact landing is
+    -- approximate, so do not walk to it when nothing follows.
+    local last=plan.edges[#plan.edges]
+    local there=last and last.extra and graph.nodes[last.to].location.landed
+    if last and not there then result[#result+1]={kind='walk',target=graph.nodes[plan.edges[#plan.edges].to],seconds=seconds} end
     return result
 end
 return M

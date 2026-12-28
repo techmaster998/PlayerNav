@@ -495,3 +495,51 @@ Incoming menu replies are accepted by the automation controller only when their 
 - A failed warp prints a `WARP diagnostic:` line listing every step.
 - Supersedes the native-input and no-injection statements above. Not yet
   verified in the retail client.
+
+
+## 0.9.0-test.19: Unity, Escha and Adoulin Waypoints
+
+- test.18 Home Point warps were confirmed working in the retail client.
+- New warp types, using the same hidden-menu runner and SuperWarp/AutoAttack
+  packets: Unity NPCs (49 zones, 100 accolades), Undulating Confluences and
+  Dimensional Portals into Escha - Zi'Tah, Escha - Ru'Aun and Reisenjima, the
+  confluences back out, Etched Rock to and from Reisenjima Sanctorium, Eschan
+  Portals / Ethereal Ingresses (silt), and Waypoints (kinetic units).
+- The planner mixes them with walking, Home Points and Survival Guides. Previews
+  list the extra currency. Gil and tab caps do not apply to these currencies.
+- Switches: `//pn transport unity|escha|waypoint on|off`, also under Trip
+  options. They need Auto warp ON. Search has Unity, Escha and Waypoints filters.
+- Unlocks are learned by opening one Waypoint, Eschan Portal or Unity NPC. Unity
+  zones without an unlock flag and Escha entrances are offered before that.
+- No Manager rebuild: `modules/transport_extra_data.lua` holds points placed on
+  the walk meshes and measured distances to zone lines, HP and SG.
+- Unity and Escha landings are accepted anywhere in the right zone; walking then
+  continues from the actual position.
+- Not included: leaving Reisenjima by its Dimensional Portal (destination not
+  known), Enigmatic Devices, rune waypoints and Proto-Waypoints. La Theine and
+  Konschtat portals are not reachable on foot in the current meshes, so routes
+  into Reisenjima use Tahrongi Canyon.
+- Costs shown are estimates (portal discounts are not modelled). The new types
+  are not yet verified in the retail client.
+
+
+## 0.9.0-test.20: Proto-Waypoints, Enigmatic Devices, Runic Portals, Abyssea, NPC search
+
+- Proto-Waypoints: from Ru'Lude Gardens, Selbina, Mhaura, Rabao and Norg to each
+  other and to the Geomagnetic Founts (kinetic units). One way for the fields.
+- Waypoints now include Lower Jeuno and the four one-way Enigmatic Devices (Rala
+  Waterways, Cirdas Caverns, Yorcia Weald, Outer Ra'Kaznar; 150 kinetic units).
+- Runic Portals: Whitegate to the six staging points (200 imperial standing, free
+  for captains) and back. The walk mesh does not join the stairs below the
+  Whitegate portal, so PlayerNav runs the last 8 yalms straight up them. With
+  assault orders active the portal opens another menu and the trip stops.
+- Abyssea: city NPCs to the field maws (200 cruor), maws in and out, and
+  confluxes inside the nine zones. Entry still needs the game's own requirements.
+  Empyreal Paradox is not included.
+- Search finds NPCs in every zone: about 4,200 in 242 zones, from
+  `modules/npc_directory.lua`. Select one to travel to it like a mark, or use
+  `//pn transport preview <NPC name>`. Doors, `???` spots and NPCs that cannot be
+  reached on the mesh are left out. Positions are server data, not live sightings.
+- Switches: `//pn transport unity|escha|waypoint|proto|runic|abyssea on|off`.
+- Currency amounts in previews are estimates; conflux and portal discounts are
+  not modelled. The new types are not yet verified in the retail client.

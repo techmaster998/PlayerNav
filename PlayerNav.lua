@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.9.0-test.18'
+_addon.version = '0.9.0-test.20'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -2073,10 +2073,10 @@ do
         speed=function(z) return previewState.mounts.expected(z) and 8.1 or 4.5 end,
         npc=function(i) return windower.ffxi.get_mob_by_index and windower.ffxi.get_mob_by_index(i) end,
         entities=function() return windower.ffxi.get_mob_array and windower.ffxi.get_mob_array() or {} end,
-        find_npc=function(p,matches)
+        find_npc=function(p,matches,object) -- object: portals and waypoints as well as people
             local found
             for _,n in pairs(windower.ffxi.get_mob_array and windower.ffxi.get_mob_array() or {}) do
-                if locations.npc(n) and matches(p,n) then if found then return end;found=n end
+                if (locations.npc(n) or (object and n.is_npc and n.valid_target and n.id and n.index)) and matches(p,n) then if found then return end;found=n end
             end
             return found
         end,
@@ -2087,6 +2087,7 @@ do
             if p then return {index=p.index,status=p.status,mounted=previewState.mounts.riding(p)} end
         end,
         warp_stop=function() stopmove() end,
+        warp_run=function(dx,dy) running=true;windower.ffxi.run(dx,dy) end,
         warp_dismount=function() windower.send_command('input /dismount') end,
         warp_send=function(id,fields)
             local i=windower.ffxi.get_info()

@@ -1,4 +1,5 @@
--- Home Point / Survival Guide warps, ported from AutoAttack's "aa nav" runner
+-- Menu-driven warps (Home Points, Survival Guides, Unity, Escha, Waypoints,
+-- Proto-Waypoints, Runic Portals, Abyssea), ported from AutoAttack's "aa nav" runner
 -- (nav.lua), itself a port of SuperWarp by Akaden. Packet order, waits and
 -- delays follow those addons. See transport-SuperWarp-LICENSE.txt.
 --
@@ -10,7 +11,7 @@
 --       player()->{index,status,mounted}, zone(), mob(index), dismount(),
 --       stop(), clock(), log(event,detail)
 local M={}
-local REPLY=0x05C
+local REPLY,RELEASE=0x05C,0x052
 -- wait: this incoming packet must arrive before the step is sent.
 -- delay: then wait this long. final: the event closes and money is spent.
 function M.steps(job,npc,zone,menu,player)
@@ -20,22 +21,65 @@ function M.steps(job,npc,zone,menu,player)
     end
     local t=job.target
     local update={id=0x016,name='update',fields={['Target Index']=player.index}}
-    local map={id=0x114,name='map',wait=REPLY}
+    local map={id=0x114,name='map'}
+    local function move(l)
+        return {id=0x05C,name='move',final=true,fields={['Target ID']=npc.id,['Target Index']=npc.index,
+            ['Zone']=zone,['Menu ID']=menu,['X']=l.x,['Y']=l.y,['Z']=l.z,['_unknown1']=l.code,['Rotation']=l.h}}
+    end
+    if job.kind=='unity' then
+        return {update,
+            {id=0x05B,name='chapter',fields=option(10,0,true)},
+            {id=0x05B,name='select',wait=REPLY,fields=option(7,0,true)},
+            {id=0x05B,name='warp',wait=REPLY,final=true,zoning=true,fields=option(t.index,0,false)}}
+    elseif job.kind=='escha' then
+        return {update,
+            {id=0x05B,name='select',fields=option(0,0,true)},
+            {id=0x05B,name='warp',wait=RELEASE,delay=.5,final=true,zoning=true,fields=option(job.option,0,false)}}
+    elseif job.kind=='eschan' then
+        local m=move(job.landing);m.wait=RELEASE
+        return {update,map,
+            {id=0x05B,name='select',delay=.2,fields=option(1,t.index,true)},m,
+            {id=0x05B,name='complete',wait=RELEASE,delay=1,fields=option(2,0,false)}}
+    elseif job.kind=='waypoint' then
+        -- Bits: 7 current waypoint, 4 destination group, 3 slot; cost above 5 blank bits.
+        local pick={id=0x05B,name='select',fields=option(job.current%128+t.group*128+(t.slot%8)*2048,job.cost*32,true)}
+        if job.landing then
+            local m=move(job.landing);m.wait=REPLY
+            return {map,update,pick,m,{id=0x05B,name='complete',wait=REPLY,delay=1,fields=option(t.done,0,false)}}
+        end
+        return {map,update,pick,{id=0x05B,name='warp',wait=REPLY,final=true,zoning=true,fields=option(t.index,0,false)}}
+    end
+    local function pair(first,second,wait,delay) -- one automatic answer, then the final one
+        return {id=0x05B,name='select',fields=option(first,0,true)},
+            {id=0x05B,name='warp',wait=wait,delay=delay,final=true,zoning=true,fields=option(second,0,false)}
+    end
+    if job.kind=='proto' then return {pair(t.index,t.index,REPLY)}
+    elseif job.kind=='abynpc' then return {update,pair(t.index,t.index,REPLY,1)}
+    elseif job.kind=='abygate' then return {update,pair(0,1,job.wait)}
+    elseif job.kind=='runicback' then return {pair(0,1,nil,1)}
+    elseif job.kind=='runic' then
+        return {{id=0x05B,name='warp',delay=1,final=true,zoning=true,fields=option(t.index+(job.free and 0 or 1000),0,false)}}
+    elseif job.kind=='conflux' then
+        local m=move(job.landing);m.wait=REPLY
+        return {{id=0x05B,name='select',fields=option(1,t.index,true)},m,
+            {id=0x05B,name='complete',wait=REPLY,delay=1,fields=option(t.index,0,false)}}
+    end
     if job.kind=='sg' then
+        map.wait=REPLY
         return {update,
             {id=0x05B,name='chapter',fields=option(7,0,true)},
             map,
             {id=0x05B,name='select',delay=.2,fields=option(1,0,true)},
             {id=0x05B,name='warp',wait=REPLY,final=true,zoning=true,fields=option(job.tabs and 257 or 1,t.index,false)}}
     end
+    map.wait=REPLY
     local q={update,
         {id=0x05B,name='chapter',fields=option(8,0,true)},
         map,
         {id=0x05B,name='select',delay=.2,fields=option(2,t.index,true)}}
     local l=job.landing
     if l then
-        q[5]={id=0x05C,name='move',wait=REPLY,final=true,fields={['Target ID']=npc.id,['Target Index']=npc.index,
-            ['Zone']=zone,['Menu ID']=menu,['X']=l.x,['Y']=l.y,['Z']=l.z,['_unknown1']=l.code,['Rotation']=l.h}}
+        q[5]=move(l);q[5].wait=REPLY
         q[6]={id=0x05B,name='complete',wait=REPLY,delay=1,fields=option(3,0,false)}
     else
         q[5]={id=0x05B,name='warp',wait=REPLY,final=true,zoning=true,fields=option(2,t.index,false)}
@@ -163,14 +207,13 @@ function M.new(host)
     function R.incoming(id,data)
         local c=cur
         if not c then return end
-        if id==REPLY then
-            trace(c,'reply')
-            local a=c.phase=='menu' and c.queue[c.i]
-            if a and a.wait==id then a.wait=nil;host.schedule(function() advance(c) end,0) end
-            return
-        end
-        if id==0x052 then
-            if c.phase=='menu' and #data>=5 and data:byte(5)%16==2 then
+        if id==REPLY or id==RELEASE then
+            local skipped=id==RELEASE and #data>=5 and data:byte(5)%16==2
+            if not skipped then
+                if id==REPLY or c.phase=='menu' then trace(c,id==REPLY and 'reply' or 'release-reply') end
+                local a=c.phase=='menu' and c.queue[c.i]
+                if a and a.wait==id then a.wait=nil;host.schedule(function() advance(c) end,0) end
+            elseif c.phase=='menu' then
                 trace(c,'event-skip')
                 host.schedule(function() retry(c,'The warp was interrupted.') end,0)
             end
@@ -179,12 +222,12 @@ function M.new(host)
         if id~=0x034 and id~=0x032 then return end
         if c.phase~='talk' then trace(c,'extra-menu');return true end
         local from=u32(data,5)
-        if from~=c.npc.id or id~=0x034 then
+        if from~=c.npc.id then
             -- Not our provider: leave that menu to the player.
             trace(c,'other-menu');fail(c,'A different menu opened.');return
         end
-        c.menu=u16(data,45);c.phase='menu';trace(c,'menu')
-        local ok,why=c.job.verify(data)
+        c.menu=u16(data,id==0x034 and 45 or 13);c.phase='menu';trace(c,'menu')
+        local ok,why=c.job.verify(data,id)
         if not ok then
             host.schedule(function() fail(c,why or 'The warp menu does not match the plan.') end,0)
             return true

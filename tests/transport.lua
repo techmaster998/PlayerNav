@@ -164,7 +164,12 @@ do
     -- migration tests above verify that real profiles default to full automation.
     service.command('auto','off')
     local npcResults=service.search('cur','npc')
-    assert(#npcResults==1 and npcResults[1].query=='npc:88:987' and npcResults[1].x==searchNpc.x)
+    local liveRows,otherZone=0,false
+    for _,r in ipairs(npcResults) do
+        if r.query=='npc:88:987' then liveRows=liveRows+1;assert(r.x==searchNpc.x) else assert(r.directory) end
+        if r.npc=='Curilla' and r.zone==233 then otherZone=true end
+    end
+    assert(liveRows==1 and otherZone) -- the visible NPC, plus the directory's Chateau entry
     assert(#service.search('cur','sg')==0)
     assert(#service.search('npc:88:987','npc')==1)
     local hpraw=string.rep('\0',4)..le(hpn.id,4)..bytes({hp.bit,hp1.bit,hp3.bit,hp40.bit,192},9000,0,true)..le(hpn.index,2)..le(hp.zone,2)..le(8700,2)..'\0\0'

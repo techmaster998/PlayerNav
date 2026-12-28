@@ -32,7 +32,8 @@ return function(graph,nav,load,zoneFile,start,goal,pause,speed)
     local a=load(start.zone,pause)
     if not a then return nil,'Current mesh unavailable.' end
     local startHash=nav.route_hash(a,pause)
-    if graph.meshes[start.zone]~=startHash then return nil,'Current mesh changed; rebuild transportation graph.' end
+    -- Zones that only extra warps reach are not in the Manager graph.
+    if graph.meshes[start.zone] and graph.meshes[start.zone]~=startHash then return nil,'Current mesh changed; rebuild transportation graph.' end
     for _,n in ipairs(graph.zones[start.zone] or {}) do
         if graph.nodes[n.id] and (n.location or n.kind=='exit') then
             local d=connect(a,start,n)
@@ -55,7 +56,7 @@ return function(graph,nav,load,zoneFile,start,goal,pause,speed)
     end
     local b=start.zone==goal.zone and a or load(goal.zone,pause)
     if not b then return nil,'Destination mesh unavailable.' end
-    if graph.meshes[goal.zone]~=nav.route_hash(b,pause) then return nil,'Destination mesh changed; rebuild transportation graph.' end
+    if graph.meshes[goal.zone] and graph.meshes[goal.zone]~=nav.route_hash(b,pause) then return nil,'Destination mesh changed; rebuild transportation graph.' end
     for _,n in ipairs(graph.zones[goal.zone] or {}) do
         if graph.nodes[n.id] and (n.location or n.kind=='entry') then
             local d=connect(b,n,goal)

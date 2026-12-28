@@ -606,11 +606,20 @@ return function(api,clock,path)
                 function()searchKind=kind;transportPage=1 end)
         end
         rows[#rows+1]=buttons
+        for _,group in ipairs({{{'unity','Unity'},{'escha','Escha'},{'waypoint','Waypoints'}},{{'proto','Proto'},{'runic','Runic'},{'abyssea','Abyssea'}}}) do
+            local more={}
+            for _,c in ipairs(group) do
+                local kind=c[1]
+                more[#more+1]=item(c[2],11,searchKind==kind and 'selected' or 'action','search-kind:'..kind,
+                    function()searchKind=kind;transportPage=1 end)
+            end
+            rows[#rows+1]=more
+        end
         local list=api.transport.search(q,searchKind)
-        local capacity=math.max(1,math.min(8,rowsAvailable-8))
+        local capacity=math.max(1,math.min(8,rowsAvailable-10))
         local pages=math.max(1,math.ceil(#list/capacity));transportPage=math.min(transportPage,pages)
         text(('%d results | Select to preview'):format(#list),'title')
-        local names={zone='Zone',mark='Mark',hp='HP',sg='SG',npc='NPC'}
+        local names={zone='Zone',mark='Mark',hp='HP',sg='SG',npc='NPC',unity='Unity',escha='Escha',waypoint='WP',proto='Proto',runic='Runic',abyssea='Abyssea'}
         for n=(transportPage-1)*capacity+1,math.min(#list,transportPage*capacity) do
             local p=list[n];local prefix=names[p.kind] or p.kind
             if p.unlock then prefix=prefix..' '..p.unlock end
@@ -648,6 +657,16 @@ return function(api,clock,path)
             cells(button(' Fastest ',15,'transport-fastest',function()api.command('transport','mode','fastest')end,not state.busy,cfg.mode=='fastest' and 'selected' or 'action'),
                   button(' Cheapest ',15,'transport-cheapest',function()api.command('transport','mode','cheapest')end,not state.busy,cfg.mode=='cheapest' and 'selected' or 'action'),
                   button(' Balanced ',15,'transport-balanced',function()api.command('transport','mode','balanced')end,not state.busy,cfg.mode=='balanced' and 'selected' or 'action'))
+            for _,group in ipairs({{{'unity','Unity'},{'escha','Escha'},{'waypoint','Waypoints'}},{{'proto','Proto'},{'runic','Runic'},{'abyssea','Abyssea'}}}) do
+                local others={}
+                for n,c in ipairs(group) do
+                    local kind,on=c[1],cfg[c[1]]==1
+                    others[#others+1]=button(' '..c[2]..': '..(on and 'ON ' or 'OFF '),n==3 and 17 or 13,'transport-'..kind,function()
+                        api.command('transport',kind,on and 'off' or 'on')
+                    end,not state.busy,on and 'good' or 'action')
+                end
+                cells((table.unpack or unpack)(others))
+            end
             line('Auto warp opens, chooses and pays within limits.','muted')
         end
     end
@@ -667,11 +686,12 @@ return function(api,clock,path)
             if transportPlan~=plan then transportPlan=plan;transportChoice=plan.mode end
             for _,mode in ipairs({'fastest','cheapest','balanced'}) do
                 local r=plan.results[mode];local v=mode
-                line(r.error and (mode..': unavailable') or ('%s | ~%s | %dg / %dt'):format(mode,duration(r.time),r.gil,r.tabs),
+                line(r.error and (mode..': unavailable') or ('%s | ~%s | %dg / %dt'):format(mode,duration(r.time),r.gil,r.tabs)..(r.extras and ' +' or ''),
                     r.error and 'muted' or transportChoice==mode and 'selected' or 'action',
                     not r.error and 'transport-choice:'..mode or nil,not r.error and function()transportChoice=v;if api.transport.select then api.transport.select(v) end end or nil)
             end
             route=plan.results[transportChoice]
+            if route and route.extras then line('Also uses: '..route.extras,'muted') end
             cells(button(' Begin journey ',27,'transport-begin',function()api.command('transport','begin',transportChoice)end,route and not route.error and not state.busy,'good'),
                   button(' Cancel ',19,'transport-cancel',function()api.command('transport','cancel')end,true))
             line((t.settings.menunav==1 and t.settings.nativepay==1) and 'Automatic warps' or 'Manual warps','muted')

@@ -16,7 +16,7 @@ function M.build(plan,graph,id)
     local leg=card(graph.nodes[plan.edges[1].from])
     for _,e in ipairs(plan.edges) do
         local b=graph.nodes[e.to]
-        if e.kind=='hp' or e.kind=='sg' then
+        if e.kind~='walk' and e.kind~='cross' then
             group=group+2;leg=card(b)
         elseif b.zone~=leg.zone then leg=card(b)
         else
