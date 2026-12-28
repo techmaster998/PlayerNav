@@ -1,7 +1,7 @@
 -- AutoAttack-style Home Point packet sequence for cross-zone travel.
 -- The host hides the opening 0x034 from the game client, so this driver is the
 -- only side answering the server event. Order (same as AutoAttack/SuperWarp):
---   update, chapter, [0x05C], map, select, [0x05C], final select, zone change.
+--   talk (host), update + chapter, [0x05C], map, select, [0x05C], final select, zone change.
 local M={}
 local function stop(d,why)
     d.stage='stopped';d.reason=why
@@ -52,8 +52,7 @@ function M.tick(d,now,io)
     local unpaid='Home Point fare or budget authorization failed before confirmation.'
     if d.stage=='update_due' then
         if not send('update',true) then return stop(d,failed) end
-        d.stage='chapter_due';d.due=now+.2;d.deadline=now+8
-    elseif d.stage=='chapter_due' then
+        -- Sent together, as AutoAttack does; no delay between them.
         if not send('chapter',true) then return stop(d,failed) end
         d.stage='chapter_reply';d.deadline=now+8
     elseif d.stage=='map_due' then

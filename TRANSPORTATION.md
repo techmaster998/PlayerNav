@@ -452,3 +452,19 @@ Incoming menu replies are accepted by the automation controller only when their 
 - Tests: end-to-end coordinator run against a simulated server, plus repairs to
   transport, transport_automation, transport_packet_driver and navigation_gui
   tests that were already failing. Not yet verified in the retail client.
+
+
+## 0.9.0-test.17: match AutoAttack's opening step (chapter_reply timeout)
+
+- Reported failure on the hidden exchange: timeout at `chapter_reply`, the first
+  reply. Packet fields and order already match AutoAttack; the remaining
+  differences were how the Home Point is opened and a 0.2s gap after the update.
+- For hidden cross-zone Home Point warps, PlayerNav now opens the Home Point with
+  the 0x01A talk packet instead of a real Enter key, which left the client
+  waiting for the menu being hidden. Other providers still use Enter.
+- The update and chapter packets are now sent together.
+- A repeated opening packet for the same menu stays hidden and no longer
+  restarts the sequence.
+- A failed exchange prints one `HP diagnostic` line: how the menu was opened,
+  packets sent, replies received and any packets the client sent itself.
+- Not yet verified in the retail client.

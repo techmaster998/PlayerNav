@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.9.0-test.16'
+_addon.version = '0.9.0-test.17'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -2123,6 +2123,19 @@ do
                 packets.inject(packet)
             end)
             return ok
+        end,
+        transport_talk=function(npc)
+            -- AutoAttack's NPC interaction packet, for a menu that stays hidden.
+            local i,p=windower.ffxi.get_info(),windower.ffxi.get_player()
+            local live=type(npc)=='table' and npc.index and windower.ffxi.get_mob_by_index(npc.index)
+            if not i or i.logged_in~=true or i.menu_open~=false or not p or p.status~=0 or
+                not live or live.id~=npc.id or not live.valid_target then return false end
+            local loaded,packets=pcall(require,'packets')
+            if not loaded or not packets or not packets.new or not packets.inject then return false end
+            return (pcall(function()
+                packets.inject(packets.new('outgoing',0x01A,{
+                    ['Target']=npc.id,['Target Index']=npc.index,['Category']=0,['Param']=0,['_unknown1']=0}))
+            end))
         end,
         transport_release=function(menu)
             -- End a hidden event the way AutoAttack/SuperWarp do: unlock the

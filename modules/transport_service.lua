@@ -181,6 +181,7 @@ return function(api)
         if packetDriver.running(w.packetDriver) then
             -- The client has no menu for this event, so none of its own
             -- packets belong to the exchange or may invalidate it.
+            w.clientPackets=w.clientPackets..(' %03X'):format(id)
             log.event('HP_PACKET',('client packet 0x%03X ignored during hidden exchange'):format(id))
             return
         end
@@ -236,6 +237,7 @@ return function(api)
             -- AutoAttack advances on packet ID alone; 0x05C does not need
             -- to repeat the opening-menu identity or pass a payload-size gate.
             local stage=packetDriver.status(w.packetDriver)
+            w.replies=w.replies+1
             local reply=packetDriver.reply(w.packetDriver,api.clock())
             if reply=='chapter' then log.event('HP_PACKET','chapter reply')
             elseif reply=='select' then log.event('HP_PACKET','destination selection reply')
@@ -279,6 +281,11 @@ return function(api)
         probe.menu(packet,npc,observed,why)
         if active and active.wait then
             local w=active.wait
+            if packetDriver.running(w.packetDriver) and packet.id==w.menu.id and packet.menu==w.menu.menu then
+                -- The same event opened again; keep it hidden, do not restart.
+                w.reopened=w.reopened+1;log.event('HP_PACKET','menu opened again; kept hidden')
+                return true
+            end
             if not observed or observed.source.id~=w.leg.source.id or
                 not registryLib.matches(w.leg.source.location,npc,w.leg.source) then
                 return cancel('Unexpected or unverified provider event. Automatic travel stopped; close the visible game menu if needed.')
@@ -308,6 +315,7 @@ return function(api)
                         if not api.transport_packet or not api.transport_release then return cancel('Outgoing Home Point packet support is unavailable.') end
                         w.packetDriver=packetDriver.start(w.menu,w.leg.target.location,active.nativepay,api.clock())
                         if not w.packetDriver then return cancel('Could not initialize the Home Point packet sequence.') end
+                        w.replies=0;w.reopened=0;w.sentPackets='';w.clientPackets=''
                         w.hidden={id=packet.id,index=packet.index,zone=packet.zone,menu=packet.menu}
                         log.event('HP_PACKET','opening menu hidden from client')
                         tell('Using AutoAttack-style Home Point packet navigation: '..w.leg.target.location.name..'.')
@@ -484,7 +492,16 @@ return function(api)
                         if n and within({zone=z,x=n.x,y=n.y,z=n.z},me,6,2) then s.npc=n end
                         return s
                     end,
-                    target=api.native_target,enter=function() w.lastKey='enter';w.lastKeyAt=now;return api.native_enter() end,dismount=api.native_dismount
+                    target=api.native_target,enter=function()
+                        -- A hidden menu must be opened by packet: after a real
+                        -- Enter the client itself waits for that menu.
+                        if api.transport_talk and active.menunav and active.nativepay and w.leg.kind=='hp' and
+                            w.leg.source.zone~=w.leg.target.zone then
+                            w.openedBy='packet';log.event('HP_PACKET','talk')
+                            return api.transport_talk(w.opening.npc)
+                        end
+                        w.openedBy='enter';w.lastKey='enter';w.lastKeyAt=now;return api.native_enter()
+                    end,dismount=api.native_dismount
                 })
                 if not ran then return cancel((why or 'Automatic opening unavailable.')..' Transportation stopped; close any visible menu and retry.') end
             end
@@ -493,7 +510,9 @@ return function(api)
                     safe=function() return packet_safety(w) end,
                     packet=function(kind,menu,index,automated)
                         log.event('HP_PACKET',('send %s index=%s automated=%s'):format(kind,tostring(index or 0),tostring(automated==true)))
-                        return api.transport_packet(kind,menu,index,automated)
+                        local ok=api.transport_packet(kind,menu,index,automated)
+                        w.sentPackets=w.sentPackets..' '..kind..(ok and '' or '(failed)')
+                        return ok
                     end,
                     payment=function()
                         local p=snapshot();local gil=api.gil()
@@ -506,7 +525,13 @@ return function(api)
                         return false
                     end
                 })
-                if not ran then return cancel((why or 'Home Point packet sequence stopped.')..' Preview again to retry.') end
+                if not ran then
+                    -- One copyable line that says how far the exchange got.
+                    tell(('HP diagnostic: menu=%d npc=%d zone=%d opened=%s | sent:%s | replies=%d reopened=%d | client:%s'):format(
+                        w.menu.menu,w.menu.index,w.menu.zone,w.openedBy or 'player',w.sentPackets,w.replies,w.reopened,
+                        w.clientPackets=='' and ' none' or w.clientPackets))
+                    return cancel((why or 'Home Point packet sequence stopped.')..' Preview again to retry.')
+                end
                 if w.packetDriver.selected then w.selected=true end
                 if w.packetDriver.committed and not w.committed then
                     w.committed=true;log.event('HP_PACKET','destination committed; waiting for zone change')

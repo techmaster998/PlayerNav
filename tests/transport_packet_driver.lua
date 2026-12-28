@@ -9,9 +9,9 @@ local target={kind='hp',zone=230,index=17}
 local function begin()
     calls={};allowed=true;paid=true
     local d=assert(M.start(menu,target,true,0))
-    assert(M.running(d) and M.tick(d,0,io) and calls[1].kind=='update' and #calls==1)
-    assert(M.tick(d,.19,io) and #calls==1)
-    assert(M.tick(d,.21,io) and calls[2].kind=='chapter' and calls[2].automated==true)
+    -- Update and chapter leave together.
+    assert(M.running(d) and M.tick(d,0,io) and #calls==2)
+    assert(calls[1].kind=='update' and calls[2].kind=='chapter' and calls[2].automated==true)
     assert(M.tick(d,.4,io) and #calls==2 and M.status(d)=='chapter_reply')
     assert(M.reply(d,.41)=='chapter')
     assert(M.tick(d,.6,io) and #calls==2)

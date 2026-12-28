@@ -170,7 +170,7 @@ do
     f:close()
     local current=hp;local busy=false;local time=0;local balance=9000;local discounted=false;local chat={};local walked,stopped=false,false
     local searchNpc={id=987,index=88,name='Curilla',is_npc=true,valid_target=true,spawn_type=2,x=hp.x+2,y=hp.y,z=hp.z,zone=hp.zone}
-    local sent,keys={},{};local injected,released={},{};local game={safe=true,normal=true,target=nil}
+    local sent,keys={},{};local injected,released,talked={},{},{};local game={safe=true,normal=true,target=nil}
     local service=assert(loadfile('modules/transport_service.lua'))()({
         root='./',clock=function()return time end,zone=function()return current.zone end,
         position=function()return current end,raw=function()return current end,
@@ -183,6 +183,7 @@ do
         gil=function()return balance end,discount=function()return discounted end,speed=function()return 5 end,
         send_packet=function(id,fields)sent[#sent+1]={id=id,fields=fields};return true end,
         transport_packet=function(kind,menu,index,automated)injected[#injected+1]={kind=kind,index=index,automated=automated};return true end,
+        transport_talk=function(n)talked[#talked+1]=n;return true end,
         transport_release=function(menu)released[#released+1]=menu;return true end,
         native_state=function()return game end,
         native_menu_state=function()return {safe=game.safe,event=true,target=hpn} end,
@@ -392,7 +393,18 @@ do
     for i=1,200 do time=time+.05;service.tick(time) end
     assert(not service.view().active and kinds()=='update,chapter,map,select')
     assert(#released==1 and released[1].id==hpn.id and released[1].menu==8700)
-    assert(table.concat(chat,'\n'):find('select_reply',1,true))
+    local said=table.concat(chat,'\n')
+    assert(said:find('select_reply',1,true) and said:find('sent: update chapter map select | replies=1 reopened=0 | client: none',1,true))
+    -- The same menu arriving twice stays hidden and does not restart.
+    start_paid();time=time+.05;service.tick(time);assert(service.incoming(hpraw)==true and #injected==2)
+    assert(exchange(nil,10) and kinds()=='update,chapter,map,select,select');service.command('cancel')
+    -- Automatic opening uses the talk packet, never Enter, for a hidden menu.
+    game.safe=true;game.target=hpn;service.command('openmenu','on')
+    service.command('preview','paid');service.tick(time);service.command('begin','fastest')
+    for i=1,4 do service.tick(time) end
+    count=#keys;for i=1,40 do time=time+.05;service.tick(time) end
+    assert(#talked==1 and talked[1].id==hpn.id and #keys==count and service.view().active)
+    service.command('cancel');service.command('openmenu','off')
     -- Player cancel, a key press and a server event skip also close it.
     start_paid();service.command('cancel');assert(#released==1 and not service.view().active)
     start_paid();time=time+1;service.manual_input('other');assert(#released==1 and not service.view().active)
