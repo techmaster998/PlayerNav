@@ -20,7 +20,8 @@ windower={get_windower_settings=function()return{ui_x_res=sw,ui_y_res=sh}end,
 local cfg={mode='balanced',gil=5000,tabs=50,auto=0,openmenu=0,menunav=0,nativepay=0}
 local t={settings=cfg,filter='Jugner',list={},unlocks={}}
 local results={{id='zone:104',query='zone:104',kind='zone',zone=104,name='Jugner Forest'},
-    {id='sg:16',query='sg:16',kind='sg',zone=104,name='Jugner Forest - Survival Guide',unlock='U'},\n    {id='npc:10:100',query='npc:10:100',kind='npc',zone=231,name='Curilla'}}
+    {id='sg:16',query='sg:16',kind='sg',zone=104,name='Jugner Forest - Survival Guide',unlock='U'},
+    {id='npc:10:100',query='npc:10:100',kind='npc',zone=231,name='Curilla'}}
 local graph={nodes={origin={zone=231},goal={zone=104}}}
 local route={time=90,gil=100,tabs=0,mode='balanced',edges={{from='origin',to='goal',kind='hp',gil=100,tabs=0}}}
 local atlasView={id=-1,mapRevision=1,index=1,legs={{zone=231},{zone=104}}}

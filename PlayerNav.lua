@@ -1,6 +1,6 @@
 _addon.name = 'PlayerNav'
 _addon.author = 'PlayerNav'
-_addon.version = '0.9.0-test.15'
+_addon.version = '0.9.0-test.16'
 _addon.commands = {'pn','playernav'}
 local res = require('resources')
 local clock = require('socket').gettime
@@ -2094,12 +2094,13 @@ do
                 event=p and p.status==4, target=windower.ffxi.get_mob_by_target('t')}
         end,
         transport_packet=function(kind,menu,index,automated)
+            -- The opening menu was hidden from the client (see 0x034 below),
+            -- so menu_open and focus do not apply. Check the event identity.
             local i,p=windower.ffxi.get_info(),windower.ffxi.get_player()
-            local target=windower.ffxi.get_mob_by_target('t')
-            if not i or i.logged_in~=true or i.chat_open~=false or i.menu_open~=true or
-                not p or not windower.has_focus or not windower.has_focus() or
-                type(menu)~='table' or not menu.id or not menu.index or not menu.zone or not menu.menu or
-                (target and (target.id~=menu.id or target.index~=menu.index)) then return false end
+            if not i or i.logged_in~=true or not p or type(menu)~='table' or
+                not menu.id or not menu.index or not menu.zone or not menu.menu then return false end
+            local npc=windower.ffxi.get_mob_by_index(menu.index)
+            if i.zone~=menu.zone or not npc or npc.id~=menu.id then return false end
             local loaded,packets=pcall(require,'packets')
             if not loaded or not packets or not packets.new or not packets.inject then return false end
             local ok=pcall(function()
@@ -2122,6 +2123,24 @@ do
                 packets.inject(packet)
             end)
             return ok
+        end,
+        transport_release=function(menu)
+            -- End a hidden event the way AutoAttack/SuperWarp do: unlock the
+            -- client, then send the server the ordinary "cancel" answer.
+            local loaded,packets=pcall(require,'packets')
+            if not loaded or not packets or not packets.new or not packets.inject then return false end
+            return (pcall(function()
+                local inject=windower.packets.inject_incoming
+                local id=menu.menu
+                inject(0x052,string.char(0,0,0,0,0,0,0,0))
+                inject(0x052,string.char(0,0,0,0,1,0,0,0))
+                inject(0x052,string.char(0,0,0,0,2,id%256,math.floor(id/256)%256,0))
+                inject(0x052,string.char(0,0,0,0,1,0,0,0))
+                packets.inject(packets.new('outgoing',0x05B,{
+                    ['Target']=menu.id,['Option Index']=0,['_unknown1']=16384,
+                    ['Target Index']=menu.index,['Automated Message']=false,
+                    ['_unknown2']=0,['Zone']=menu.zone,['Menu ID']=menu.menu}))
+            end))
         end,
         native_key=function(key)
             if key~='up' and key~='down' and key~='enter' then return false end
@@ -2195,9 +2214,9 @@ do
             if blocked then return end
             local ok,result=pcall(previewState.transport.incoming,data)
             if not ok then journey.event('TRANSPORT_MENU_ERROR',tostring(result));previewState.transport.stop()
-            end
+            elseif result==true then return true end -- hidden: PlayerNav answers this menu by packet
         elseif id==0x05C then pcall(previewState.transport.reply,id,data)
-        elseif id==0x032 or id==0x052 then pcall(previewState.transport.interrupt) end
+        elseif id==0x032 or id==0x052 then pcall(previewState.transport.interrupt,id,data) end
     end)
     windower.register_event('incoming text',function(original)
         pcall(previewState.transport.text,original)

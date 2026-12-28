@@ -425,3 +425,30 @@ Incoming menu replies are accepted by the automation controller only when their 
   selection and fare confirmation remain separate stages.
 - This changes targeting only; supervised retail-client testing is still
   required to confirm target update and subsequent native menu opening.
+
+
+## 0.9.0-test.16: hidden Home Point exchange (select_reply timeout)
+
+- Reported failure: `Home Point packet exchange timed out (select_reply)`. The
+  destination packet was sent but no 0x05C reply was seen before the timeout.
+- PlayerNav already sent the same packets as AutoAttack/SuperWarp, but left the
+  opening 0x034 visible, so the game client ran its own Home Point menu while
+  packets were injected into the same event. AutoAttack and SuperWarp hide that
+  menu. PlayerNav now does too, for automatic cross-zone Home Points only.
+- After the final packet, completion is now the zone change itself. Earlier
+  builds waited for another 0x05C, which neither reference addon expects, and
+  would have rejected the arrival as an unverified warp.
+- A stopped, cancelled, interrupted or timed-out hidden exchange now ends the
+  event on the server (cancel answer plus client release), because there is no
+  visible menu left to close by hand.
+- The hidden exchange checks login, character, zone and the live Home Point. It
+  no longer needs an open menu, closed chat or window focus. Opening the Home
+  Point still needs focus. Any key press before the final packet cancels.
+- With `nativepay off`, cross-zone Home Points use the visible game menu so the
+  fare can be approved by hand. Survival Guides and same-zone Home Points are
+  unchanged and still use native keys.
+- This supersedes the earlier "no packets are injected or blocked" statements
+  for cross-zone Home Points.
+- Tests: end-to-end coordinator run against a simulated server, plus repairs to
+  transport, transport_automation, transport_packet_driver and navigation_gui
+  tests that were already failing. Not yet verified in the retail client.

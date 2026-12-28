@@ -170,7 +170,7 @@ do
     f:close()
     local current=hp;local busy=false;local time=0;local balance=9000;local discounted=false;local chat={};local walked,stopped=false,false
     local searchNpc={id=987,index=88,name='Curilla',is_npc=true,valid_target=true,spawn_type=2,x=hp.x+2,y=hp.y,z=hp.z,zone=hp.zone}
-    local sent,keys={},{};local game={safe=true,normal=true,target=nil}
+    local sent,keys={},{};local injected,released={},{};local game={safe=true,normal=true,target=nil}
     local service=assert(loadfile('modules/transport_service.lua'))()({
         root='./',clock=function()return time end,zone=function()return current.zone end,
         position=function()return current end,raw=function()return current end,
@@ -182,10 +182,12 @@ do
         mark=function(q)if q=='destination' then return hp3 elseif q=='paid' then return hp40 elseif q=='same' then return hp1 elseif q=='nearby' then return {zone=hp.zone,x=hp.x+10,y=hp.y,z=hp.z} end end,
         gil=function()return balance end,discount=function()return discounted end,speed=function()return 5 end,
         send_packet=function(id,fields)sent[#sent+1]={id=id,fields=fields};return true end,
+        transport_packet=function(kind,menu,index,automated)injected[#injected+1]={kind=kind,index=index,automated=automated};return true end,
+        transport_release=function(menu)released[#released+1]=menu;return true end,
         native_state=function()return game end,
         native_menu_state=function()return {safe=game.safe,event=true,target=hpn} end,
         native_key=function(key)keys[#keys+1]=key;return true end,
-        native_target=function(name) keys[#keys+1]='target:'..name;game.target=hpn;return true end,
+        native_target=function(n) keys[#keys+1]='target:'..n.name;game.target=hpn;return true end,
         native_enter=function() keys[#keys+1]='enter';return true end,
         native_dismount=function() keys[#keys+1]='dismount';return true end,
         zones=function()return {{id=hp.zone,name='Southern San d\'Oria'},{id=hp3.zone,name='Northern San d\'Oria'}}end,
@@ -220,7 +222,10 @@ do
     for i=1,4 do service.tick(time) end
     assert(service.view().active.wait and not service.view().active.wait.menuVerified)
     service.incoming(hpraw);assert(service.view().active.wait.menuVerified)
-    service.incoming(raw);assert(not service.view().active.wait.menuVerified)
+    -- Another provider's menu stops the journey rather than being reused.
+    service.incoming(raw);assert(not service.view().active and not busy)
+    service.command('preview','destination');service.tick(time);service.command('begin','fastest')
+    for i=1,4 do service.tick(time) end
     service.incoming(hpraw);assert(service.view().active.wait.menuVerified)
     confirm(hp3);current=hp3;assert(service.zone_changed(hp3.zone));service.tick(time);time=4;service.tick(time)
     service.tick(time);service.tick(time)
@@ -254,7 +259,10 @@ do
     service.outgoing(0x05C,request);service.outgoing(0x05B,option(3,0,0))
     assert(service.view().active.wait.sameCompleted)
     service.outgoing(0x05B,option(0,16384,0))
-    assert(not service.view().active.wait.menuVerified and not service.view().active.wait.sameCompleted)
+    -- Backing out of the menu ends the journey; it must be planned again.
+    assert(not service.view().active and not busy)
+    service.command('preview','same');service.tick(time);service.command('begin','fastest')
+    for i=1,4 do service.tick(time) end
     service.incoming(hpraw)
     service.outgoing(0x05B,option(2,hp1.index,1))
     service.outgoing(0x05C,request);service.outgoing(0x05B,option(3,0,0))
@@ -333,11 +341,11 @@ do
     service.tick(time);time=time+4;service.tick(time);service.tick(time);service.tick(time)
     assert(service.view().last.success and service.view().last.gil==500)
     -- Candidate route drives the native chapter, but a wrong actual target
-    -- stops every further key including purchases.
-    balance=9000;current=hp;service.command('menunav','on')
+    -- stops the journey. Manual payment keeps the real menu visible.
+    balance=9000;current=hp;service.command('menunav','on');service.command('nativepay','off')
     service.command('preview','destination');service.tick(time);service.command('begin','fastest')
     for i=1,4 do service.tick(time) end
-    service.incoming(hpraw)
+    assert(service.incoming(hpraw)~=true)
     -- Retail may emit the initial HP chapter action immediately on menu open.
     -- It must acknowledge the chapter without sending a duplicate Enter.
     local beforeChapter=#keys
@@ -346,14 +354,59 @@ do
     time=time+1;service.tick(time);assert(keys[#keys]=='down' and #keys==beforeChapter+1)
     time=time+1;service.tick(time);assert(keys[#keys]=='down')
     service.outgoing(0x05B,option(2,hp40.index,1))
-    count=#keys;service.reply(0x05C,string.rep('\0',36));time=time+2;service.tick(time)
-    assert(#keys==count and #sent==0 and service.view().active.wait.driver.stage=='stopped')
-    service.command('cancel');service.command('menunav','off');service.command('nativepay','off')
+    count=#keys;assert(not service.view().active and #injected==0 and #released==0)
+    -- Automatic cross-zone travel: the menu is hidden from the client and
+    -- answered by packet. The server below replies to each automated 0x05B
+    -- and zones the character after the final one, as retail does.
+    service.command('nativepay','on')
+    local function start_paid()
+        injected,released={},{};game.safe=false -- hidden menu: client menu state must not matter
+        balance=9000;current=hp
+        service.command('preview','paid');service.tick(time);service.command('begin','fastest')
+        for i=1,4 do service.tick(time) end
+        assert(service.incoming(hpraw)==true)
+    end
+    local function exchange(silentAt,untilTime)
+        local seen=0;local stopAt=time+untilTime
+        while time<stopAt and service.view().active do
+            time=time+.05;service.tick(time)
+            while seen<#injected do
+                seen=seen+1;local q=injected[seen]
+                if q.kind==silentAt then return end
+                if (q.kind=='chapter' or q.kind=='select') and q.automated then service.reply(0x05C,string.rep('\0',32)) end
+                if q.kind=='select' and not q.automated then return true end
+            end
+        end
+    end
+    local function kinds() local r={};for _,q in ipairs(injected) do r[#r+1]=q.kind end;return table.concat(r,',') end
+    start_paid();count=#keys;assert(exchange(nil,10))
+    assert(kinds()=='update,chapter,map,select,select' and injected[5].index==hp40.index and injected[5].automated==false)
+    assert(service.view().active.wait.committed and #keys==count)
+    service.manual_input('other');assert(service.view().active) -- too late to cancel
+    balance=8500;current=hp40;assert(service.zone_changed(hp40.zone))
+    service.tick(time);time=time+4;service.tick(time);service.tick(time);service.tick(time)
+    assert(service.view().last.success and service.view().last.gil==500 and #released==0)
+    -- No reply after the selection (the test.15 failure): never pays, and the
+    -- hidden event is closed exactly once.
+    start_paid();exchange('select',10)
+    for i=1,200 do time=time+.05;service.tick(time) end
+    assert(not service.view().active and kinds()=='update,chapter,map,select')
+    assert(#released==1 and released[1].id==hpn.id and released[1].menu==8700)
+    assert(table.concat(chat,'\n'):find('select_reply',1,true))
+    -- Player cancel, a key press and a server event skip also close it.
+    start_paid();service.command('cancel');assert(#released==1 and not service.view().active)
+    start_paid();time=time+1;service.manual_input('other');assert(#released==1 and not service.view().active)
+    start_paid();service.interrupt(0x052,string.char(0,0,0,0,1,0,0,0));assert(service.view().active)
+    service.interrupt(0x052,string.char(0,0,0,0,2,0,0,0));assert(#released==1 and not service.view().active)
+    -- The client's own packets cannot invalidate the hidden exchange.
+    start_paid();time=time+.05;service.tick(time);service.outgoing(0x01A,string.rep('\0',16))
+    assert(exchange(nil,10));service.command('cancel');game.safe=true
+    service.command('menunav','off');service.command('nativepay','off');balance=9000;current=hp
 
     assert(p.set('auto','on'));assert(p.snapshot().settings.auto==1)
     assert(p.set('openmenu','on'));assert(p.snapshot().settings.openmenu==1)
     assert(p.set('menunav','on'));assert(p.set('nativepay','on'));assert(not p.set('nativepay',2))
-    id='B';assert(p.snapshot().settings.auto==0 and p.snapshot().settings.openmenu==0 and p.snapshot().settings.menunav==0 and p.snapshot().settings.nativepay==0)
+    id='B';assert(p.snapshot().settings.auto==0 and p.snapshot().settings.openmenu==1 and p.snapshot().settings.menunav==1 and p.snapshot().settings.nativepay==1)
     id='A';assert(p.snapshot().settings.auto==1 and p.snapshot().settings.openmenu==1 and p.snapshot().settings.menunav==1 and p.snapshot().settings.nativepay==1)
     os.remove(tmp..'-A.tsv');os.remove(tmp..'-B.tsv')
     -- The opt-in probe must capture menu evidence even when the shipped

@@ -3,7 +3,7 @@ local npc={id=100,index=22,name='Home Point #2'}
 local function harness()
     local s={safe=true,normal=true,npc=npc}
     local keys={}
-    local io={state=function()return s end,target=function(name)keys[#keys+1]='target:'..name;return true end,
+    local io={state=function()return s end,target=function(n)keys[#keys+1]='target:'..n.name;return true end,
         enter=function()keys[#keys+1]='enter';return true end,dismount=function()keys[#keys+1]='dismount';return true end}
     return s,keys,io
 end
@@ -22,7 +22,9 @@ for _,field in ipairs({'safe','npc','normal'}) do
 end
 s,k,io=harness();a=M.start(npc,0);assert(M.tick(a,1,io))
 s.target={id=npc.id,index=npc.index+1}
-assert(not M.tick(a,2,io) and #k==1)
+-- Two more bounded targeting attempts, then a stop without Enter.
+assert(M.tick(a,2,io) and M.tick(a,3,io) and #k==3)
+assert(not M.tick(a,4,io) and #k==3 and k[3]~='enter')
 s,k,io=harness();a=M.start(npc,0);assert(M.tick(a,1,io));s.target=npc;s.safe=false
 assert(not M.tick(a,2,io) and #k==1)
 -- Mount status must actually clear before target or Enter.

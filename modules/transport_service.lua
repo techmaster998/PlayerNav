@@ -1,5 +1,6 @@
--- Multimodal coordinator: optional native menu navigation and payment.
--- All inputs go through the real game menu; network exchanges are observed only.
+-- Multimodal coordinator: optional automatic menu navigation and payment.
+-- Cross-zone Home Points use a hidden packet exchange; Survival Guides,
+-- same-zone Home Points and manual payment use the real, visible game menu.
 -- Walking and arrival use the existing live PlayerNav follower.
 return function(api)
     local dir=api.root..'modules/'
@@ -114,6 +115,13 @@ return function(api)
     end
     local function cancel(message,quiet)
         local walking=active and active.walking
+        -- A hidden event has no menu the player could close. End it on the
+        -- server, unless the warp has already moved the character.
+        local w=active and active.wait
+        if w and w.hidden and not w.zoneAt and api.zone()==w.hidden.zone and api.transport_release then
+            log.event('HP_PACKET','releasing hidden menu')
+            if not api.transport_release(w.hidden) then tell('Could not close the Home Point event automatically.') end
+        end
         if active then
             log.finish('STOP',active.spentGil,active.spentTabs,message or 'Stopped')
             lastJourney={dest=active.dest,elapsed=api.clock()-active.started,success=false,gil=active.spentGil,tabs=active.spentTabs}
@@ -127,16 +135,13 @@ return function(api)
         if not active and not job then preview=nil;lastJourney=nil end
     end
     function M.logout() M.stop();probe.stop();if profile then profile.reset_session() end end
-    local function packet_menu_safety(w)
-        local s=api.native_menu_state()
-        if not s then return false,'menu state unavailable' end
-        if not s.safe then return false,'FFXI menu is closed, chat is open, or game window lacks focus' end
+    -- The opening menu is hidden during a packet exchange, so client menu,
+    -- focus and chat state say nothing about it. Check the event identity.
+    local function packet_safety(w)
         if api.identity()~=active.identity then return false,'player/session identity changed' end
         if api.zone()~=w.menu.zone then return false,'zone changed' end
-        local n=s.target
-        if n and (n.id~=w.menu.id or n.index~=w.menu.index) then
-            return false,'target changed (expected '..tostring(w.menu.id)..'/'..tostring(w.menu.index)..', got '..tostring(n.id)..'/'..tostring(n.index)..')'
-        end
+        local npc=api.npc(w.menu.index)
+        if not npc or npc.id~=w.menu.id then return false,'Home Point is no longer nearby' end
         return true
     end
     local function stop_menu(w,why)
@@ -149,7 +154,9 @@ return function(api)
         if not w then return end
         if w.lastKey==key and api.clock()-(w.lastKeyAt or 0)<.3 then return end
         -- Manual Home Point fare approval is user-controlled; inspect the actual menu packet instead.
-        if (w.driver and w.driver.stage=='manual') or (w.packetDriver and packetDriver.status(w.packetDriver)=='manual') then return end
+        if w.driver and w.driver.stage=='manual' then return end
+        -- The final packet is already sent; a key press cannot take it back.
+        if packetDriver.status(w.packetDriver)=='zoning' then return end
         return cancel('Manual input interrupted automatic transportation. Close the visible game menu if it remains open, then preview again.')
     end
     function M.text(original)
@@ -171,6 +178,12 @@ return function(api)
         probe.outgoing(id,data)
         local w=active and active.wait
         if not w then return end
+        if packetDriver.running(w.packetDriver) then
+            -- The client has no menu for this event, so none of its own
+            -- packets belong to the exchange or may invalidate it.
+            log.event('HP_PACKET',('client packet 0x%03X ignored during hidden exchange'):format(id))
+            return
+        end
         -- A fresh genuine NPC interaction invalidates any previous menu
         -- evidence, even if the next event is not a transport menu.
         if id==0x01A and not w.committed and not w.sameCompleted then
@@ -182,13 +195,6 @@ return function(api)
         end
         if not w.menuVerified or not w.menu then return end
         local action,index,currency=registryLib.native_option(id,data,w.menu)
-        if w.packetDriver and action=='chapter' then
-            -- Cross-zone Home Point packet navigation starts from the verified
-            -- opening menu. A native chapter action here is late/manual input;
-            -- never use it to trigger a second update + chapter sequence.
-            log.event('HP_PACKET','unexpected native chapter action ignored; packet sequence already active')
-            return
-        end
         if w.driver and action then
             menuDriver.action(w.driver,action,index==w.leg.target.location.index,api.clock())
             if w.driver.stage=='stopped' then
@@ -205,7 +211,6 @@ return function(api)
             w.committed=nil
             if not w.selected then tell('Wrong destination selected. Back out and choose '..w.leg.target.location.name..'.') end
         elseif action=='confirm' then
-            if w.packetDriver and packetDriver.status(w.packetDriver)=='manual' then w.committed=index==w.leg.target.location.index end
             local expected=w.leg.tabs>0 and 'tabs' or 'gil'
             if w.leg.source.zone~=w.leg.target.zone then
                 w.committed=w.selected and index==w.leg.target.location.index and currency==expected
@@ -234,9 +239,6 @@ return function(api)
             local reply=packetDriver.reply(w.packetDriver,api.clock())
             if reply=='chapter' then log.event('HP_PACKET','chapter reply')
             elseif reply=='select' then log.event('HP_PACKET','destination selection reply')
-            elseif reply=='warp' then
-                w.selected=true;w.committed=true
-                log.event('HP_PACKET','warp reply; destination committed')
             else
                 log.event('HP_PACKET',('unmatched 0x05C bytes=%d stage=%s'):format(type(data)=='string' and #data or 0,tostring(stage)))
             end
@@ -247,13 +249,20 @@ return function(api)
             log.event('MENU_REPLY',w.driver.stage)
         end
     end
-    function M.interrupt()
+    function M.interrupt(id,data)
         -- Generic client menu transitions may occur during a legitimate
-        -- event. Never send cancellation or release packets.
+        -- event. Only 0x052 type 2 (event skipped: hit, moved, ...) ends a
+        -- hidden exchange.
+        local w=active and active.wait
+        if w and packetDriver.running(w.packetDriver) and packetDriver.status(w.packetDriver)~='zoning' and
+            id==0x052 and type(data)=='string' and #data>=5 and data:byte(5)%16==2 then
+            return cancel('The Home Point event was interrupted by the server. Preview again from your position.')
+        end
     end
     function M.busy() return active~=nil or job~=nil end
     -- Only called for the original menu-open packet. Live NPC and current
-    -- zone identity are checked before any unlock state is updated.
+    -- zone identity are checked before any unlock state is updated. Returns
+    -- true when the client must not see the menu (packet exchange owns it).
     function M.incoming(data)
         local packet=registryLib.decode_packet(data)
         if not packet then
@@ -275,7 +284,7 @@ return function(api)
                 return cancel('Unexpected or unverified provider event. Automatic travel stopped; close the visible game menu if needed.')
             end
             w.menuVerified=false;w.arrivedAt=nil;w.selected=nil;w.committed=nil;w.menu=nil;w.opening=nil
-            w.sameMenu=nil;w.sameSelected=nil;w.sameRequested=nil;w.sameCompleted=nil;w.driver=nil
+            w.sameMenu=nil;w.sameSelected=nil;w.sameRequested=nil;w.sameCompleted=nil;w.driver=nil;w.packetDriver=nil;w.hidden=nil
         end
         if not observed then return end
         local ok=profile.observe(observed)
@@ -295,12 +304,14 @@ return function(api)
                 if w.menuVerified then
                     if w.leg.kind=='hp' and w.leg.source.zone==w.leg.target.zone then w.sameMenu=packet end
                     local path,err
-                    if active.menunav and w.leg.kind=='hp' and w.leg.source.zone~=w.leg.target.zone then
-                        if not api.transport_packet then return cancel('Outgoing Home Point packet support is unavailable.') end
+                    if active.menunav and active.nativepay and w.leg.kind=='hp' and w.leg.source.zone~=w.leg.target.zone then
+                        if not api.transport_packet or not api.transport_release then return cancel('Outgoing Home Point packet support is unavailable.') end
                         w.packetDriver=packetDriver.start(w.menu,w.leg.target.location,active.nativepay,api.clock())
                         if not w.packetDriver then return cancel('Could not initialize the Home Point packet sequence.') end
+                        w.hidden={id=packet.id,index=packet.index,zone=packet.zone,menu=packet.menu}
+                        log.event('HP_PACKET','opening menu hidden from client')
                         tell('Using AutoAttack-style Home Point packet navigation: '..w.leg.target.location.name..'.')
-                        return
+                        return true
                     end
                     if active.menunav then
                         path,err=menus.sequence(menuCatalog,registry,observed.states,w.leg.source.location,w.leg.target.location)
@@ -380,6 +391,7 @@ return function(api)
             if z~=w.leg.target.zone or not w.menuVerified or not w.committed then
                 cancel('Unexpected or unverified warp; transportation stopped.');return true
             end
+            packetDriver.zoned(w.packetDriver)
             w.zoneAt=api.clock();return true
         end
         if job or (active and active.verify) then cancel('Zone changed during transportation verification.');return true end
@@ -476,9 +488,9 @@ return function(api)
                 })
                 if not ran then return cancel((why or 'Automatic opening unavailable.')..' Transportation stopped; close any visible menu and retry.') end
             end
-            if w.packetDriver and packetDriver.status(w.packetDriver)~='done' and packetDriver.status(w.packetDriver)~='manual' then
+            if packetDriver.running(w.packetDriver) then
                 local ran,why=packetDriver.tick(w.packetDriver,now,{
-                    safe=function() return packet_menu_safety(w) end,
+                    safe=function() return packet_safety(w) end,
                     packet=function(kind,menu,index,automated)
                         log.event('HP_PACKET',('send %s index=%s automated=%s'):format(kind,tostring(index or 0),tostring(automated==true)))
                         return api.transport_packet(kind,menu,index,automated)
@@ -494,12 +506,10 @@ return function(api)
                         return false
                     end
                 })
-                if not ran then return cancel((why or 'Home Point packet sequence stopped.')..' Close the visible menu if needed.') end
+                if not ran then return cancel((why or 'Home Point packet sequence stopped.')..' Preview again to retry.') end
                 if w.packetDriver.selected then w.selected=true end
-                if packetDriver.status(w.packetDriver)=='done' then
-                    w.selected=true;w.committed=true;log.event('HP_PACKET','destination committed')
-                elseif packetDriver.status(w.packetDriver)=='manual' then
-                    w.selected=true;tell('Destination selected by packet; approve the displayed fare manually.')
+                if w.packetDriver.committed and not w.committed then
+                    w.committed=true;log.event('HP_PACKET','destination committed; waiting for zone change')
                 end
             end
             if w.driver and w.driver.stage~='stopped' and w.driver.stage~='done' then
